@@ -13,12 +13,10 @@ const nextConfig: NextConfig = {
         source: "/:path*",
         headers: [
           {
-            key: "X-Frame-Options",
-            value: "SAMEORIGIN",
-          },
-          {
+            // Yalnızca VakıfPanel süper uygulaması (*.vakifyonetim.space) dahili modül olarak gömebilir
             key: "Content-Security-Policy",
-            value: "frame-ancestors 'self'",
+            value:
+              "frame-ancestors 'self' https://www.vakifyonetim.space https://vakifyonetim.space https://*.vakifyonetim.space",
           },
           {
             key: "X-Content-Type-Options",
@@ -30,7 +28,7 @@ const nextConfig: NextConfig = {
           },
           {
             key: "Permissions-Policy",
-            value: "camera=(), geolocation=(), microphone=(), focus-without-user-activation=()",
+            value: "camera=(), geolocation=(self), fullscreen=(self), microphone=(), focus-without-user-activation=()",
           },
           {
             key: "Cross-Origin-Opener-Policy",
@@ -38,7 +36,7 @@ const nextConfig: NextConfig = {
           },
           {
             key: "Cross-Origin-Resource-Policy",
-            value: "same-origin",
+            value: "same-site",
           },
           {
             key: "Strict-Transport-Security",
