@@ -2167,3 +2167,557 @@ export async function exportSlidesToPptx(params: {
 
   return { blob: compressedBlob, fileName: finalFileName };
 }
+
+
+// ============================================================================
+// TOPLU PDF DIŞA AKTARIM (PPTX ile birebir aynı yerleşim — Canvas + jsPDF)
+// ============================================================================
+
+const PDF_PX_PER_IN = 160; // 10 inç slayt => 1600 px (yüksek çözünürlüklü baskı)
+
+async function pdfDrawImage(
+  ctx: CanvasRenderingContext2D,
+  dataUrl: string,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  shadow?: { blur: number; offset: number; color: string; opacity: number }
+): Promise<void> {
+  if (!dataUrl) return;
+  try {
+    const bmp = await decodeDataUrlToBitmap(dataUrl);
+    if (!bmp) return;
+    ctx.save();
+    if (shadow) {
+      const hex = shadow.color.replace("#", "");
+      const r = parseInt(hex.slice(0, 2), 16) || 0;
+      const g = parseInt(hex.slice(2, 4), 16) || 0;
+      const b = parseInt(hex.slice(4, 6), 16) || 0;
+      ctx.shadowColor = `rgba(${r},${g},${b},${shadow.opacity})`;
+      ctx.shadowBlur = shadow.blur * 2;
+      ctx.shadowOffsetX = shadow.offset * 1.4;
+      ctx.shadowOffsetY = shadow.offset * 1.4;
+    }
+    ctx.drawImage(bmp, x, y, w, h);
+    ctx.restore();
+  } catch {
+    /* görsel çizilemezse sessizce atla */
+  }
+}
+
+interface PdfWord {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  color?: string;
+}
+
+function pdfFont(sizePx: number, bold?: boolean, italic?: boolean, family = "Verdana") {
+  return `${italic ? "italic " : ""}${bold ? "bold " : ""}${sizePx}px ${family}, Arial, sans-serif`;
+}
+
+/** Biçimlendirilmiş parçaları kelime kelime kutu genişliğine göre satırlara böler */
+function pdfWrapRuns(
+  ctx: CanvasRenderingContext2D,
+  runs: PdfWord[],
+  maxW: number,
+  sizePx: number
+): PdfWord[][] {
+  const words: PdfWord[] = [];
+  for (const r of runs) {
+    const parts = r.text.split(/(\s+)/);
+    for (const p of parts) if (p) words.push({ ...r, text: p });
+  }
+  const lines: PdfWord[][] = [];
+  let line: PdfWord[] = [];
+  let lineW = 0;
+  for (const w of words) {
+    ctx.font = pdfFont(sizePx, w.bold, w.italic);
+    const ww = ctx.measureText(w.text).width;
+    const isSpace = !w.text.trim();
+    if (lineW + ww > maxW && line.length > 0 && !isSpace) {
+      while (line.length && !line[line.length - 1].text.trim()) line.pop();
+      lines.push(line);
+      line = [];
+      lineW = 0;
+    }
+    if (isSpace && line.length === 0) continue;
+    line.push(w);
+    lineW += ww;
+  }
+  while (line.length && !line[line.length - 1].text.trim()) line.pop();
+  if (line.length) lines.push(line);
+  return lines;
+}
+
+function pdfDrawLine(
+  ctx: CanvasRenderingContext2D,
+  line: PdfWord[],
+  x: number,
+  baselineY: number,
+  sizePx: number,
+  defaultColor: string
+) {
+  let cx = x;
+  for (const w of line) {
+    ctx.font = pdfFont(sizePx, w.bold, w.italic);
+    ctx.fillStyle = `#${(w.color || defaultColor).replace("#", "")}`;
+    ctx.fillText(w.text, cx, baselineY);
+    const ww = ctx.measureText(w.text).width;
+    if (w.underline && w.text.trim()) {
+      ctx.fillRect(cx, baselineY + sizePx * 0.12, ww, Math.max(1, sizePx * 0.06));
+    }
+    cx += ww;
+  }
+}
+
+function pdfLineWidth(ctx: CanvasRenderingContext2D, line: PdfWord[], sizePx: number) {
+  let total = 0;
+  for (const w of line) {
+    ctx.font = pdfFont(sizePx, w.bold, w.italic);
+    total += ctx.measureText(w.text).width;
+  }
+  return total;
+}
+
+async function renderSlideToCanvas(params: {
+  item: SlideItem;
+  templates: PresentationTemplateClient[];
+  defaultTpl: PresentationTemplateClient | null | undefined;
+  slideW: number;
+  slideH: number;
+  meetingBackgroundPreset?: string;
+  meetingPhotoFramePreset: string;
+}): Promise<HTMLCanvasElement> {
+  const { item, templates, defaultTpl, slideW, slideH, meetingBackgroundPreset, meetingPhotoFramePreset } =
+    params;
+  const P = PDF_PX_PER_IN;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(slideW * P);
+  canvas.height = Math.round(slideH * P);
+  const ctx = canvas.getContext("2d")!;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = "high";
+  const sx = slideW / 10;
+  const sy = slideH / 7.5;
+  const ptPx = (pt: number) => (pt / 72) * P;
+
+  const slideTpl =
+    (item.templateId && templates.find((t) => t._id === item.templateId)) || defaultTpl;
+  const layout = slideTpl?.layoutConfig || DEFAULT_TEMPLATE_LAYOUT;
+
+  // 0. ARKA PLAN
+  ctx.fillStyle = "#E5E7EB";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  const activePreset = meetingBackgroundPreset ?? item.backgroundPreset;
+  const presetBg =
+    activePreset && activePreset !== "template" ? getPresetBackgroundDataUrl(activePreset) : "";
+  if (presetBg) {
+    await pdfDrawImage(ctx, presetBg, 0, 0, canvas.width, canvas.height);
+  } else if (slideTpl?.backgroundImageBase64) {
+    const cleaned = await cleanTemplateWatermark(slideTpl.backgroundImageBase64);
+    await pdfDrawImage(ctx, cleaned, 0, 0, canvas.width, canvas.height);
+  }
+
+  const fitMode = item.photoFitMode || "contain";
+  const photos = (item.photos || []).filter(Boolean);
+
+  const drawPhotoInBox = async (photoData: string, box: { x: number; y: number; w: number; h: number }) => {
+    let drawX = box.x;
+    let drawY = box.y;
+    let drawW = box.w;
+    let drawH = box.h;
+    if (fitMode !== "fill") {
+      const dims = await getImageDimensions(photoData);
+      const imgRatio = dims.w / dims.h;
+      const boxRatio = box.w / box.h;
+      if (imgRatio > boxRatio) drawH = box.w / imgRatio;
+      else drawW = box.h * imgRatio;
+      drawX = box.x + (box.w - drawW) / 2;
+      drawY = box.y + (box.h - drawH) / 2;
+    }
+    const framed = await renderFramedPhotoForPptx(photoData, meetingPhotoFramePreset);
+    await pdfDrawImage(ctx, framed.dataUrl, drawX * P, drawY * P, drawW * P, drawH * P, framed.shadow);
+  };
+
+  // 1. FOTOĞRAFLAR
+  if (
+    (layout.mode === "classic" && layout.photoSlots.length > 0) ||
+    ((layout.mode === "blank_text" || layout.mode === "title_only") &&
+      photos.length > 0 &&
+      (item.photoCount || 0) > 0)
+  ) {
+    const isClassic = layout.mode === "classic";
+    const slot = isClassic
+      ? layout.photoSlots[0]
+      : layout.titleBox
+        ? {
+            xPct: 3,
+            yPct: Math.min(35, layout.titleBox.yPct + layout.titleBox.hPct + 3),
+            wPct: 94,
+            hPct: Math.max(40, 95 - (layout.titleBox.yPct + layout.titleBox.hPct + 3)),
+          }
+        : { xPct: 3, yPct: 4, wPct: 94, hPct: 92 };
+    const wPct = isClassic ? Math.min(52, Math.max(20, item.photoWidthPct ?? slot.wPct)) : slot.wPct;
+    const hPct = isClassic ? Math.min(44, Math.max(22, item.photoHeightPct ?? slot.hPct)) : slot.hPct;
+    const lPct = isClassic ? Math.min(30, Math.max(0, item.photoLeftPct ?? slot.xPct)) : slot.xPct;
+    const areaX = (lPct / 100) * slideW;
+    const areaY = (slot.yPct / 100) * slideH;
+    const areaW = (wPct / 100) * slideW;
+    const areaH = (hPct / 100) * slideH;
+    const usedPhotos = photos.slice(0, item.photoCount || 4);
+    const boxes: Array<{ x: number; y: number; w: number; h: number }> = [];
+    if (usedPhotos.length === 1) {
+      boxes.push({ x: areaX, y: areaY, w: areaW, h: areaH });
+    } else if (usedPhotos.length === 2) {
+      const gap = 0.1 * sx;
+      const w = (areaW - gap) / 2;
+      boxes.push({ x: areaX, y: areaY, w, h: areaH });
+      boxes.push({ x: areaX + w + gap, y: areaY, w, h: areaH });
+    } else if (usedPhotos.length > 2) {
+      const gapX = 0.1 * sx;
+      const gapY = 0.1 * sy;
+      const w = (areaW - gapX) / 2;
+      const h = (areaH - gapY) / 2;
+      boxes.push({ x: areaX, y: areaY, w, h });
+      boxes.push({ x: areaX + w + gapX, y: areaY, w, h });
+      boxes.push({ x: areaX, y: areaY + h + gapY, w, h });
+      boxes.push({ x: areaX + w + gapX, y: areaY + h + gapY, w, h });
+    }
+    for (let i = 0; i < usedPhotos.length && i < boxes.length; i++) {
+      await drawPhotoInBox(usedPhotos[i], boxes[i]);
+    }
+  } else if (layout.mode === "multi_slot" && layout.photoSlots.length > 0) {
+    for (let i = 0; i < layout.photoSlots.length; i++) {
+      const photoData = photos[i];
+      if (!photoData) continue;
+      const slot = layout.photoSlots[i];
+      await drawPhotoInBox(photoData, {
+        x: (slot.xPct / 100) * slideW,
+        y: (slot.yPct / 100) * slideH,
+        w: (slot.wPct / 100) * slideW,
+        h: (slot.hPct / 100) * slideH,
+      });
+    }
+  }
+
+  // 2. BAŞLIK KUTUSU
+  if (
+    layout.titleBox &&
+    (layout.mode === "classic" || layout.mode === "title_only" || layout.mode === "title_and_desc")
+  ) {
+    const tb = layout.titleBox;
+    let boxX = (tb.xPct / 100) * slideW;
+    let boxW = (tb.wPct / 100) * slideW;
+    if (layout.mode === "classic") {
+      const wPct = Math.min(52, Math.max(20, item.photoWidthPct ?? 41));
+      const lPct = Math.min(30, Math.max(0, item.photoLeftPct ?? 3.2));
+      boxX = Math.max(boxX, (lPct / 100) * slideW + (wPct / 100) * slideW + 0.25 * sx);
+      boxW = Math.min(boxW, slideW - boxX - 0.32 * sx);
+    }
+    const boxY = (tb.yPct / 100) * slideH;
+    const baseBoxH = Math.max(0.85 * sy, (tb.hPct / 100) * slideH);
+    const minTitleFromDesc =
+      item.fontSize && item.fontSize !== "auto" ? Number(item.fontSize) + 1 : 14;
+    const titlePt = Math.min(26, Math.max(minTitleFromDesc, Number(item.titleFontSize ?? 20)));
+    const isTitleBold = item.titleBold !== false;
+    const maxChars = Math.max((item.fullName || "").length, (item.neighborhood || "").length, 12);
+    const estCharW = (titlePt / 72) * (isTitleBold ? 0.64 : 0.58);
+    const neededW = maxChars * estCharW + 0.45 * sx;
+    const maxAllowedW =
+      layout.mode === "classic" ? slideW - boxX - 0.32 * sx : slideW - 0.6 * sx;
+    boxW = Math.min(maxAllowedW, Math.max(boxW, neededW));
+    if (layout.mode !== "classic") boxX = Math.max(0.3 * sx, (slideW - boxW) / 2);
+
+    const sizePx = ptPx(titlePt);
+    const innerW = (boxW - 0.16 * sx) * P;
+    const titleLines = [
+      ...pdfWrapRuns(ctx, [{ text: item.fullName || "", bold: isTitleBold, color: "020617" }], innerW, sizePx),
+      ...pdfWrapRuns(ctx, [{ text: item.neighborhood || "", bold: isTitleBold, color: "0F172A" }], innerW, sizePx),
+    ];
+    const lineH = sizePx * 1.25;
+    const neededH = (titleLines.length * lineH) / P + 0.24 * sy;
+    const boxH = Math.min(slideH * 0.35, Math.max(baseBoxH, neededH));
+
+    ctx.save();
+    ctx.shadowColor = "rgba(51,65,85,0.25)";
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetX = 3;
+    ctx.shadowOffsetY = 3;
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(boxX * P, boxY * P, boxW * P, boxH * P);
+    ctx.restore();
+    ctx.strokeStyle = "#CBD5E1";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(boxX * P, boxY * P, boxW * P, boxH * P);
+
+    const totalTextH = titleLines.length * lineH;
+    let baseline = boxY * P + (boxH * P - totalTextH) / 2 + sizePx * 0.95;
+    ctx.textBaseline = "alphabetic";
+    for (const ln of titleLines) {
+      const lw = pdfLineWidth(ctx, ln, sizePx);
+      pdfDrawLine(ctx, ln, boxX * P + (boxW * P - lw) / 2, baseline, sizePx, "020617");
+      baseline += lineH;
+    }
+  }
+
+  // 3. AÇIKLAMA KUTUSU
+  if (layout.descBox) {
+    const descLeftPct = layout.mode === "classic" ? 3.2 : layout.descBox.xPct;
+    const descWidthPct = layout.mode === "classic" ? 93.6 : layout.descBox.wPct;
+    const descX = (descLeftPct / 100) * slideW;
+    let descY = (layout.descBox.yPct / 100) * slideH;
+    const descW = (descWidthPct / 100) * slideW;
+    let descH = (layout.descBox.hPct / 100) * slideH;
+    if (layout.mode === "classic") {
+      const topPct = Math.min(65, Math.max(44.5, item.descTopPct ?? layout.descBox.yPct));
+      const bottomPct = Math.min(97.5, Math.max(topPct + 18, item.descBottomPct ?? 96.5));
+      descY = (topPct / 100) * slideH;
+      descH = ((bottomPct - topPct) / 100) * slideH;
+    } else if (layout.mode === "title_and_desc") {
+      const minTop = layout.titleBox
+        ? Math.max(20, layout.titleBox.yPct + layout.titleBox.hPct + 2)
+        : 25;
+      const topPct = Math.min(65, Math.max(minTop, item.descTopPct ?? layout.descBox.yPct));
+      const defaultBottom = Math.min(97.5, layout.descBox.yPct + layout.descBox.hPct);
+      const bottomPct = Math.min(97.5, Math.max(topPct + 18, item.descBottomPct ?? defaultBottom));
+      descY = (topPct / 100) * slideH;
+      descH = ((bottomPct - topPct) / 100) * slideH;
+    }
+
+    ctx.fillStyle = "#FFFFFF";
+    ctx.fillRect(descX * P, descY * P, descW * P, descH * P);
+    ctx.strokeStyle = "#E2E8F0";
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(descX * P, descY * P, descW * P, descH * P);
+
+    const richLines = item.descriptionHtml ? htmlToLinesOfRuns(item.descriptionHtml) : [];
+    const plainLines = extractCleanPlainLines(item.description || "");
+    const paragraphs: PdfWord[][] =
+      richLines.length > 0
+        ? richLines.map((runs) => runs.map((r) => ({ ...r, bold: true })))
+        : plainLines.map((l) => [{ text: l, bold: true }]);
+
+    if (paragraphs.length > 0) {
+      const textLinesForSizing = paragraphs.map((p) => p.map((r) => r.text).join(""));
+      const maxSafeAutoPt = computeAutoFontSizePt(
+        textLinesForSizing,
+        (descW / slideW) * 10,
+        (descH / slideH) * 7.5
+      );
+      const baseFontSize =
+        item.fontSize && item.fontSize !== "auto"
+          ? Math.min(Number(item.fontSize), maxSafeAutoPt)
+          : maxSafeAutoPt;
+      const fontPt = baseFontSize * Math.min(sx, sy);
+      const padX = (12 / 720) * slideW * P;
+      const padTop = (7.5 / 540) * slideH * P;
+      const padBottom = (5.5 / 540) * slideH * P;
+      const boxLeft = descX * P + padX;
+      const boxRight = (descX + descW) * P - padX;
+      const boxBottom = (descY + descH) * P - padBottom;
+
+      // Kutuya sığana kadar puntoyu küçült (taşmayı kesinlikle önle)
+      let sizePx = ptPx(fontPt);
+      let wrapped: PdfWord[][][] = [];
+      for (let attempt = 0; attempt < 12; attempt++) {
+        const indent = sizePx * 1.2;
+        wrapped = paragraphs.map((p) => pdfWrapRuns(ctx, p, boxRight - boxLeft - indent, sizePx));
+        const lineH = sizePx * 1.06 * 1.2;
+        const paraGap = ptPx(1.5);
+        const totalH =
+          wrapped.reduce((s, w) => s + w.length * lineH, 0) + paraGap * (wrapped.length - 1);
+        if (descY * P + padTop + totalH <= boxBottom + 1) break;
+        sizePx *= 0.93;
+      }
+
+      const indent = sizePx * 1.2;
+      const lineH = sizePx * 1.06 * 1.2;
+      const paraGap = ptPx(1.5);
+      let baseline = descY * P + padTop + sizePx * 0.95;
+      ctx.textBaseline = "alphabetic";
+      for (const para of wrapped) {
+        ctx.font = pdfFont(sizePx, true);
+        ctx.fillStyle = "#020617";
+        ctx.fillText("➢", boxLeft, baseline);
+        for (const ln of para) {
+          pdfDrawLine(ctx, ln, boxLeft + indent, baseline, sizePx, "020617");
+          baseline += lineH;
+        }
+        baseline += paraGap;
+      }
+    }
+  }
+
+  return canvas;
+}
+
+async function renderCoverToCanvas(
+  coverTemplate: PresentationTemplateClient,
+  slideW: number,
+  slideH: number
+): Promise<HTMLCanvasElement> {
+  const P = PDF_PX_PER_IN;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(slideW * P);
+  canvas.height = Math.round(slideH * P);
+  const ctx = canvas.getContext("2d")!;
+  const sx = slideW / 10;
+  const sy = slideH / 7.5;
+  const ptPx = (pt: number) => (pt / 72) * P;
+
+  ctx.fillStyle = "#0B192C";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (coverTemplate.backgroundImageBase64) {
+    const cleaned = await cleanTemplateWatermark(coverTemplate.backgroundImageBase64);
+    await pdfDrawImage(ctx, cleaned, 0, 0, canvas.width, canvas.height);
+  }
+  for (const imgBox of coverTemplate.coverSpec?.images || []) {
+    if (!imgBox.dataUrl) continue;
+    await pdfDrawImage(
+      ctx,
+      imgBox.dataUrl,
+      (imgBox.xPct / 100) * canvas.width,
+      (imgBox.yPct / 100) * canvas.height,
+      (imgBox.wPct / 100) * canvas.width,
+      (imgBox.hPct / 100) * canvas.height
+    );
+  }
+
+  const title = (coverTemplate.name || "").trim();
+  if (title) {
+    const sizePx = ptPx(computeCoverTitleFontSizePt(title) * Math.min(sx, sy));
+    const maxW = 0.964 * canvas.width;
+    const lines = pdfWrapRuns(ctx, [{ text: title, bold: true, color: "0A0F1A" }], maxW, sizePx);
+    let baseline = 0.028 * canvas.height + sizePx;
+    ctx.save();
+    ctx.shadowColor = "rgba(51,65,85,0.42)";
+    ctx.shadowBlur = 8;
+    ctx.shadowOffsetX = 3;
+    ctx.shadowOffsetY = 3;
+    for (const ln of lines) {
+      const lw = pdfLineWidth(ctx, ln, sizePx);
+      pdfDrawLine(ctx, ln, (canvas.width - lw) / 2, baseline, sizePx, "0A0F1A");
+      baseline += sizePx * 1.3;
+    }
+    ctx.restore();
+  }
+
+  for (const txtBox of coverTemplate.coverSpec?.texts || []) {
+    if (!txtBox.text?.trim() || txtBox.yPct < 38) continue;
+    const sizePx = ptPx(txtBox.fontSizePt * Math.min(sx, sy));
+    const bx = (txtBox.xPct / 100) * canvas.width;
+    const by = (txtBox.yPct / 100) * canvas.height;
+    const bw = (txtBox.wPct / 100) * canvas.width;
+    const bh = (txtBox.hPct / 100) * canvas.height;
+    const color = txtBox.colorHex || "0F172A";
+    const lines = pdfWrapRuns(ctx, [{ text: txtBox.text, bold: txtBox.bold, color }], bw, sizePx);
+    const lineH = sizePx * 1.2;
+    let baseline = by + (bh - lines.length * lineH) / 2 + sizePx * 0.95;
+    for (const ln of lines) {
+      const lw = pdfLineWidth(ctx, ln, sizePx);
+      const align = txtBox.align || "center";
+      const x = align === "left" ? bx : align === "right" ? bx + bw - lw : bx + (bw - lw) / 2;
+      pdfDrawLine(ctx, ln, x, baseline, sizePx, color);
+      baseline += lineH;
+    }
+  }
+  return canvas;
+}
+
+/**
+ * Slaytları PowerPoint çıktısıyla birebir aynı yerleşimde yüksek çözünürlüklü
+ * sayfalara çizer ve tek bir PDF dosyası olarak indirir.
+ */
+export async function exportSlidesToPdf(params: {
+  slides: SlideItem[];
+  fileName: string;
+  templates?: PresentationTemplateClient[];
+  coverTemplate?: PresentationTemplateClient | null;
+  meetingBackgroundPreset?: string;
+  meetingPhotoFramePreset?: string;
+  triggerDownload?: boolean;
+  onProgress?: (done: number, total: number) => void;
+}): Promise<{ blob: Blob; fileName: string }> {
+  const {
+    slides,
+    fileName,
+    templates = [],
+    coverTemplate = null,
+    meetingBackgroundPreset,
+    meetingPhotoFramePreset = "none",
+    triggerDownload = true,
+    onProgress,
+  } = params;
+  const { default: jsPDF } = await import("jspdf");
+
+  const defaultTpl =
+    (slides[0]?.templateId && templates.find((t) => t._id === slides[0].templateId)) ||
+    templates[0] ||
+    null;
+  const slideW = defaultTpl?.slideWidthIn || 10;
+  const slideH = defaultTpl?.slideHeightIn || 7.5;
+
+  const doc = new jsPDF({
+    orientation: slideW >= slideH ? "landscape" : "portrait",
+    unit: "in",
+    format: [slideW, slideH],
+    compress: true,
+  });
+
+  const total = slides.length + (coverTemplate ? 1 : 0);
+  let done = 0;
+  let firstPage = true;
+  const addCanvasPage = (canvas: HTMLCanvasElement) => {
+    if (!firstPage) doc.addPage([slideW, slideH], slideW >= slideH ? "landscape" : "portrait");
+    firstPage = false;
+    const jpeg = canvas.toDataURL("image/jpeg", 0.9);
+    doc.addImage(jpeg, "JPEG", 0, 0, slideW, slideH, undefined, "FAST");
+    canvas.width = 0;
+    canvas.height = 0;
+  };
+
+  if (coverTemplate) {
+    addCanvasPage(await renderCoverToCanvas(coverTemplate, slideW, slideH));
+    done += 1;
+    onProgress?.(done, total);
+  }
+
+  for (const item of slides) {
+    const canvas = await renderSlideToCanvas({
+      item,
+      templates,
+      defaultTpl,
+      slideW,
+      slideH,
+      meetingBackgroundPreset,
+      meetingPhotoFramePreset,
+    });
+    addCanvasPage(canvas);
+    done += 1;
+    onProgress?.(done, total);
+    // Arayüzün donmaması için ana iş parçacığına nefes aldır
+    await new Promise((r) => setTimeout(r, 0));
+  }
+
+  const safeName = fileName.replace(/[\\/:*?"<>|]/g, "_").replace(/\.pptx$/i, "");
+  const finalFileName = safeName.toLowerCase().endsWith(".pdf") ? safeName : `${safeName}.pdf`;
+  const blob = doc.output("blob");
+
+  if (triggerDownload && typeof document !== "undefined") {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.style.display = "none";
+    a.href = url;
+    a.download = finalFileName;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }, 1000);
+  }
+  return { blob, fileName: finalFileName };
+}

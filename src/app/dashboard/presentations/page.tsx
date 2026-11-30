@@ -46,6 +46,7 @@ import {
   Copy,
   CopyPlus,
   RotateCcw,
+  FileDown,
 } from "lucide-react";
 import ModernConfirmDialog from "@/components/ModernConfirmDialog";
 import PaginationControls from "@/components/PaginationControls";
@@ -64,6 +65,7 @@ import {
   cleanTemplateWatermark,
   compressImageToJpeg,
   exportSlidesToPptx,
+  exportSlidesToPdf,
   computeCoverTitleFontSizePt,
   extractCleanPlainLines,
   sanitizeSlideDescriptionHtml,
@@ -1722,6 +1724,7 @@ export default function PresentationsPage() {
   const [loadingMeetingSlides, setLoadingMeetingSlides] = useState(false);
   const [isHydratingBulkSlides, setIsHydratingBulkSlides] = useState(false);
   const [exportingMeeting, setExportingMeeting] = useState(false);
+  const [exportingPdf, setExportingPdf] = useState(false);
   const [isBgPickerOpen, setIsBgPickerOpen] = useState(false);
   const [isFramePickerOpen, setIsFramePickerOpen] = useState(false);
 
@@ -3927,6 +3930,49 @@ export default function PresentationsPage() {
     }
   };
 
+  // Birleştirilmiş Sunuyu Toplu PDF Olarak İndir (PPTX ile birebir aynı yerleşim)
+  const downloadCombinedMeetingPdf = async (params: {
+    meeting: MeetingItem;
+    orderedGroups?: OrderedPresentationGroup[];
+  }) => {
+    const { meeting, orderedGroups } = params;
+    if (exportingPdf) return;
+    setExportingPdf(true);
+    const toastId = toast.loading("PDF hazırlanıyor...");
+    try {
+      let fullGroups = orderedGroups || [];
+      if (fullGroups.length === 0 || fullGroups.some((g) => g.isPartial)) {
+        const fullRes = await shieldedFetchJson(`/api/presentations/meetings/${meeting._id}`);
+        const fullData = fullRes.data;
+        if (!fullRes.ok) throw new Error(fullData?.error || "Toplantı slaytları alınamadı.");
+        fullGroups = fullData.orderedPresentations || [];
+      }
+      const combinedSlides = fullGroups.flatMap((g) => g.slides || []);
+      if (combinedSlides.length === 0) {
+        toast.error("Bu toplantıda indirilecek slayt bulunmuyor.", { id: toastId });
+        return;
+      }
+      const { blob } = await exportSlidesToPdf({
+        slides: combinedSlides,
+        fileName: meeting?.title || "Toplu_Sunum",
+        templates,
+        coverTemplate: activeCoverRef.current,
+        meetingBackgroundPreset: meeting.backgroundPreset || "template",
+        meetingPhotoFramePreset: meeting.photoFramePreset || "none",
+        triggerDownload: true,
+        onProgress: (done, total) =>
+          toast.loading(`PDF hazırlanıyor... (${done}/${total} sayfa)`, { id: toastId }),
+      });
+      toast.success(`Toplu sunu PDF olarak indirildi (${formatBytesLabel(blob.size)}).`, {
+        id: toastId,
+      });
+    } catch (err: any) {
+      toast.error(err?.message || "Toplu PDF indirilemedi.", { id: toastId });
+    } finally {
+      setExportingPdf(false);
+    }
+  };
+
   // Birleştirilmiş Sunuyu Sıkıştırılmış Olarak İndir & VDS Üzerinde Sıkıştırılmış Sakla
   const downloadCombinedMeetingPptx = async (params: {
     meeting: MeetingItem;
@@ -5554,6 +5600,15 @@ export default function PresentationsPage() {
                     >
                       <Download className="w-4 h-4" />
                       <span>Birleştirilmiş Sunuyu İndir (.pptx)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => downloadCombinedMeetingPdf({ meeting: selectedMeeting })}
+                      disabled={exportingPdf}
+                      className="h-10 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold shadow-sm inline-flex items-center gap-2 transition-all active:scale-95 disabled:opacity-50"
+                    >
+                      <FileDown className="w-4 h-4" />
+                      <span>{exportingPdf ? "PDF Hazırlanıyor..." : "Toplu PDF İndir (.pdf)"}</span>
                     </button>
                     {canManageSelectedMeeting &&
                       selectedMeeting.closedAt &&
@@ -7530,6 +7585,19 @@ export default function PresentationsPage() {
                   ? "Birleştiriliyor..."
                   : "Birleştirilmiş Sunuyu İndir (.pptx)"}
               </button>
+              <button
+                onClick={() =>
+                  downloadCombinedMeetingPdf({
+                    meeting: manageMeetingModal.meeting,
+                    orderedGroups: manageMeetingModal.orderedPresentations,
+                  })
+                }
+                disabled={exportingPdf || manageMeetingModal.orderedPresentations.length === 0}
+                className="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-semibold shadow-lg shadow-rose-500/20 disabled:opacity-50 flex items-center gap-2"
+              >
+                <FileDown className="w-4 h-4" />
+                {exportingPdf ? "PDF Hazırlanıyor..." : "Toplu PDF İndir (.pdf)"}
+              </button>
             </div>
           </div>
         </div>
@@ -7712,6 +7780,26 @@ export default function PresentationsPage() {
                     <Download aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
                     <span className="hidden xl:inline">
                       {exportingMeeting ? "Hazırlanıyor..." : "Toplu İndir"}
+                    </span>
+                  </button>
+
+                  {/* Toplu PDF İndirme Butonu */}
+                  <button
+                    type="button"
+                    disabled={exportingPdf}
+                    onClick={() =>
+                      downloadCombinedMeetingPdf({
+                        meeting: bulkPreviewModal.meeting,
+                        orderedGroups: bulkPreviewModal.allGroups,
+                      })
+                    }
+                    title="Birleştirilmiş sunumu PDF olarak indir"
+                    aria-label="Birleştirilmiş sunumu PDF olarak indir"
+                    className="px-2.5 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-300/30 text-rose-100 text-xs font-extrabold flex items-center gap-1.5 transition-all active:scale-95 disabled:opacity-50"
+                  >
+                    <FileDown aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+                    <span className="hidden xl:inline">
+                      {exportingPdf ? "PDF Hazırlanıyor..." : "Toplu PDF"}
                     </span>
                   </button>
 
