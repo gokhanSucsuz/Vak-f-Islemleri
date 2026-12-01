@@ -226,8 +226,8 @@ function emptySlide(
     fontSize: "auto",
     titleFontSize: 20,
     titleBold: true,
-    descTopPct: 46,
-    descBottomPct: 96.5,
+    descTopPct: undefined,
+    descBottomPct: undefined,
     photoWidthPct: 41,
     photoHeightPct: 41.6,
     photoLeftPct: 3.2,
@@ -1021,62 +1021,88 @@ function SlidePreviewCard({
           );
         })}
 
-      {/* 2. BAŞLIK KUTUSU (classic, title_only ve title_and_desc şablonlarında — yazıya göre esnek genişler) */}
+      {/* 2. BAŞLIK KUTUSU (classic, title_only ve title_and_desc şablonlarında — sayfa bazlı bağımsız içerik) */}
       {layout.titleBox &&
         (layout.mode === "classic" ||
           layout.mode === "title_only" ||
-          layout.mode === "title_and_desc") && (
-        <div
-          style={
-            layout.mode === "classic"
-              ? {
-                  left: `${titleLeftPct}%`,
-                  top: `${titleTopPct}%`,
-                  minWidth: `${titleWidthPct}%`,
-                  maxWidth: `${Math.max(titleWidthPct, 96.8 - titleLeftPct)}%`,
-                  width: "fit-content",
-                  minHeight: `${titleHeightPct}%`,
-                  height: "auto",
-                }
-              : {
-                  left: "50%",
-                  transform: "translateX(-50%)",
-                  top: `${titleTopPct}%`,
-                  minWidth: `${titleWidthPct}%`,
-                  maxWidth: "94%",
-                  width: "fit-content",
-                  minHeight: `${titleHeightPct}%`,
-                  height: "auto",
-                }
-          }
-          className="absolute bg-gradient-to-b from-white via-slate-50 to-slate-100 border border-slate-300 shadow-[0_4px_12px_rgba(15,23,42,0.18)] flex flex-col items-center justify-center px-3 py-1.5 text-center rounded-[4px]"
-        >
-          <div
-            style={{
-              fontSize: `${titleFontPx}px`,
-              fontWeight: isTitleBold ? 800 : 500,
-              textShadow: isTitleBold
-                ? "0 1.5px 3px rgba(15, 23, 42, 0.36), 0 0 1px rgba(15, 23, 42, 0.2)"
-                : "0 1px 2px rgba(15, 23, 42, 0.2)",
-            }}
-            className="text-slate-950 leading-tight tracking-tight break-words max-w-full"
-          >
-            {slide.fullName || "Adı Soyadı"}
-          </div>
-          <div
-            style={{
-              fontSize: `${titleFontPx}px`,
-              fontWeight: isTitleBold ? 800 : 500,
-              textShadow: isTitleBold
-                ? "0 1.5px 2.5px rgba(15, 23, 42, 0.28), 0 0 1px rgba(15, 23, 42, 0.14)"
-                : "0 1px 2px rgba(15, 23, 42, 0.16)",
-            }}
-            className="text-slate-900 leading-tight tracking-tight break-words max-w-full mt-0.5"
-          >
-            {slide.neighborhood || "...... Mahallesi"}
-          </div>
-        </div>
-      )}
+          layout.mode === "title_and_desc") &&
+        (() => {
+          const cleanMain = (slide.fullName || "").trim();
+          const cleanSub = (slide.neighborhood || "").trim();
+          const hasAnyTitle = Boolean(cleanMain || cleanSub);
+          if (projectorMode && !hasAnyTitle) return null;
+
+          return (
+            <div
+              style={
+                layout.mode === "classic"
+                  ? {
+                      left: `${titleLeftPct}%`,
+                      top: `${titleTopPct}%`,
+                      minWidth: `${titleWidthPct}%`,
+                      maxWidth: `${Math.max(titleWidthPct, 96.8 - titleLeftPct)}%`,
+                      width: "fit-content",
+                      minHeight: `${titleHeightPct}%`,
+                      height: "auto",
+                    }
+                  : {
+                      left: "50%",
+                      transform: "translateX(-50%)",
+                      top: `${titleTopPct}%`,
+                      minWidth: `${titleWidthPct}%`,
+                      maxWidth: "94%",
+                      width: "fit-content",
+                      minHeight: `${titleHeightPct}%`,
+                      height: "auto",
+                    }
+              }
+              className={`absolute flex flex-col items-center justify-center px-3 py-1.5 text-center rounded-[4px] ${
+                hasAnyTitle
+                  ? "bg-gradient-to-b from-white via-slate-50 to-slate-100 border border-slate-300 shadow-[0_4px_12px_rgba(15,23,42,0.18)]"
+                  : "bg-white/55 border-2 border-dashed border-slate-400/60"
+              }`}
+            >
+              {hasAnyTitle ? (
+                <>
+                  {cleanMain && (
+                    <div
+                      style={{
+                        fontSize: `${titleFontPx}px`,
+                        fontWeight: isTitleBold ? 800 : 500,
+                        textShadow: isTitleBold
+                          ? "0 1.5px 3px rgba(15, 23, 42, 0.36), 0 0 1px rgba(15, 23, 42, 0.2)"
+                          : "0 1px 2px rgba(15, 23, 42, 0.2)",
+                      }}
+                      className="text-slate-950 leading-tight tracking-tight break-words max-w-full"
+                    >
+                      {cleanMain}
+                    </div>
+                  )}
+                  {cleanSub && (
+                    <div
+                      style={{
+                        fontSize: `${titleFontPx}px`,
+                        fontWeight: isTitleBold ? 800 : 500,
+                        textShadow: isTitleBold
+                          ? "0 1.5px 2.5px rgba(15, 23, 42, 0.28), 0 0 1px rgba(15, 23, 42, 0.14)"
+                          : "0 1px 2px rgba(15, 23, 42, 0.16)",
+                      }}
+                      className={`text-slate-900 leading-tight tracking-tight break-words max-w-full ${
+                        cleanMain ? "mt-0.5" : ""
+                      }`}
+                    >
+                      {cleanSub}
+                    </div>
+                  )}
+                </>
+              ) : (
+                <span className="text-[11px] font-semibold text-slate-500">
+                  Başlık Alanı (Boş bırakılırsa sunumda görünmez)
+                </span>
+              )}
+            </div>
+          );
+        })()}
 
       {/* 3. AÇIKLAMA ALANI (Sadece şablonda descBox varsa) */}
       {hasDescBox && (
@@ -1110,11 +1136,11 @@ function SlidePreviewCard({
                 </li>
               ))}
             </ul>
-          ) : (
+          ) : !projectorMode ? (
             <div className="text-slate-400 text-xs space-y-1">
               <p>➢ Açıklama maddeleri burada görünecek...</p>
             </div>
-          )}
+          ) : null}
         </div>
       )}
       </div>
@@ -3174,24 +3200,33 @@ export default function PresentationsPage() {
   };
 
   const updateAllSlidesPerson = (patch: { fullName?: string; neighborhood?: string }) => {
-    setSlides((prev) => prev.map((s) => ({ ...s, ...patch })));
+    setSlides((prev) =>
+      prev.map((s, idx) => {
+        const l = resolveTemplateLayoutForId(s.templateId, templates);
+        const slideHasTitle =
+          Boolean(l.titleBox) &&
+          (l.mode === "classic" || l.mode === "title_only" || l.mode === "title_and_desc");
+        if (!slideHasTitle && idx > 0) return s;
+        return { ...s, ...patch };
+      })
+    );
   };
 
   const handleSavePresentation = async () => {
-    const primaryName = (slides[0]?.fullName || activeSlideNameFallback(slides)).trim();
+    const primaryName = activeSlideNameFallback(slides).trim();
     if (!primaryName) {
-      toast.error("Lütfen Adı Soyadı alanını doldurun.");
+      setActiveSlideIdx(0);
+      toast.error("Lütfen sunu kaydı için en az 1. sayfada Başlık / Adı Soyadı alanını doldurun.");
       return;
     }
 
-    const primaryNeighborhood = (slides[0]?.neighborhood || "").trim();
     const normalizedSlides = slides.map((s) => {
       const maxCap = getSlideMaxPhotoCapacity(s, templates);
       const layout = resolveTemplateLayoutForId(s.templateId, templates);
       return {
         ...s,
-        fullName: s.fullName.trim() || primaryName,
-        neighborhood: s.neighborhood.trim() || primaryNeighborhood,
+        fullName: (s.fullName || "").trim(),
+        neighborhood: (s.neighborhood || "").trim(),
         photoCount: layout.mode === "multi_slot" ? maxCap : s.photoCount,
         photos: maxCap > 0 ? (s.photos || []).slice(0, maxCap) : [],
         originalPhotos:
@@ -4473,6 +4508,11 @@ export default function PresentationsPage() {
     const isClassic = activeLayout.mode === "classic";
     const isMultiSlot = activeLayout.mode === "multi_slot";
     const isTitleAndDesc = activeLayout.mode === "title_and_desc";
+    const hasTitleBox =
+      Boolean(activeLayout.titleBox) &&
+      (activeLayout.mode === "classic" ||
+        activeLayout.mode === "title_only" ||
+        activeLayout.mode === "title_and_desc");
     const hasDescBox = Boolean(activeLayout.descBox);
     const canChoosePhotoCount = !isMultiSlot && !isTitleAndDesc;
     const maxPhotoSlots = getSlideMaxPhotoCapacity(activeSlide, templates);
@@ -4484,8 +4524,14 @@ export default function PresentationsPage() {
       meetings.find((m) => m._id === editorMeetingId) || selectedMeeting;
     const editorBgPreset = editorMeeting?.backgroundPreset || "template";
     const editorFramePreset = editorMeeting?.photoFramePreset || "none";
-    const currentTop = activeSlide.descTopPct ?? 46;
-    const currentBottom = activeSlide.descBottomPct ?? 96.5;
+    const defaultDescTop = activeLayout.descBox?.yPct ?? 46;
+    const defaultDescBottom = Math.min(
+      97.5,
+      (activeLayout.descBox?.yPct ?? 46) + (activeLayout.descBox?.hPct ?? 50.5)
+    );
+    const currentTop = activeSlide.descTopPct ?? defaultDescTop;
+    const currentBottom =
+      activeSlide.descBottomPct ?? (isClassic ? 96.5 : defaultDescBottom);
     const currentPhotoW = activeSlide.photoWidthPct ?? 41;
     const currentPhotoH = activeSlide.photoHeightPct ?? 41.6;
     const currentPhotoLeft = activeSlide.photoLeftPct ?? 3.2;
@@ -4521,7 +4567,7 @@ export default function PresentationsPage() {
               onClick={() =>
                 exportSlidesToPptx({
                   slides,
-                  fileName: `${activeSlide.fullName || "sunu"}.pptx`,
+                  fileName: `${activeSlideNameFallback(slides) || activeSlide.fullName || "sunu"}.pptx`,
                   templates,
                   meetingBackgroundPreset: editorBgPreset,
                   meetingPhotoFramePreset: editorFramePreset,
@@ -4558,34 +4604,50 @@ export default function PresentationsPage() {
 
         {/* Slayt Sayfa Sekmeleri */}
         <div className="bg-white p-3 rounded-2xl border border-slate-200 flex flex-wrap items-center gap-2">
-          {slides.map((s, idx) => (
-            <button
-              key={idx}
-              onClick={() => setActiveSlideIdx(idx)}
-              className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-all flex items-center gap-2 ${
-                idx === activeSlideIdx
-                  ? "bg-blue-600 text-white shadow-sm"
-                  : "bg-slate-100 text-slate-700 hover:bg-slate-200"
-              }`}
-            >
-              <span>Sayfa {idx + 1}</span>
-              {s.fullName && (
-                <span className="opacity-80 max-w-[110px] truncate">
-                  ({s.fullName})
-                </span>
-              )}
-            </button>
-          ))}
+          {slides.map((s, idx) => {
+            const tabLayout = resolveTemplateLayoutForId(s.templateId, templates);
+            const tabSubtitle =
+              s.fullName.trim() ||
+              (tabLayout.mode === "multi_slot"
+                ? `${tabLayout.photoSlots.length}'lü Foto`
+                : tabLayout.mode === "blank_text"
+                  ? "Serbest"
+                  : "");
+            return (
+              <button
+                key={idx}
+                onClick={() => setActiveSlideIdx(idx)}
+                className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-all flex items-center gap-2 ${
+                  idx === activeSlideIdx
+                    ? "bg-blue-600 text-white shadow-sm"
+                    : "bg-slate-100 text-slate-700 hover:bg-slate-200"
+                }`}
+              >
+                <span>Sayfa {idx + 1}</span>
+                {tabSubtitle && (
+                  <span className="opacity-80 max-w-[125px] truncate">
+                    ({tabSubtitle})
+                  </span>
+                )}
+              </button>
+            );
+          })}
           <button
             onClick={() => {
               const first = slides[0];
               const targetTplId = activeSlide.templateId || templates[0]?._id;
+              const targetLayout = resolveTemplateLayoutForId(targetTplId, templates);
+              const targetHasTitle =
+                Boolean(targetLayout.titleBox) &&
+                (targetLayout.mode === "classic" ||
+                  targetLayout.mode === "title_only" ||
+                  targetLayout.mode === "title_and_desc");
               setSlides((prev) => [
                 ...prev,
                 {
                   ...emptySlide(targetTplId, templates, activeSlide.photoCount),
-                  fullName: first?.fullName || activeSlide.fullName || "",
-                  neighborhood: first?.neighborhood || activeSlide.neighborhood || "",
+                  fullName: targetHasTitle ? first?.fullName || "" : "",
+                  neighborhood: targetHasTitle ? first?.neighborhood || "" : "",
                   fontFamily: activeSlide.fontFamily || "Verdana",
                   photoFitMode: activeSlide.photoFitMode || "contain",
                   photoWidthPct: activeSlide.photoWidthPct ?? 41,
@@ -4644,6 +4706,8 @@ export default function PresentationsPage() {
                       updateCurrentSlide({
                         templateId: nextTplId,
                         photoCount: nextPhotoCount,
+                        descTopPct: undefined,
+                        descBottomPct: undefined,
                         photos:
                           nextPhotoCount === 0
                             ? []
@@ -4678,57 +4742,158 @@ export default function PresentationsPage() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Adı Soyadı <span className="text-red-500">*</span>{" "}
-                  <span className="text-[10px] font-normal text-slate-400">
-                    (Tüm sayfalara uygulanır)
+            {/* Şablona Özgü Aktif Düzen Bilgisi */}
+            <div className="text-[11px] font-medium px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-100 flex flex-wrap items-center justify-between gap-1.5">
+              <span>
+                {activeLayout.mode === "title_only"
+                  ? "Düzen: Üst Başlık (Açıklama Alanı Yok — Boş veya Fotoğraf Alanı)"
+                  : activeLayout.mode === "blank_text"
+                    ? "Düzen: Serbest Slayt (Başlık ve Açıklama Alanı Yok — Boş veya Fotoğraf Alanı)"
+                    : activeLayout.mode === "title_and_desc"
+                      ? "Düzen: Fotoğrafsız Üst Başlık + Alt Açıklama"
+                      : activeLayout.mode === "multi_slot"
+                        ? `Düzen: ${activeLayout.photoSlots.length}'lü Fotoğraf Şablonu (Başlık ve Açıklama Alanı Yok)`
+                        : "Düzen: Klasik Üst-Sol Fotoğraf + Sağ Üst Başlık + Alt Açıklama"}
+              </span>
+              <span className="px-2 py-0.5 rounded-full bg-white/80 text-[10px] font-bold text-indigo-800 border border-indigo-200/70">
+                Sayfa {activeSlideIdx + 1} Bağımsız İçerik
+              </span>
+            </div>
+
+            {/* Sayfa Başlık Alanı: Sadece seçili şablonda başlık kutusu varsa gösterilir ve yalnızca aktif sayfayı etkiler */}
+            {hasTitleBox ? (
+              <div className="p-3.5 rounded-2xl bg-slate-50/90 border border-slate-200 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                    <Type className="w-3.5 h-3.5 text-indigo-600" />
+                    Sayfa {activeSlideIdx + 1} Başlık Alanı
                   </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {activeSlideIdx > 0 && slides[0]?.fullName && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateCurrentSlide({
+                            fullName: slides[0]?.fullName || "",
+                            neighborhood: slides[0]?.neighborhood || "",
+                          })
+                        }
+                        className="px-2 py-0.5 rounded-lg text-[10.5px] font-semibold bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 transition-colors"
+                        title="1. sayfadaki başlık ve alt başlığı bu sayfaya kopyalar"
+                      >
+                        1. Sayfadan Al
+                      </button>
+                    )}
+                    {activeSlideIdx > 0 &&
+                      (activeSlide.fullName || activeSlide.neighborhood) && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateCurrentSlide({
+                              fullName: "",
+                              neighborhood: "",
+                            })
+                          }
+                          className="px-2 py-0.5 rounded-lg text-[10.5px] font-semibold bg-white hover:bg-red-50 text-red-600 border border-red-200 transition-colors"
+                          title="Yalnızca bu sayfanın başlığını temizler"
+                        >
+                          Başlığı Temizle
+                        </button>
+                      )}
+                    {activeSlideIdx === 0 && slides.length > 1 && activeSlide.fullName.trim() && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          updateAllSlidesPerson({
+                            fullName: activeSlide.fullName,
+                            neighborhood: activeSlide.neighborhood,
+                          });
+                          toast.success("1. sayfa başlığı tüm sayfalara uygulandı.");
+                        }}
+                        className="px-2 py-0.5 rounded-lg text-[10.5px] font-semibold bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 transition-colors"
+                        title="İsterseniz 1. sayfadaki başlığı diğer sayfalara da kopyalar"
+                      >
+                        Diğer Sayfalara Kopyala
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      {activeSlideIdx === 0 ? (
+                        <>
+                          Başlık / Adı Soyadı <span className="text-red-500">*</span>
+                        </>
+                      ) : (
+                        "1. Satır Başlık / Adı Soyadı"
+                      )}
+                    </label>
+                    <input
+                      type="text"
+                      value={activeSlide.fullName}
+                      onChange={(e) =>
+                        updateCurrentSlide({
+                          fullName: e.target.value.replace(/[\r\n\t]+/g, " "),
+                        })
+                      }
+                      placeholder={
+                        activeSlideIdx === 0
+                          ? "Örn: Ahmet YILMAZ"
+                          : "Bu sayfaya özel başlık (veya boş bırakın)"
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 mb-1">
+                      2. Satır Alt Başlık / Mahalle - Köy{" "}
+                      <span className="text-[10px] font-normal text-slate-400">
+                        (Opsiyonel)
+                      </span>
+                    </label>
+                    <input
+                      type="text"
+                      value={activeSlide.neighborhood}
+                      onChange={(e) =>
+                        updateCurrentSlide({
+                          neighborhood: e.target.value.replace(/[\r\n\t]+/g, " "),
+                        })
+                      }
+                      placeholder={
+                        activeSlideIdx === 0
+                          ? "Örn: Karaağaç Mahallesi"
+                          : "Alt başlık / Mahalle (boş bırakılabilir)"
+                      }
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                    />
+                  </div>
+                </div>
+              </div>
+            ) : activeSlideIdx === 0 &&
+              !slides.some((s, i) => i > 0 && s.fullName.trim().length > 0) ? (
+              <div className="p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200 space-y-2">
+                <label className="block text-xs font-bold text-amber-950">
+                  Sunu Klasör Kayıt Adı (Adı Soyadı) <span className="text-red-500">*</span>
                 </label>
+                <p className="text-[11px] text-amber-800">
+                  Seçili şablonda slayt üzerinde başlık kutusu bulunmuyor; girdiğiniz isim sununun toplantı klasöründeki kart adı olarak kullanılır.
+                </p>
                 <input
                   type="text"
                   value={activeSlide.fullName}
                   onChange={(e) =>
-                    updateAllSlidesPerson({
+                    updateCurrentSlide({
                       fullName: e.target.value.replace(/[\r\n\t]+/g, " "),
                     })
                   }
                   placeholder="Örn: Ahmet YILMAZ"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                  className="w-full px-3 py-2 rounded-xl border border-amber-300 bg-white text-sm focus:ring-2 focus:ring-amber-500 outline-none"
                 />
               </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Mahalle / Köy
-                </label>
-                <input
-                  type="text"
-                  value={activeSlide.neighborhood}
-                  onChange={(e) =>
-                    updateAllSlidesPerson({
-                      neighborhood: e.target.value.replace(/[\r\n\t]+/g, " "),
-                    })
-                  }
-                  placeholder="Örn: Karaağaç Mahallesi"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
-                />
-              </div>
-            </div>
-
-            {/* Şablona Özgü Aktif Düzen Bilgisi */}
-            <div className="text-[11px] font-medium px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-100">
-              {activeLayout.mode === "title_only"
-                ? "Düzen: Üst Başlık (Açıklama Alanı Yok — Boş veya Fotoğraf Alanı)"
-                : activeLayout.mode === "blank_text"
-                  ? "Düzen: Serbest Slayt (Açıklama Alanı Yok — Boş veya Fotoğraf Alanı)"
-                  : activeLayout.mode === "title_and_desc"
-                    ? "Düzen: Fotoğrafsız Üst Başlık + Alt Açıklama"
-                    : activeLayout.mode === "multi_slot"
-                      ? `Düzen: ${activeLayout.photoSlots.length}'lü Fotoğraf Şablonu (Açıklama Alanı Yok)`
-                      : "Düzen: Klasik Üst-Sol Fotoğraf + Sağ Üst Başlık + Alt Açıklama"}
-            </div>
+            ) : null}
 
             {canChoosePhotoCount && (
               <div>
@@ -5020,13 +5185,13 @@ export default function PresentationsPage() {
               </div>
             )}
 
-            {/* Başlık Alanı Yazı Ayarları (Başlık kutusu olan şablonlarda) */}
-            {activeLayout.titleBox && (
+            {/* Başlık Alanı Yazı Ayarları (Başlık kutusu olan şablonlarda, sayfa bazlı bağımsız) */}
+            {hasTitleBox && (
               <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
                     <Type className="w-3.5 h-3.5 text-indigo-600" />
-                    Başlık Alanı (Adı Soyadı & Mahalle)
+                    Sayfa {activeSlideIdx + 1} Başlık Punto & Kalınlık Ayarı
                   </span>
                   <div className="flex items-center gap-1.5">
                     <button
@@ -5255,14 +5420,15 @@ export default function PresentationsPage() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <label className="text-xs font-extrabold uppercase tracking-wider text-slate-800 flex items-center gap-1.5">
                     <Edit3 className="w-3.5 h-3.5 text-blue-600" />
-                    Slayt Açıklama Maddeleri
+                    Sayfa {activeSlideIdx + 1} Açıklama Maddeleri
                   </label>
                   <span className="text-[11px] font-semibold text-blue-700 bg-blue-50 px-2.5 py-0.5 rounded-full border border-blue-100">
-                    Canlı ➢ Madde Görünümü Aktif
+                    Sadece Sayfa {activeSlideIdx + 1} • Canlı ➢ Madde Görünümü
                   </span>
                 </div>
                 <RichDescriptionEditor
-                  slideKey={`${editingId || "new"}_${activeSlideIdx}`}
+                  key={`${editingId || "new"}_${activeSlideIdx}_${slides.length}`}
+                  slideKey={`${editingId || "new"}_${activeSlideIdx}_${slides.length}`}
                   initialHtml={activeSlide.descriptionHtml || ""}
                   initialPlain={activeSlide.description || ""}
                   onChange={(html, plain) =>

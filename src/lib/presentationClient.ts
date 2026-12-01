@@ -1831,8 +1831,13 @@ function createWebStageMeasurer() {
     );
     const isTitleBold = item.titleBold !== false;
 
+    const cleanFullName = (item.fullName || "").replace(/[\t ]{2,}/g, " ").trim();
+    const cleanNeighborhood = (item.neighborhood || "").replace(/[\t ]{2,}/g, " ").trim();
+    const hasTitleText = Boolean(cleanFullName || cleanNeighborhood);
+
     let titleRectPct: { xPct: number; yPct: number; wPct: number; hPct: number } | null = null;
     if (
+      hasTitleText &&
       layout.titleBox &&
       (layout.mode === "classic" ||
         layout.mode === "title_only" ||
@@ -1847,14 +1852,16 @@ function createWebStageMeasurer() {
         } else {
           tbEl.style.cssText = `position:absolute;left:50%;transform:translateX(-50%);top:${titleTopPct}%;min-width:${titleWidthPct}%;max-width:94%;width:fit-content;min-height:${titleHeightPct}%;height:auto;padding:6px 12px;border:1px solid #cbd5e1;box-sizing:border-box;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;font-family:Verdana,Geneva,sans-serif;`;
         }
-        const nameDiv = document.createElement("div");
-        nameDiv.style.cssText = `font-size:${effectiveTitlePt}px;font-weight:${isTitleBold ? 800 : 500};line-height:1.25;letter-spacing:-0.025em;overflow-wrap:break-word;max-width:100%;`;
-        nameDiv.textContent = item.fullName || "";
-        tbEl.appendChild(nameDiv);
-        if ((item.neighborhood || "").trim()) {
+        if (cleanFullName) {
+          const nameDiv = document.createElement("div");
+          nameDiv.style.cssText = `font-size:${effectiveTitlePt}px;font-weight:${isTitleBold ? 800 : 500};line-height:1.25;letter-spacing:-0.025em;overflow-wrap:break-word;max-width:100%;`;
+          nameDiv.textContent = cleanFullName;
+          tbEl.appendChild(nameDiv);
+        }
+        if (cleanNeighborhood) {
           const neighDiv = document.createElement("div");
-          neighDiv.style.cssText = `font-size:${effectiveTitlePt}px;font-weight:${isTitleBold ? 800 : 500};line-height:1.25;letter-spacing:-0.025em;overflow-wrap:break-word;max-width:100%;margin-top:2px;`;
-          neighDiv.textContent = item.neighborhood;
+          neighDiv.style.cssText = `font-size:${effectiveTitlePt}px;font-weight:${isTitleBold ? 800 : 500};line-height:1.25;letter-spacing:-0.025em;overflow-wrap:break-word;max-width:100%;${cleanFullName ? "margin-top:2px;" : ""}`;
+          neighDiv.textContent = cleanNeighborhood;
           tbEl.appendChild(neighDiv);
         }
         host.appendChild(tbEl);
@@ -2197,7 +2204,8 @@ export async function exportSlidesToPptx(params: {
         const boxH = (geo.titleRectPct.hPct / 100) * slideH;
         const titlePt = geo.effectiveTitlePt;
         const isTitleBold = geo.isTitleBold;
-        const hasNeighborhood = Boolean((item.neighborhood || "").trim());
+        const cleanFullName = (item.fullName || "").replace(/[\t ]{2,}/g, " ").trim();
+        const cleanNeighborhood = (item.neighborhood || "").replace(/[\t ]{2,}/g, " ").trim();
 
         slide.addShape(pptx.ShapeType.rect, {
           x: boxX,
@@ -2216,20 +2224,21 @@ export async function exportSlidesToPptx(params: {
           },
         });
 
-        const titleTextRuns: any[] = [
-          {
-            text: (item.fullName || "").replace(/[\t ]{2,}/g, " ").trim(),
+        const titleTextRuns: any[] = [];
+        if (cleanFullName) {
+          titleTextRuns.push({
+            text: cleanFullName,
             options: {
               fontSize: titlePt,
               bold: isTitleBold,
               color: "020617",
-              breakLine: hasNeighborhood,
+              breakLine: Boolean(cleanNeighborhood),
             },
-          },
-        ];
-        if (hasNeighborhood) {
+          });
+        }
+        if (cleanNeighborhood) {
           titleTextRuns.push({
-            text: (item.neighborhood || "").replace(/[\t ]{2,}/g, " ").trim(),
+            text: cleanNeighborhood,
             options: {
               fontSize: titlePt,
               bold: isTitleBold,
@@ -2660,17 +2669,21 @@ async function renderSlideToCanvas(params: {
     const isTitleBold = geo.isTitleBold;
     const sizePx = ptPx(titlePt);
     const innerW = Math.max(40, (boxW - 0.2) * P);
+    const cleanFullName = (item.fullName || "").replace(/[\t ]{2,}/g, " ").trim();
+    const cleanNeighborhood = (item.neighborhood || "").replace(/[\t ]{2,}/g, " ").trim();
     const titleLines = [
-      ...pdfWrapRuns(
-        ctx,
-        [{ text: (item.fullName || "").replace(/[\t ]{2,}/g, " ").trim(), bold: isTitleBold, color: "020617" }],
-        innerW,
-        sizePx
-      ),
-      ...((item.neighborhood || "").trim()
+      ...(cleanFullName
         ? pdfWrapRuns(
             ctx,
-            [{ text: (item.neighborhood || "").replace(/[\t ]{2,}/g, " ").trim(), bold: isTitleBold, color: "0F172A" }],
+            [{ text: cleanFullName, bold: isTitleBold, color: "020617" }],
+            innerW,
+            sizePx
+          )
+        : []),
+      ...(cleanNeighborhood
+        ? pdfWrapRuns(
+            ctx,
+            [{ text: cleanNeighborhood, bold: isTitleBold, color: "0F172A" }],
             innerW,
             sizePx
           )

@@ -217,33 +217,25 @@ export async function PUT(
       };
     });
 
-    const firstValidName = sanitizedSlides.find((s) => s.fullName)?.fullName || "";
-    const firstValidNeighborhood =
-      sanitizedSlides.find((s) => s.neighborhood)?.neighborhood || "";
+    const primarySlide = sanitizedSlides.find((s) => s.fullName);
 
-    if (!firstValidName) {
+    if (!primarySlide) {
       return NextResponse.json(
-        { error: "Adı Soyadı alanı zorunludur." },
+        { error: "En az bir sayfada Başlık / Adı Soyadı alanı doldurulmalıdır." },
         { status: 400 }
       );
     }
 
     const finalSlides = sanitizedSlides.map((s) => ({
       ...s,
-      fullName: s.fullName || firstValidName,
-      neighborhood: s.neighborhood || firstValidNeighborhood,
       fontFamily: "Verdana",
     }));
 
     const slidesCompressed = await compressSlides(finalSlides);
     const stats = computeSlideStats(finalSlides, slidesCompressed.length);
-    const summaryTitle = Array.from(
-      new Set(
-        finalSlides.map((s) =>
-          s.neighborhood ? `${s.fullName} (${s.neighborhood})` : s.fullName
-        )
-      )
-    ).join(" | ");
+    const summaryTitle = primarySlide.neighborhood
+      ? `${primarySlide.fullName} (${primarySlide.neighborhood})`
+      : primarySlide.fullName;
     const searchCorpus = finalSlides
       .map((s) => `${s.fullName} ${s.neighborhood} ${s.description || ""}`)
       .join(" ")

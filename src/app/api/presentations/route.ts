@@ -71,18 +71,13 @@ function sanitizeIncomingSlides(rawSlides: ISlideData[]): ISlideData[] {
     };
   });
 
-  const firstValidName = sanitized.find((s) => s.fullName)?.fullName || "";
-  const firstValidNeighborhood =
-    sanitized.find((s) => s.neighborhood)?.neighborhood || "";
-
-  if (!firstValidName) {
+  const firstSlideWithName = sanitized.find((s) => s.fullName);
+  if (!firstSlideWithName) {
     return [];
   }
 
   return sanitized.map((s) => ({
     ...s,
-    fullName: s.fullName || firstValidName,
-    neighborhood: s.neighborhood || firstValidNeighborhood,
     fontFamily: "Verdana",
   }));
 }
@@ -607,13 +602,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const summaryTitle = Array.from(
-      new Set(
-        finalSlides.map((s) =>
-          s.neighborhood ? `${s.fullName} (${s.neighborhood})` : s.fullName
-        )
-      )
-    ).join(" | ");
+    const primarySlide = finalSlides.find((s) => s.fullName) || finalSlides[0];
+    const summaryTitle = primarySlide.neighborhood
+      ? `${primarySlide.fullName} (${primarySlide.neighborhood})`
+      : primarySlide.fullName;
     const searchCorpus = finalSlides
       .map((s) => `${s.fullName} ${s.neighborhood} ${s.description || ""}`)
       .join(" ")
