@@ -4,7 +4,7 @@ import { applyFieldEncryption } from "@/lib/encryption";
 export interface ISlideData {
   fullName: string;
   neighborhood: string;
-  photoCount: 0 | 1 | 2 | 4;
+  photoCount: number;
   photos: string[]; // Sıkıştırılmış JPEG data URI dizisi
   originalPhotos?: string[]; // Kırpma öncesi ilk yüklenen orijinal görseller
   description: string;

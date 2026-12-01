@@ -141,11 +141,84 @@ function activeSlideNameFallback(slides: SlideItem[]): string {
   return slides.find((s) => s.fullName.trim())?.fullName || "";
 }
 
-function emptySlide(defaultTemplateId?: string): SlideItem {
+function resolveTemplateLayoutForId(
+  templateId: string | undefined,
+  templates: PresentationTemplateClient[]
+) {
+  const tpl =
+    (templateId && templates.find((t) => String(t._id) === String(templateId))) ||
+    templates[0] ||
+    null;
+  return tpl?.layoutConfig || DEFAULT_TEMPLATE_LAYOUT;
+}
+
+function resolveTemplateDefaultPhotoCount(
+  templateId: string | undefined,
+  templates: PresentationTemplateClient[],
+  preferredPhotoCount?: number
+): number {
+  const layout = resolveTemplateLayoutForId(templateId, templates);
+  if (layout.mode === "multi_slot") {
+    return Math.max(1, layout.photoSlots.length);
+  }
+  if (layout.mode === "title_and_desc") {
+    return 0;
+  }
+  if (layout.mode === "title_only" || layout.mode === "blank_text") {
+    return preferredPhotoCount !== undefined ? Math.max(0, preferredPhotoCount) : 0;
+  }
+  if (preferredPhotoCount !== undefined && preferredPhotoCount >= 0) {
+    return [0, 1, 2, 4].includes(preferredPhotoCount) ? preferredPhotoCount : 1;
+  }
+  return 1;
+}
+
+function getSlideMaxPhotoCapacity(
+  slide: SlideItem,
+  templates: PresentationTemplateClient[]
+): number {
+  const layout = resolveTemplateLayoutForId(slide.templateId, templates);
+  if (layout.mode === "multi_slot") {
+    return Math.max(1, layout.photoSlots.length);
+  }
+  if (layout.mode === "title_and_desc") {
+    return 0;
+  }
+  return Math.max(0, Number(slide.photoCount ?? 1));
+}
+
+function normalizeSlideForTemplates(
+  slide: SlideItem,
+  templates: PresentationTemplateClient[]
+): SlideItem {
+  const layout = resolveTemplateLayoutForId(slide.templateId, templates);
+  if (layout.mode === "multi_slot") {
+    return {
+      ...slide,
+      photoCount: Math.max(1, layout.photoSlots.length),
+    };
+  }
+  if (layout.mode === "title_and_desc") {
+    return {
+      ...slide,
+      photoCount: 0,
+    };
+  }
+  return slide;
+}
+
+function emptySlide(
+  defaultTemplateId?: string,
+  templates?: PresentationTemplateClient[],
+  preferredPhotoCount?: number
+): SlideItem {
+  const resolvedPhotoCount = templates
+    ? resolveTemplateDefaultPhotoCount(defaultTemplateId, templates, preferredPhotoCount)
+    : preferredPhotoCount ?? 1;
   return {
     fullName: "",
     neighborhood: "",
-    photoCount: 1,
+    photoCount: resolvedPhotoCount,
     photos: [],
     description: "",
     descriptionHtml: "",
@@ -2508,7 +2581,7 @@ export default function PresentationsPage() {
     setEditingId(null);
     setEditorCopySourceInfo(null);
     setEditorMeetingId(openMeeting._id);
-    setSlides([emptySlide(templates[0]?._id)]);
+    setSlides([emptySlide(templates[0]?._id, templates)]);
     setActiveSlideIdx(0);
     setEditorMode(true);
   };
@@ -2678,7 +2751,7 @@ export default function PresentationsPage() {
         fromMeetingTitle: fromTitle,
         summaryTitle: item.summaryTitle,
       });
-      setSlides(clonedSlides);
+      setSlides(clonedSlides.map((s) => normalizeSlideForTemplates(s, templates)));
       setActiveSlideIdx(0);
       setEditorMode(true);
       toast.success(
@@ -2835,7 +2908,11 @@ export default function PresentationsPage() {
         setEditingId(item._id);
         setEditorCopySourceInfo(null);
         setEditorMeetingId(resolvedMeetingId);
-        setSlides(loadedSlides.length > 0 ? loadedSlides : [emptySlide(templates[0]?._id)]);
+        setSlides(
+          loadedSlides.length > 0
+            ? loadedSlides.map((s) => normalizeSlideForTemplates(s, templates))
+            : [emptySlide(templates[0]?._id, templates)]
+        );
         setActiveSlideIdx(0);
         setEditorMode(true);
         return;
@@ -2944,15 +3021,37 @@ export default function PresentationsPage() {
     };
   }, [editorMode, editingId, releaseEditLock]);
 
-  // Fotoğraf Sıkıştırma & Ekleme
-  const handleSlidePhotosUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []);
+  // Fotoğraf Sıkıştırma & Ekleme (Her sayfanın kendi şablon kapasitesine göre bağımsız çalışır)
+  const handleSlidePhotosUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    targetSlotIdx?: number
+  ) => {
+    const inputEl = e.target;
+    const files = Array.from(inputEl.files || []);
     if (files.length === 0) return;
 
-    const current = slides[activeSlideIdx];
-    const maxAllowed = current.photoCount || 1;
-    const remaining = Math.max(0, maxAllowed - current.photos.length);
-    const toProcess = files.slice(0, remaining || maxAllowed);
+    const targetSlideIdx = activeSlideIdx;
+    const current = slides[targetSlideIdx];
+    if (!current) {
+      inputEl.value = "";
+      return;
+    }
+
+    const maxAllowed = getSlideMaxPhotoCapacity(current, templates);
+    if (maxAllowed <= 0) {
+      toast.error("Seçili şablon düzeninde fotoğraf alanı bulunmuyor.");
+      inputEl.value = "";
+      return;
+    }
+
+    const hasExplicitSlot =
+      typeof targetSlotIdx === "number" && targetSlotIdx >= 0 && targetSlotIdx < maxAllowed;
+
+    const remaining = hasExplicitSlot
+      ? Math.max(1, maxAllowed - targetSlotIdx)
+      : Math.max(0, maxAllowed - current.photos.length);
+    const toProcess = files.slice(0, remaining > 0 ? remaining : maxAllowed);
+    const skippedCount = Math.max(0, files.length - toProcess.length);
 
     setCompressingPhotos(true);
     try {
@@ -2962,25 +3061,59 @@ export default function PresentationsPage() {
       );
       setSlides((prev) =>
         prev.map((s, idx) => {
-          if (idx !== activeSlideIdx) return s;
-          const currentOriginals = s.originalPhotos || [...s.photos];
-          const merged =
-            s.photos.length >= maxAllowed
-              ? compressed.slice(0, maxAllowed)
-              : [...s.photos, ...compressed].slice(0, maxAllowed);
-          const mergedOriginals =
-            currentOriginals.length >= maxAllowed
-              ? compressed.slice(0, maxAllowed)
-              : [...currentOriginals, ...compressed].slice(0, maxAllowed);
-          return { ...s, photos: merged, originalPhotos: mergedOriginals };
+          if (idx !== targetSlideIdx) return s;
+          const slideMax = getSlideMaxPhotoCapacity(s, templates);
+          const layout = resolveTemplateLayoutForId(s.templateId, templates);
+          const currentOriginals =
+            s.originalPhotos && s.originalPhotos.length === s.photos.length
+              ? [...s.originalPhotos]
+              : [...s.photos];
+
+          let merged: string[];
+          let mergedOriginals: string[];
+
+          if (hasExplicitSlot && targetSlotIdx < s.photos.length && compressed.length === 1) {
+            merged = [...s.photos];
+            mergedOriginals = [...currentOriginals];
+            merged[targetSlotIdx] = compressed[0];
+            mergedOriginals[targetSlotIdx] = compressed[0];
+          } else if (s.photos.length >= slideMax) {
+            if (compressed.length >= slideMax) {
+              merged = compressed.slice(0, slideMax);
+              mergedOriginals = compressed.slice(0, slideMax);
+            } else {
+              merged = [...s.photos];
+              mergedOriginals = [...currentOriginals];
+              for (let i = 0; i < compressed.length && i < slideMax; i++) {
+                merged[i] = compressed[i];
+                mergedOriginals[i] = compressed[i];
+              }
+            }
+          } else {
+            merged = [...s.photos, ...compressed].slice(0, slideMax);
+            mergedOriginals = [...currentOriginals, ...compressed].slice(0, slideMax);
+          }
+
+          return {
+            ...s,
+            photoCount: layout.mode === "multi_slot" ? slideMax : s.photoCount,
+            photos: merged,
+            originalPhotos: mergedOriginals,
+          };
         })
       );
-      toast.success(`${compressed.length} fotoğraf sıkıştırılarak eklendi.`);
+      if (skippedCount > 0) {
+        toast.success(
+          `${compressed.length} fotoğraf eklendi (bu sayfanın şablon kapasitesi ${maxAllowed} fotoğraftır).`
+        );
+      } else {
+        toast.success(`${compressed.length} fotoğraf sıkıştırılarak eklendi.`);
+      }
     } catch (err: any) {
       toast.error(err.message || "Fotoğraf işlenemedi.");
     } finally {
       setCompressingPhotos(false);
-      e.target.value = "";
+      inputEl.value = "";
     }
   };
 
@@ -3052,11 +3185,21 @@ export default function PresentationsPage() {
     }
 
     const primaryNeighborhood = (slides[0]?.neighborhood || "").trim();
-    const normalizedSlides = slides.map((s) => ({
-      ...s,
-      fullName: s.fullName.trim() || primaryName,
-      neighborhood: s.neighborhood.trim() || primaryNeighborhood,
-    }));
+    const normalizedSlides = slides.map((s) => {
+      const maxCap = getSlideMaxPhotoCapacity(s, templates);
+      const layout = resolveTemplateLayoutForId(s.templateId, templates);
+      return {
+        ...s,
+        fullName: s.fullName.trim() || primaryName,
+        neighborhood: s.neighborhood.trim() || primaryNeighborhood,
+        photoCount: layout.mode === "multi_slot" ? maxCap : s.photoCount,
+        photos: maxCap > 0 ? (s.photos || []).slice(0, maxCap) : [],
+        originalPhotos:
+          maxCap > 0 && Array.isArray(s.originalPhotos)
+            ? s.originalPhotos.slice(0, maxCap)
+            : undefined,
+      };
+    });
 
     setSaving(true);
     try {
@@ -4321,9 +4464,9 @@ export default function PresentationsPage() {
 
   // EDİTÖR GÖRÜNÜMÜ
   if (editorMode) {
-    const activeSlide = slides[activeSlideIdx] || emptySlide(templates[0]?._id);
+    const activeSlide = slides[activeSlideIdx] || emptySlide(templates[0]?._id, templates);
     const activeTpl =
-      (activeSlide.templateId && templates.find((t) => t._id === activeSlide.templateId)) ||
+      (activeSlide.templateId && templates.find((t) => String(t._id) === String(activeSlide.templateId))) ||
       templates[0] ||
       null;
     const activeLayout = activeTpl?.layoutConfig || DEFAULT_TEMPLATE_LAYOUT;
@@ -4332,7 +4475,10 @@ export default function PresentationsPage() {
     const isTitleAndDesc = activeLayout.mode === "title_and_desc";
     const hasDescBox = Boolean(activeLayout.descBox);
     const canChoosePhotoCount = !isMultiSlot && !isTitleAndDesc;
-    const hasPhotoFeature = isMultiSlot || (canChoosePhotoCount && activeSlide.photoCount > 0);
+    const maxPhotoSlots = getSlideMaxPhotoCapacity(activeSlide, templates);
+    const visibleSlidePhotos = activeSlide.photos.slice(0, maxPhotoSlots);
+    const emptySlotCount = Math.max(0, maxPhotoSlots - visibleSlidePhotos.length);
+    const hasPhotoFeature = maxPhotoSlots > 0;
 
     const editorMeeting =
       meetings.find((m) => m._id === editorMeetingId) || selectedMeeting;
@@ -4433,13 +4579,18 @@ export default function PresentationsPage() {
           <button
             onClick={() => {
               const first = slides[0];
+              const targetTplId = activeSlide.templateId || templates[0]?._id;
               setSlides((prev) => [
                 ...prev,
                 {
-                  ...emptySlide(activeSlide.templateId || templates[0]?._id),
+                  ...emptySlide(targetTplId, templates, activeSlide.photoCount),
                   fullName: first?.fullName || activeSlide.fullName || "",
                   neighborhood: first?.neighborhood || activeSlide.neighborhood || "",
                   fontFamily: activeSlide.fontFamily || "Verdana",
+                  photoFitMode: activeSlide.photoFitMode || "contain",
+                  photoWidthPct: activeSlide.photoWidthPct ?? 41,
+                  photoHeightPct: activeSlide.photoHeightPct ?? 41.6,
+                  photoLeftPct: activeSlide.photoLeftPct ?? 3.2,
                 },
               ]);
               setActiveSlideIdx(slides.length);
@@ -4477,9 +4628,8 @@ export default function PresentationsPage() {
                     value={activeSlide.templateId || templates[0]?._id || ""}
                     onChange={(e) => {
                       const nextTplId = e.target.value;
-                      const nextTpl = templates.find((t) => t._id === nextTplId);
-                      const nextLayout = nextTpl?.layoutConfig || DEFAULT_TEMPLATE_LAYOUT;
-                      let nextPhotoCount: 0 | 1 | 2 | 4 = activeSlide.photoCount;
+                      const nextLayout = resolveTemplateLayoutForId(nextTplId, templates);
+                      let nextPhotoCount = activeSlide.photoCount;
                       if (
                         nextLayout.mode === "title_only" ||
                         nextLayout.mode === "blank_text" ||
@@ -4487,19 +4637,21 @@ export default function PresentationsPage() {
                       ) {
                         nextPhotoCount = 0;
                       } else if (nextLayout.mode === "multi_slot") {
-                        nextPhotoCount = (
-                          nextLayout.photoSlots.length >= 3
-                            ? 4
-                            : nextLayout.photoSlots.length === 2
-                              ? 2
-                              : 1
-                        ) as 0 | 1 | 2 | 4;
-                      } else if (nextPhotoCount === 0) {
+                        nextPhotoCount = Math.max(1, nextLayout.photoSlots.length);
+                      } else if (![0, 1, 2, 4].includes(nextPhotoCount) || nextPhotoCount === 0) {
                         nextPhotoCount = 1;
                       }
                       updateCurrentSlide({
                         templateId: nextTplId,
                         photoCount: nextPhotoCount,
+                        photos:
+                          nextPhotoCount === 0
+                            ? []
+                            : activeSlide.photos.slice(0, nextPhotoCount),
+                        originalPhotos:
+                          nextPhotoCount === 0
+                            ? []
+                            : activeSlide.originalPhotos?.slice(0, nextPhotoCount),
                       });
                     }}
                     className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm bg-white focus:ring-2 focus:ring-blue-500 outline-none"
@@ -4592,6 +4744,8 @@ export default function PresentationsPage() {
                         updateCurrentSlide({
                           photoCount: cnt,
                           photos: cnt === 0 ? [] : activeSlide.photos.slice(0, cnt),
+                          originalPhotos:
+                            cnt === 0 ? [] : activeSlide.originalPhotos?.slice(0, cnt),
                         })
                       }
                       className={`py-2 px-2 rounded-xl text-xs font-semibold border transition-all ${
@@ -4612,85 +4766,112 @@ export default function PresentationsPage() {
                 <div className="flex items-center justify-between">
                   <label className="text-xs font-semibold text-slate-700">
                     {isMultiSlot
-                      ? `Şablon Fotoğrafları (${activeSlide.photos.length}/${activeLayout.photoSlots.length} Slot)`
-                      : `Fotoğraflar (${activeSlide.photos.length}/${activeSlide.photoCount})`}
+                      ? `Şablon Fotoğrafları (${visibleSlidePhotos.length}/${maxPhotoSlots} Slot)`
+                      : `Fotoğraflar (${visibleSlidePhotos.length}/${maxPhotoSlots})`}
                   </label>
                   <label className="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold transition-colors">
                     <Upload className="w-3.5 h-3.5" />
-                    {compressingPhotos ? "Sıkıştırılıyor..." : "Fotoğraf Seç"}
+                    {compressingPhotos
+                      ? "Sıkıştırılıyor..."
+                      : visibleSlidePhotos.length > 0 && emptySlotCount > 0
+                        ? `Fotoğraf Ekle (${emptySlotCount} Boş)`
+                        : "Fotoğraf Seç"}
                     <input
+                      key={`slide-photo-upload-${activeSlideIdx}-${maxPhotoSlots}`}
                       type="file"
                       accept="image/*"
-                      multiple={
-                        isMultiSlot
-                          ? activeLayout.photoSlots.length > 1
-                          : activeSlide.photoCount > 1
-                      }
+                      multiple={maxPhotoSlots > 1}
                       disabled={compressingPhotos}
-                      onChange={handleSlidePhotosUpload}
+                      onChange={(e) => handleSlidePhotosUpload(e)}
                       className="hidden"
                     />
                   </label>
                 </div>
 
-                {activeSlide.photos.length > 0 && (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {activeSlide.photos.map((src, idx) => (
-                      <div
-                        key={idx}
-                        className="relative aspect-square rounded-xl border border-slate-200 overflow-hidden bg-slate-50 group"
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {visibleSlidePhotos.map((src, idx) => (
+                    <div
+                      key={`photo-${activeSlideIdx}-${idx}`}
+                      className="relative aspect-square rounded-xl border border-slate-200 overflow-hidden bg-slate-50 group"
+                    >
+                      <ProtectedCanvasImage
+                        src={src}
+                        alt={`Foto ${idx + 1}`}
+                        fit="contain"
+                        className="w-full h-full"
+                      />
+                      <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded-md bg-slate-900/75 text-white text-[10px] font-bold pointer-events-none">
+                        {idx + 1}. Slot
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenCropModal(idx, "crop")}
+                        className="absolute top-1 left-1 p-1 rounded-full bg-blue-600/90 text-white hover:bg-blue-600 transition-all shadow-md group-hover:scale-105"
+                        title="Fotoğrafı Kırp / Kes"
                       >
-                        <ProtectedCanvasImage
-                          src={src}
-                          alt={`Foto ${idx + 1}`}
-                          fit="contain"
-                          className="w-full h-full"
+                        <Scissors className="w-3 h-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenCropModal(idx, "adjust")}
+                        className="absolute top-1 left-7 p-1 rounded-full bg-amber-600/90 text-white hover:bg-amber-600 transition-all shadow-md group-hover:scale-105"
+                        title="Fotoğraf Işık ve Renk Ayarları"
+                      >
+                        <Sun className="w-3 h-3" />
+                      </button>
+                      {activeSlide.originalPhotos?.[idx] &&
+                        activeSlide.originalPhotos[idx] !== src && (
+                          <button
+                            type="button"
+                            onClick={() => handleRevertToOriginal(idx)}
+                            className="absolute top-1 left-13 p-1 rounded-full bg-emerald-600/90 text-white hover:bg-emerald-600 transition-all shadow-md group-hover:scale-105"
+                            title="Fotoğrafı Kırpılmamış Orijinal Haline Döndür"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                          </button>
+                        )}
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateCurrentSlide({
+                            photos: visibleSlidePhotos.filter((_, i) => i !== idx),
+                            originalPhotos: activeSlide.originalPhotos
+                              ?.slice(0, maxPhotoSlots)
+                              .filter((_, i) => i !== idx),
+                          })
+                        }
+                        className="absolute top-1 right-1 p-1 rounded-full bg-red-600 text-white opacity-90 hover:opacity-100"
+                        title="Fotoğrafı Kaldır"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  ))}
+
+                  {Array.from({ length: emptySlotCount }).map((_, emptyOffset) => {
+                    const slotNumber = visibleSlidePhotos.length + emptyOffset + 1;
+                    return (
+                      <label
+                        key={`empty-slot-${activeSlideIdx}-${slotNumber}`}
+                        className="cursor-pointer aspect-square rounded-xl border-2 border-dashed border-slate-200 hover:border-blue-400 hover:bg-blue-50/60 bg-slate-50/70 flex flex-col items-center justify-center gap-1 text-slate-400 hover:text-blue-600 transition-all p-2 text-center"
+                        title={`${slotNumber}. fotoğraf alanına görsel yükle (birden fazla da seçebilirsiniz)`}
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span className="text-[10px] font-bold leading-tight">
+                          {slotNumber}. Fotoğraf Ekle
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          multiple={emptySlotCount > 1}
+                          disabled={compressingPhotos}
+                          onChange={(e) => handleSlidePhotosUpload(e)}
+                          className="hidden"
                         />
-                        <button
-                          type="button"
-                          onClick={() => handleOpenCropModal(idx, "crop")}
-                          className="absolute top-1 left-1 p-1 rounded-full bg-blue-600/90 text-white hover:bg-blue-600 transition-all shadow-md group-hover:scale-105"
-                          title="Fotoğrafı Kırp / Kes"
-                        >
-                          <Scissors className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleOpenCropModal(idx, "adjust")}
-                          className="absolute top-1 left-7 p-1 rounded-full bg-amber-600/90 text-white hover:bg-amber-600 transition-all shadow-md group-hover:scale-105"
-                          title="Fotoğraf Işık ve Renk Ayarları"
-                        >
-                          <Sun className="w-3 h-3" />
-                        </button>
-                        {activeSlide.originalPhotos?.[idx] &&
-                          activeSlide.originalPhotos[idx] !== src && (
-                            <button
-                              type="button"
-                              onClick={() => handleRevertToOriginal(idx)}
-                              className="absolute top-1 left-13 p-1 rounded-full bg-emerald-600/90 text-white hover:bg-emerald-600 transition-all shadow-md group-hover:scale-105"
-                              title="Fotoğrafı Kırpılmamış Orijinal Haline Döndür"
-                            >
-                              <RotateCcw className="w-3 h-3" />
-                            </button>
-                          )}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            updateCurrentSlide({
-                              photos: activeSlide.photos.filter((_, i) => i !== idx),
-                              originalPhotos: activeSlide.originalPhotos?.filter(
-                                (_, i) => i !== idx
-                              ),
-                            })
-                          }
-                          className="absolute top-1 right-1 p-1 rounded-full bg-red-600 text-white opacity-90 hover:opacity-100"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
+                      </label>
+                    );
+                  })}
+                </div>
 
                 {/* Fotoğraf Manuel En/Boy & Sığdırma Ayarları */}
                 <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2.5">

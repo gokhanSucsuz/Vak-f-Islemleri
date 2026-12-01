@@ -175,12 +175,12 @@ export async function PUT(
       return {
         fullName: (s.fullName || "").replace(/\s+/g, " ").trim(),
         neighborhood: (s.neighborhood || "").replace(/\s+/g, " ").trim(),
-        photoCount: ([0, 1, 2, 4].includes(Number(s.photoCount))
-          ? Number(s.photoCount)
-          : 0) as 0 | 1 | 2 | 4,
-        photos: Array.isArray(s.photos) ? s.photos.slice(0, 4) : [],
+        photoCount: Math.min(12, Math.max(0, Math.round(Number(s.photoCount ?? 0) || 0))),
+        photos: Array.isArray(s.photos)
+          ? s.photos.filter((p) => typeof p === "string" && p.length > 0).slice(0, 12)
+          : [],
         originalPhotos: Array.isArray(s.originalPhotos)
-          ? s.originalPhotos.filter((p) => typeof p === "string").slice(0, 4)
+          ? s.originalPhotos.filter((p) => typeof p === "string" && p.length > 0).slice(0, 12)
           : undefined,
         description: cleanPlain,
         descriptionHtml: cleanHtml,

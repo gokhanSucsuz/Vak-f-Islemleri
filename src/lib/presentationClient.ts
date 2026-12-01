@@ -354,7 +354,7 @@ export async function cleanTemplateWatermark(dataUrl: string): Promise<string> {
 export interface SlideItem {
   fullName: string;
   neighborhood: string;
-  photoCount: 0 | 1 | 2 | 4;
+  photoCount: number;
   photos: string[];
   originalPhotos?: string[];
   description: string;
@@ -2149,7 +2149,8 @@ export async function exportSlidesToPptx(params: {
         const areaY = (tPct / 100) * slideH;
         const areaW = (wPct / 100) * slideW;
         const areaH = (hPct / 100) * slideH;
-        const usedPhotos = photos.slice(0, item.photoCount || 4);
+        const maxClassicPhotos = Math.max(0, Number(item.photoCount ?? 1));
+        const usedPhotos = maxClassicPhotos > 0 ? photos.slice(0, maxClassicPhotos) : [];
 
         if (usedPhotos.length > 0) {
           const gapX = (6 / 720) * slideW;
@@ -2613,7 +2614,8 @@ async function renderSlideToCanvas(params: {
     const areaY = (tPct / 100) * slideH;
     const areaW = (wPct / 100) * slideW;
     const areaH = (hPct / 100) * slideH;
-    const usedPhotos = photos.slice(0, item.photoCount || 4);
+    const maxClassicPhotos = Math.max(0, Number(item.photoCount ?? 1));
+    const usedPhotos = maxClassicPhotos > 0 ? photos.slice(0, maxClassicPhotos) : [];
     const gapX = (6 / 720) * slideW;
     const gapY = (6 / 540) * slideH;
     const boxes: Array<{ x: number; y: number; w: number; h: number }> = [];
