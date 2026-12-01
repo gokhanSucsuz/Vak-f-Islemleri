@@ -122,9 +122,12 @@ export type PanelLaunchClaims = {
   aud?: string;
   exp?: number;
   email?: string;
+  name?: string;
   jti?: string;
   uid?: string;
   username?: string;
+  userRole?: string;
+  role?: string;
   sid?: string;
   tv?: number;
   sessionExp?: number;
@@ -293,6 +296,20 @@ async function verifySessionWithPanel(
     return null;
   } finally {
     clearTimeout(timer);
+  }
+}
+
+export function decodeGateUsername(cookieVal?: string): string {
+  if (!cookieVal) return "";
+  try {
+    const parts = cookieVal.split(".");
+    if (parts.length !== 3) return "";
+    const payload = JSON.parse(
+      new TextDecoder().decode(base64UrlToUint8Array(parts[1]))
+    ) as { username?: string };
+    return (payload.username || "").trim().toLowerCase();
+  } catch {
+    return "";
   }
 }
 

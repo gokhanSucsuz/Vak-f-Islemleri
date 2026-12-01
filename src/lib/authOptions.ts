@@ -126,21 +126,13 @@ export const authOptions: NextAuthOptions = {
         token.role = user.role;
         token.id = user.id;
         token.loginTime = Math.floor(Date.now() / 1000);
-      }
-
-      // Güvenlik: 6 Saat Kuralı (6 saat = 21.600 saniye)
-      // Oturum açıldıktan sonra 6 saat geçmişse token'ı geçersiz kıl
-      if (token.loginTime) {
-        const now = Math.floor(Date.now() / 1000);
-        const maxAgeSeconds = 6 * 60 * 60; // 6 saat
-        if (now - (token.loginTime as number) > maxAgeSeconds) {
-          delete token.id;
-          delete token.role;
-          delete token.loginTime;
-          return token;
+        if ((user as any).username) {
+          token.username = (user as any).username;
         }
       }
 
+      // VakıfPanel harici alt sistemlerde bağımsız saat kısıtı uygulanmaz;
+      // oturum sonlandırma merkezi VakıfPanel üzerinden yönetilir.
       return token;
     },
     async session({ session, token }) {
@@ -229,10 +221,10 @@ export const authOptions: NextAuthOptions = {
   },
   session: {
     strategy: "jwt",
-    maxAge: 6 * 60 * 60, // 6 saat (21.600 saniye)
+    maxAge: 30 * 24 * 60 * 60, // VakıfPanel merkezi kapı yönetimli
   },
   jwt: {
-    maxAge: 6 * 60 * 60, // 6 saat (21.600 saniye)
+    maxAge: 30 * 24 * 60 * 60, // VakıfPanel merkezi kapı yönetimli
   },
   secret: process.env.NEXTAUTH_SECRET,
 };

@@ -1,7 +1,8 @@
 import { withAuth } from "next-auth/middleware";
+import { getToken } from "next-auth/jwt";
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
-import { clearAllAuthCookies, verifyGateCookie } from "@/lib/ssoGate";
+import { clearAllAuthCookies, decodeGateUsername, verifyGateCookie } from "@/lib/ssoGate";
 
 const authMiddleware = withAuth(
   function middleware(req) {
@@ -38,13 +39,23 @@ const PROTECTED_APP_PATHS = [
   "/api/admin",
 ];
 
+function getBaseOrigin(req: NextRequest): string {
+  const proto = req.headers.get("x-forwarded-proto")?.split(",")[0]?.trim() || "https";
+  const host = req.headers.get("x-forwarded-host")?.split(",")[0]?.trim() || req.headers.get("host");
+  return (
+    process.env.NEXTAUTH_URL?.replace(/\/+$/, "") ||
+    (host ? `${proto}://${host}` : req.nextUrl.origin)
+  );
+}
+
 export default async function middleware(req: NextRequest, event: any) {
   const { pathname } = req.nextUrl;
   const ssoSecret = process.env.PANEL_SSO_SECRET;
+  const baseOrigin = getBaseOrigin(req);
+  const gateCookie = req.cookies.get("vakif_panel_gate")?.value;
 
   // PANEL_SSO_SECRET tanımlıysa doğrudan URL erişimini ve süresi bitmiş/çıkış yapılmış panel oturumlarını engelle
   if (ssoSecret) {
-    const gateCookie = req.cookies.get("vakif_panel_gate")?.value;
     const isGateValid = gateCookie ? await verifyGateCookie(gateCookie, ssoSecret) : false;
 
     if (!isGateValid) {
@@ -59,14 +70,34 @@ export default async function middleware(req: NextRequest, event: any) {
         );
         return clearAllAuthCookies(apiRes);
       }
-      const proto = req.headers.get("x-forwarded-proto") || "https";
-      const host = req.headers.get("x-forwarded-host") || req.headers.get("host");
-      const baseOrigin =
-        process.env.NEXTAUTH_URL?.replace(/\/+$/, "") ||
-        (host ? `${proto}://${host}` : req.nextUrl.origin);
       const redirectRes = NextResponse.redirect(`${baseOrigin}/yetkisiz-erisim`);
       return clearAllAuthCookies(redirectRes);
     }
+  }
+
+  const nextAuthSecret = process.env.NEXTAUTH_SECRET || ssoSecret;
+  const sessionToken = nextAuthSecret
+    ? await getToken({ req, secret: nextAuthSecret }).catch(() => null)
+    : null;
+  const gateUsername = decodeGateUsername(gateCookie);
+  const tokenUsername = typeof sessionToken?.username === "string" ? sessionToken.username.toLowerCase() : "";
+
+  // Başka bir VakıfPanel kullanıcısı geçiş yaptıysa eski oturumu temizle
+  if (gateUsername && sessionToken?.id && tokenUsername && tokenUsername !== gateUsername) {
+    const cleanRes = NextResponse.redirect(`${baseOrigin}/login`);
+    cleanRes.cookies.set("next-auth.session-token", "", { path: "/", maxAge: 0 });
+    cleanRes.cookies.set("__Secure-next-auth.session-token", "", { path: "/", secure: true, maxAge: 0 });
+    return cleanRes;
+  }
+
+  // Aktif oturumu olan kullanıcıyı tekrar login ekranına sokmadan doğrudan ana panele yönlendir
+  if (
+    (pathname === "/" || pathname === "/login" || pathname === "/sa-login") &&
+    sessionToken?.id &&
+    sessionToken?.role &&
+    (!gateUsername || !tokenUsername || tokenUsername === gateUsername)
+  ) {
+    return NextResponse.redirect(`${baseOrigin}/dashboard`);
   }
 
   const requiresAuth = PROTECTED_APP_PATHS.some((prefix) => pathname.startsWith(prefix));
