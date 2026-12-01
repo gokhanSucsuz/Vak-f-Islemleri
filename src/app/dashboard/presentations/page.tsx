@@ -17,6 +17,7 @@ import {
   Trash2,
   ArrowUp,
   ArrowDown,
+  ArrowUpDown,
   Image as ImageIcon,
   X,
   ChevronLeft,
@@ -81,6 +82,7 @@ interface MeetingItem {
   status: "open" | "closed";
   isLocked: boolean;
   authorizedUserId?: { _id: string; name: string; email?: string } | null;
+  presentationOrder?: string[];
   backgroundPreset?: string;
   photoFramePreset?: string;
   transitionPreset?: string;
@@ -113,6 +115,7 @@ interface PresentationListItem {
   meetingBackgroundPreset?: string;
   meetingPhotoFramePreset?: string;
   summaryTitle: string;
+  orderIndex?: number;
   slideCount: number;
   totalPhotos: number;
   photoBytes?: number;
@@ -1614,6 +1617,21 @@ export default function PresentationsPage() {
     summaryTitle: string;
   } | null>(null);
   const [selectedPersonnelId, setSelectedPersonnelId] = useState<string>("");
+  const [presSortBy, setPresSortBy] = useState<
+    | "meeting_order"
+    | "meeting_order_desc"
+    | "newest"
+    | "oldest"
+    | "name_asc"
+    | "name_desc"
+    | "author_asc"
+    | "slides_desc"
+  >("meeting_order");
+  const [meetingFolderSort, setMeetingFolderSort] = useState<
+    "default" | "date_desc" | "date_asc" | "title_asc" | "count_desc"
+  >("default");
+  const [savingInlineOrder, setSavingInlineOrder] = useState(false);
+  const [hasUnsavedBulkTextEdit, setHasUnsavedBulkTextEdit] = useState(false);
   const [presPage, setPresPage] = useState(1);
   const [presPageSize, setPresPageSize] = useState(12);
   const [presViewMode, setPresViewMode] = useState<"card" | "list">("card");
@@ -3244,6 +3262,7 @@ export default function PresentationsPage() {
 
       setMobileBulkTab("preview");
       setIsBulkOrderConfirmOpen(false);
+      setHasUnsavedBulkTextEdit(false);
       setBulkPreviewModal({
         meeting: data.meeting,
         allGroups,
@@ -3706,6 +3725,7 @@ export default function PresentationsPage() {
         };
       });
       slideCacheRef.current.delete(current.presentationId);
+      setHasUnsavedBulkTextEdit(false);
       toast.success("Slayt açıklaması anında güncellendi.");
       await fetchPresentations();
     } catch (err: any) {
@@ -3930,6 +3950,122 @@ export default function PresentationsPage() {
     }
   };
 
+  // Şablon listesi henüz bellekte değilse dışa aktarım öncesi garanti altına al
+  const ensureTemplatesLoadedForExport = async (): Promise<PresentationTemplateClient[]> => {
+    if (templates.length > 0) return templates;
+    try {
+      const tplRes = await shieldedFetchJson("/api/presentations/template");
+      if (tplRes.ok && tplRes.data) {
+        const fetched: PresentationTemplateClient[] =
+          tplRes.data.templates || (tplRes.data.template ? [tplRes.data.template] : []);
+        if (fetched.length > 0) {
+          setTemplates(fetched);
+          return fetched;
+        }
+      }
+    } catch {
+      // sessiz
+    }
+    return templates;
+  };
+
+  // Ana Sunular Sayfası Üzerinden Belirlenen Sıralamayı Kaydetme (Tek Tıkla veya Satır Taşıma İle)
+  const saveMainPagePresentationOrder = async (
+    nextOrderedItems: PresentationListItem[],
+    successMsg = "Toplantı sunu sıralaması güncellendi."
+  ) => {
+    if (!selectedMeeting || selectedMeeting.status !== "open") return;
+    const presentationOrder = nextOrderedItems.map((it) => it._id);
+    const prevPresentations = presentations;
+
+    // İyimser (0ms) arayüz güncellemesi
+    const reindexed = nextOrderedItems.map((it, idx) => ({
+      ...it,
+      orderIndex: idx + 1,
+    }));
+    setPresentations(reindexed);
+    setPresSortBy("meeting_order");
+    setSavingInlineOrder(true);
+    try {
+      const res = await fetch(`/api/presentations/meetings/${selectedMeeting._id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reorder", presentationOrder }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Sıralama kaydedilemedi.");
+      setMeetings((prev) =>
+        prev.map((m) =>
+          m._id === selectedMeeting._id
+            ? { ...m, ...data.meeting, presentationOrder }
+            : m
+        )
+      );
+      toast.success(successMsg);
+      void fetchAll({ silent: true });
+    } catch (err: any) {
+      setPresentations(prevPresentations);
+      toast.error(err.message || "Sıralama güncellenemedi.");
+    } finally {
+      setSavingInlineOrder(false);
+    }
+  };
+
+  const moveMainPageItemByStep = (itemId: string, delta: -1 | 1) => {
+    if (savingInlineOrder || !selectedMeeting || selectedMeeting.status !== "open") return;
+    const byOrder = [...presentations].sort(
+      (a, b) => (a.orderIndex ?? 9999) - (b.orderIndex ?? 9999)
+    );
+    const curIdx = byOrder.findIndex((p) => p._id === itemId);
+    if (curIdx < 0) return;
+    const targetIdx = curIdx + delta;
+    if (targetIdx < 0 || targetIdx >= byOrder.length) return;
+    const next = [...byOrder];
+    const [moved] = next.splice(curIdx, 1);
+    next.splice(targetIdx, 0, moved);
+    void saveMainPagePresentationOrder(
+      next,
+      `"${moved.summaryTitle}" ${targetIdx + 1}. sıraya taşındı.`
+    );
+  };
+
+  const sortManageModalPresentations = (
+    mode: "name_asc" | "name_desc" | "author_asc" | "created_asc" | "created_desc"
+  ) => {
+    if (!manageMeetingModal || manageMeetingModal.meeting.status !== "open") return;
+    clearAllRankTimers();
+    const sorted = [...manageMeetingModal.orderedPresentations].sort((a, b) => {
+      if (mode === "name_asc") {
+        return (a.summaryTitle || "").localeCompare(b.summaryTitle || "", "tr", {
+          sensitivity: "base",
+        });
+      }
+      if (mode === "name_desc") {
+        return (b.summaryTitle || "").localeCompare(a.summaryTitle || "", "tr", {
+          sensitivity: "base",
+        });
+      }
+      if (mode === "author_asc") {
+        const byAuth = (a.authorName || "").localeCompare(b.authorName || "", "tr", {
+          sensitivity: "base",
+        });
+        if (byAuth !== 0) return byAuth;
+        return (a.summaryTitle || "").localeCompare(b.summaryTitle || "", "tr", {
+          sensitivity: "base",
+        });
+      }
+      if (mode === "created_asc") {
+        return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+      }
+      return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+    });
+    setManageMeetingModal({
+      ...manageMeetingModal,
+      orderedPresentations: sorted,
+    });
+    toast.success("Liste sıralandı. Kalıcı olması için 'Sıralamayı Kaydet' butonuna basın.");
+  };
+
   // Birleştirilmiş Sunuyu Toplu PDF Olarak İndir (PPTX ile birebir aynı yerleşim)
   const downloadCombinedMeetingPdf = async (params: {
     meeting: MeetingItem;
@@ -3940,6 +4076,10 @@ export default function PresentationsPage() {
     setExportingPdf(true);
     const toastId = toast.loading("PDF hazırlanıyor...");
     try {
+      if (hasUnsavedBulkTextEdit && bulkPreviewModal?.meeting._id === meeting._id) {
+        await handleBulkSlideInstantSave();
+      }
+      const activeTemplates = await ensureTemplatesLoadedForExport();
       let fullGroups = orderedGroups || [];
       if (fullGroups.length === 0 || fullGroups.some((g) => g.isPartial)) {
         const fullRes = await shieldedFetchJson(`/api/presentations/meetings/${meeting._id}`);
@@ -3955,7 +4095,7 @@ export default function PresentationsPage() {
       const { blob } = await exportSlidesToPdf({
         slides: combinedSlides,
         fileName: meeting?.title || "Toplu_Sunum",
-        templates,
+        templates: activeTemplates,
         coverTemplate: activeCoverRef.current,
         meetingBackgroundPreset: meeting.backgroundPreset || "template",
         meetingPhotoFramePreset: meeting.photoFramePreset || "none",
@@ -3982,6 +4122,12 @@ export default function PresentationsPage() {
     const { meeting, orderedGroups, saveOrderFirst = false } = params;
     setExportingMeeting(true);
     try {
+      const hadUnsavedText =
+        hasUnsavedBulkTextEdit && bulkPreviewModal?.meeting._id === meeting._id;
+      if (hadUnsavedText) {
+        await handleBulkSlideInstantSave();
+      }
+
       if (saveOrderFirst && orderedGroups && meeting.status === "open") {
         const presentationOrder = orderedGroups.map((g) => g.presentationId);
         await fetch(`/api/presentations/meetings/${meeting._id}`, {
@@ -3992,32 +4138,36 @@ export default function PresentationsPage() {
       }
 
       // 1. Önce sunucuda güncel sıkıştırılmış .pptx arşivi var mı kontrol et (varsa 0ms yeniden üretimle anında indir!)
-      const cachedRes = await fetch(
-        `/api/presentations/meetings/${meeting._id}?downloadCombined=1`
-      );
-      if (cachedRes.status === 200) {
-        const archivedBlob = await cachedRes.blob();
-        if (archivedBlob.size > 0) {
-          const rawTitle = meeting?.title || "Toplu_Sunum";
-          const safeName = `${rawTitle.replace(/[\\/:*?"<>|]/g, "_")}.pptx`;
-          const url = URL.createObjectURL(archivedBlob);
-          const a = document.createElement("a");
-          a.style.display = "none";
-          a.href = url;
-          a.download = safeName;
-          document.body.appendChild(a);
-          a.click();
-          setTimeout(() => {
-            document.body.removeChild(a);
-            URL.revokeObjectURL(url);
-          }, 1000);
-          toast.success(
-            `Sıkıştırılmış birleştirilmiş sunum indirildi (${formatBytesLabel(archivedBlob.size)}).`
-          );
-          void fetchAll({ silent: true });
-          return;
+      if (!hadUnsavedText) {
+        const cachedRes = await fetch(
+          `/api/presentations/meetings/${meeting._id}?downloadCombined=1`
+        );
+        if (cachedRes.status === 200) {
+          const archivedBlob = await cachedRes.blob();
+          if (archivedBlob.size > 0) {
+            const rawTitle = meeting?.title || "Toplu_Sunum";
+            const safeName = `${rawTitle.replace(/[\\/:*?"<>|]/g, "_")}.pptx`;
+            const url = URL.createObjectURL(archivedBlob);
+            const a = document.createElement("a");
+            a.style.display = "none";
+            a.href = url;
+            a.download = safeName;
+            document.body.appendChild(a);
+            a.click();
+            setTimeout(() => {
+              document.body.removeChild(a);
+              URL.revokeObjectURL(url);
+            }, 1000);
+            toast.success(
+              `Sıkıştırılmış birleştirilmiş sunum indirildi (${formatBytesLabel(archivedBlob.size)}).`
+            );
+            void fetchAll({ silent: true });
+            return;
+          }
         }
       }
+
+      const activeTemplates = await ensureTemplatesLoadedForExport();
 
       // 2. Güncel arşiv yoksa veya slaytlar değiştiyse eksiksiz tüm slaytları şifreli kanaldan al
       let fullGroups = orderedGroups || [];
@@ -4038,11 +4188,11 @@ export default function PresentationsPage() {
         return;
       }
 
-      // 3. Kayıpsız yüksek çözünürlüklü + Kapak Slaytı (Sayfa 1) + SlideMaster tekilleştirmeli + DEFLATE-9 sıkıştırmalı .pptx üret ve indir
+      // 3. Sistemdeki canlı önizlemeyle birebir aynı yerleşimde + Kapak Slaytı + SlideMaster tekilleştirmeli + DEFLATE-9 sıkıştırmalı .pptx üret ve indir
       const { blob, fileName } = await exportSlidesToPptx({
         slides: combinedSlides,
         fileName: `${meeting?.title || "Toplu_Sunum"}.pptx`,
-        templates,
+        templates: activeTemplates,
         coverTemplate: activeCoverRef.current,
         meetingBackgroundPreset: meeting.backgroundPreset || "template",
         meetingPhotoFramePreset: meeting.photoFramePreset || "none",
@@ -5307,7 +5457,22 @@ export default function PresentationsPage() {
               <span>Toplantı Dosyaları — İşlem yapmak için aktif veya geçmiş bir klasör seçin</span>
             </h2>
             {meetings.length > 0 && (
-              <div className="flex items-center gap-2 text-xs font-bold">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+                <div className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-xl bg-white border border-slate-200 shadow-2xs">
+                  <ArrowUpDown className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                  <select
+                    aria-label="Toplantı klasörlerini sırala"
+                    value={meetingFolderSort}
+                    onChange={(e) => setMeetingFolderSort(e.target.value as any)}
+                    className="bg-transparent text-xs font-bold text-slate-700 outline-none cursor-pointer"
+                  >
+                    <option value="default">Sırala: Açık Üstte & Tarih</option>
+                    <option value="date_desc">Tarih (En Yeni Üstte)</option>
+                    <option value="date_asc">Tarih (En Eski Üstte)</option>
+                    <option value="title_asc">Toplantı Adı (A → Z)</option>
+                    <option value="count_desc">Sunu Sayısı (Çok → Az)</option>
+                  </select>
+                </div>
                 <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
                   Aktif: {meetings.filter((m) => m.status === "open").length}
                 </span>
@@ -5328,6 +5493,18 @@ export default function PresentationsPage() {
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               {[...meetings]
                 .sort((a, b) => {
+                  if (meetingFolderSort === "date_desc") {
+                    return new Date(b.meetingDate).getTime() - new Date(a.meetingDate).getTime();
+                  }
+                  if (meetingFolderSort === "date_asc") {
+                    return new Date(a.meetingDate).getTime() - new Date(b.meetingDate).getTime();
+                  }
+                  if (meetingFolderSort === "title_asc") {
+                    return (a.title || "").localeCompare(b.title || "", "tr", { sensitivity: "base" });
+                  }
+                  if (meetingFolderSort === "count_desc") {
+                    return (b.recordCount || 0) - (a.recordCount || 0);
+                  }
                   if (a.status === "open" && b.status !== "open") return -1;
                   if (a.status !== "open" && b.status === "open") return 1;
                   return (
@@ -5934,12 +6111,90 @@ export default function PresentationsPage() {
                 )
               : presentations;
 
+            const sortedPresentations = [...filteredPresentations].sort((a, b) => {
+              const rankA = a.orderIndex ?? 9999;
+              const rankB = b.orderIndex ?? 9999;
+              if (presSortBy === "meeting_order") {
+                return rankA - rankB;
+              }
+              if (presSortBy === "meeting_order_desc") {
+                return rankB - rankA;
+              }
+              if (presSortBy === "newest") {
+                return new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime();
+              }
+              if (presSortBy === "oldest") {
+                return new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime();
+              }
+              if (presSortBy === "name_asc") {
+                return (a.summaryTitle || "").localeCompare(b.summaryTitle || "", "tr", {
+                  sensitivity: "base",
+                });
+              }
+              if (presSortBy === "name_desc") {
+                return (b.summaryTitle || "").localeCompare(a.summaryTitle || "", "tr", {
+                  sensitivity: "base",
+                });
+              }
+              if (presSortBy === "author_asc") {
+                const byAuthor = (a.createdBy?.name || "").localeCompare(
+                  b.createdBy?.name || "",
+                  "tr",
+                  { sensitivity: "base" }
+                );
+                return byAuthor !== 0 ? byAuthor : rankA - rankB;
+              }
+              if (presSortBy === "slides_desc") {
+                const bySlides = (b.slideCount || 0) - (a.slideCount || 0);
+                return bySlides !== 0 ? bySlides : rankA - rankB;
+              }
+              return rankA - rankB;
+            });
+
+            const canInlineReorder =
+              selectedMeeting.status === "open" &&
+              canManageSelectedMeeting &&
+              presSortBy === "meeting_order" &&
+              !selectedPersonnelId &&
+              !search.trim();
+
+            const canSaveCurrentSortAsOrder =
+              selectedMeeting.status === "open" &&
+              canManageSelectedMeeting &&
+              presSortBy !== "meeting_order" &&
+              !selectedPersonnelId &&
+              !search.trim() &&
+              sortedPresentations.length > 1;
+
+            const toggleListColumnSort = (
+              col: "order" | "name" | "author" | "slides" | "date"
+            ) => {
+              setPresPage(1);
+              if (col === "order") {
+                setPresSortBy((p) =>
+                  p === "meeting_order" ? "meeting_order_desc" : "meeting_order"
+                );
+              } else if (col === "name") {
+                setPresSortBy((p) => (p === "name_asc" ? "name_desc" : "name_asc"));
+              } else if (col === "author") {
+                setPresSortBy((p) =>
+                  p === "author_asc" ? "meeting_order" : "author_asc"
+                );
+              } else if (col === "slides") {
+                setPresSortBy((p) =>
+                  p === "slides_desc" ? "meeting_order" : "slides_desc"
+                );
+              } else if (col === "date") {
+                setPresSortBy((p) => (p === "newest" ? "oldest" : "newest"));
+              }
+            };
+
             const presTotalPages = Math.max(
               1,
-              Math.ceil(filteredPresentations.length / presPageSize)
+              Math.ceil(sortedPresentations.length / presPageSize)
             );
             const safePresPage = Math.min(presPage, presTotalPages);
-            const paginatedPresentations = filteredPresentations.slice(
+            const paginatedPresentations = sortedPresentations.slice(
               (safePresPage - 1) * presPageSize,
               safePresPage * presPageSize
             );
@@ -6015,6 +6270,47 @@ export default function PresentationsPage() {
                           <span>Liste</span>
                         </button>
                       </div>
+
+                      {/* Sıralama Seçici: Belirlenen Sıralama ve Diğer Sıralama Seçenekleri */}
+                      <div className="inline-flex items-center gap-1.5 h-9.5 px-3 rounded-xl border border-slate-200/90 bg-white hover:border-blue-300 shadow-2xs transition-colors">
+                        <ArrowUpDown className="w-3.5 h-3.5 text-blue-600 shrink-0" aria-hidden="true" />
+                        <select
+                          aria-label="Sunuları sırala"
+                          value={presSortBy}
+                          onChange={(e) => {
+                            setPresSortBy(e.target.value as any);
+                            setPresPage(1);
+                          }}
+                          className="bg-transparent text-xs sm:text-sm font-bold text-slate-700 outline-none cursor-pointer"
+                        >
+                          <option value="meeting_order">Sırala: Belirlenen Sıralamaya Göre (1 → N)</option>
+                          <option value="meeting_order_desc">Belirlenen Sıralama (Ters: N → 1)</option>
+                          <option value="newest">Eklenme Tarihi (En Yeni Üstte)</option>
+                          <option value="oldest">Eklenme Tarihi (En Eski Üstte)</option>
+                          <option value="name_asc">Ad Soyad / Hane (A → Z)</option>
+                          <option value="name_desc">Ad Soyad / Hane (Z → A)</option>
+                          <option value="author_asc">Hazırlayan Personel (A → Z)</option>
+                          <option value="slides_desc">Sayfa Sayısı (Çok → Az)</option>
+                        </select>
+                      </div>
+
+                      {canSaveCurrentSortAsOrder && (
+                        <button
+                          type="button"
+                          disabled={savingInlineOrder}
+                          onClick={() =>
+                            saveMainPagePresentationOrder(
+                              sortedPresentations,
+                              "Seçili sıralama toplantının resmi sunum sırası olarak kaydedildi."
+                            )
+                          }
+                          title="Şu an ekranda gördüğünüz sıralamayı toplantının resmi sunu sırası olarak kaydet"
+                          className="h-9.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs transition-all active:scale-95"
+                        >
+                          <Save className="w-3.5 h-3.5 shrink-0" />
+                          <span>Bu Sırayı Kaydet</span>
+                        </button>
+                      )}
 
                       {authorOptions.length > 0 && (
                         <select
@@ -6130,14 +6426,48 @@ export default function PresentationsPage() {
                                       <PresentationIcon className="w-6 h-6" />
                                     </div>
                                   )}
+                                  <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded-md bg-blue-600/95 text-white text-[10px] font-extrabold tabular-nums shadow-xs">
+                                    #{item.orderIndex ?? "-"}
+                                  </span>
                                   <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded-md bg-slate-900/80 backdrop-blur-xs text-white text-[10px] font-extrabold">
                                     {item.slideCount} Sayfa
                                   </span>
                                 </div>
 
                                 <div className="min-w-0 flex-1">
-                                  <div className="font-extrabold text-slate-900 group-hover:text-blue-700 text-sm line-clamp-2 leading-snug transition-colors">
-                                    {item.summaryTitle}
+                                  <div className="flex items-start justify-between gap-1.5">
+                                    <div className="font-extrabold text-slate-900 group-hover:text-blue-700 text-sm line-clamp-2 leading-snug transition-colors">
+                                      {item.summaryTitle}
+                                    </div>
+                                    {canInlineReorder && (
+                                      <div
+                                        className="flex items-center gap-0.5 shrink-0"
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
+                                        <button
+                                          type="button"
+                                          disabled={savingInlineOrder || (item.orderIndex ?? 1) <= 1}
+                                          onClick={() => moveMainPageItemByStep(item._id, -1)}
+                                          title="Sıralamada 1 yukarı taşı"
+                                          className="p-1 rounded-lg bg-slate-100 hover:bg-blue-100 text-slate-600 hover:text-blue-700 disabled:opacity-35 transition-colors"
+                                        >
+                                          <ArrowUp className="w-3 h-3" />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          disabled={
+                                            savingInlineOrder ||
+                                            (item.orderIndex ?? presentations.length) >=
+                                              presentations.length
+                                          }
+                                          onClick={() => moveMainPageItemByStep(item._id, 1)}
+                                          title="Sıralamada 1 aşağı taşı"
+                                          className="p-1 rounded-lg bg-slate-100 hover:bg-blue-100 text-slate-600 hover:text-blue-700 disabled:opacity-35 transition-colors"
+                                        >
+                                          <ArrowDown className="w-3 h-3" />
+                                        </button>
+                                      </div>
+                                    )}
                                   </div>
                                   <div className="inline-flex items-center gap-1.5 mt-1.5 px-2 py-0.5 rounded-md bg-blue-50/80 text-[11px] font-bold text-blue-700">
                                     <span>{item.createdBy?.name || "Personel"}</span>
@@ -6280,8 +6610,11 @@ export default function PresentationsPage() {
                                 className="p-3.5 flex items-center justify-between gap-3 hover:bg-blue-50/40 cursor-pointer"
                               >
                                 <div className="flex items-center gap-2.5 min-w-0">
-                                  <span className="w-6 h-6 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-extrabold flex items-center justify-center shrink-0 tabular-nums">
-                                    {globalIdx}
+                                  <span
+                                    title="Belirlenen Toplantı Sırası"
+                                    className="w-6 h-6 rounded-lg bg-blue-50 text-blue-700 border border-blue-200/80 text-[11px] font-extrabold flex items-center justify-center shrink-0 tabular-nums"
+                                  >
+                                    {item.orderIndex ?? globalIdx}
                                   </span>
                                   <div className="min-w-0">
                                     <div className="text-sm font-extrabold text-slate-900 truncate">
@@ -6357,33 +6690,58 @@ export default function PresentationsPage() {
                               <tr className="bg-slate-50 text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
                                 <th
                                   scope="col"
-                                  className="py-3 pl-4 pr-2 w-11 border-b border-slate-200/80"
+                                  onClick={() => toggleListColumnSort("order")}
+                                  title="Belirlenen sıralamaya göre sırala"
+                                  className="py-3 pl-4 pr-2 w-20 border-b border-slate-200/80 cursor-pointer hover:text-blue-700 select-none"
                                 >
-                                  #
+                                  <span className="inline-flex items-center gap-1">
+                                    <span>Sıra</span>
+                                    <ArrowUpDown className="w-3 h-3 opacity-60" />
+                                  </span>
                                 </th>
                                 <th
                                   scope="col"
-                                  className="py-3 px-3 border-b border-slate-200/80"
+                                  onClick={() => toggleListColumnSort("name")}
+                                  title="Ad soyad / hane bilgisine göre sırala"
+                                  className="py-3 px-3 border-b border-slate-200/80 cursor-pointer hover:text-blue-700 select-none"
                                 >
-                                  Sunu / Hane Bilgisi
+                                  <span className="inline-flex items-center gap-1">
+                                    <span>Sunu / Hane Bilgisi</span>
+                                    <ArrowUpDown className="w-3 h-3 opacity-60" />
+                                  </span>
                                 </th>
                                 <th
                                   scope="col"
-                                  className="py-3 px-2.5 w-40 xl:w-44 border-b border-slate-200/80"
+                                  onClick={() => toggleListColumnSort("author")}
+                                  title="Hazırlayan personele göre sırala"
+                                  className="py-3 px-2.5 w-40 xl:w-44 border-b border-slate-200/80 cursor-pointer hover:text-blue-700 select-none"
                                 >
-                                  Hazırlayan
+                                  <span className="inline-flex items-center gap-1">
+                                    <span>Hazırlayan</span>
+                                    <ArrowUpDown className="w-3 h-3 opacity-60" />
+                                  </span>
                                 </th>
                                 <th
                                   scope="col"
-                                  className="py-3 px-2.5 w-44 xl:w-52 border-b border-slate-200/80"
+                                  onClick={() => toggleListColumnSort("slides")}
+                                  title="Sayfa sayısına göre sırala"
+                                  className="py-3 px-2.5 w-44 xl:w-52 border-b border-slate-200/80 cursor-pointer hover:text-blue-700 select-none"
                                 >
-                                  İçerik & Boyut
+                                  <span className="inline-flex items-center gap-1">
+                                    <span>İçerik & Boyut</span>
+                                    <ArrowUpDown className="w-3 h-3 opacity-60" />
+                                  </span>
                                 </th>
                                 <th
                                   scope="col"
-                                  className="hidden xl:table-cell py-3 px-2.5 w-26 border-b border-slate-200/80"
+                                  onClick={() => toggleListColumnSort("date")}
+                                  title="Eklenme tarihine göre sırala"
+                                  className="hidden xl:table-cell py-3 px-2.5 w-28 border-b border-slate-200/80 cursor-pointer hover:text-blue-700 select-none"
                                 >
-                                  Tarih
+                                  <span className="inline-flex items-center gap-1">
+                                    <span>Tarih</span>
+                                    <ArrowUpDown className="w-3 h-3 opacity-60" />
+                                  </span>
                                 </th>
                                 <th
                                   scope="col"
@@ -6409,8 +6767,46 @@ export default function PresentationsPage() {
                                     onClick={() => handleOpenRecord(item, "preview")}
                                     className="even:bg-slate-50/50 odd:bg-white hover:bg-blue-50/50 transition-colors cursor-pointer group"
                                   >
-                                    <td className="py-3 pl-4 pr-2 text-xs font-bold text-slate-400 tabular-nums border-b border-slate-100">
-                                      {globalIdx}
+                                    <td
+                                      className="py-3 pl-4 pr-2 text-xs font-bold tabular-nums border-b border-slate-100"
+                                      onClick={(e) => {
+                                        if (canInlineReorder) e.stopPropagation();
+                                      }}
+                                    >
+                                      <div className="inline-flex items-center gap-1">
+                                        <span
+                                          title="Belirlenen Toplantı Sırası"
+                                          className="inline-flex items-center justify-center min-w-6 h-6 px-1.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200/80 text-[11px] font-extrabold"
+                                        >
+                                          {item.orderIndex ?? globalIdx}
+                                        </span>
+                                        {canInlineReorder && (
+                                          <div className="flex flex-col">
+                                            <button
+                                              type="button"
+                                              disabled={savingInlineOrder || (item.orderIndex ?? 1) <= 1}
+                                              onClick={() => moveMainPageItemByStep(item._id, -1)}
+                                              title="1 yukarı taşı"
+                                              className="p-0.5 rounded hover:bg-blue-100 text-slate-500 hover:text-blue-700 disabled:opacity-30"
+                                            >
+                                              <ArrowUp className="w-3 h-3" />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              disabled={
+                                                savingInlineOrder ||
+                                                (item.orderIndex ?? presentations.length) >=
+                                                  presentations.length
+                                              }
+                                              onClick={() => moveMainPageItemByStep(item._id, 1)}
+                                              title="1 aşağı taşı"
+                                              className="p-0.5 rounded hover:bg-blue-100 text-slate-500 hover:text-blue-700 disabled:opacity-30"
+                                            >
+                                              <ArrowDown className="w-3 h-3" />
+                                            </button>
+                                          </div>
+                                        )}
+                                      </div>
                                     </td>
                                     <td className="py-3 px-3 min-w-0 border-b border-slate-100">
                                       <div className="flex items-center gap-2.5 min-w-0">
@@ -7389,6 +7785,51 @@ export default function PresentationsPage() {
               </button>
             </div>
 
+            {manageMeetingModal.meeting.status === "open" &&
+              manageMeetingModal.orderedPresentations.length > 1 && (
+                <div className="flex flex-wrap items-center gap-1.5 px-3 py-2 rounded-2xl bg-slate-50 border border-slate-200/80">
+                  <span className="text-[11px] font-extrabold text-slate-600 inline-flex items-center gap-1 mr-1">
+                    <ArrowUpDown className="w-3.5 h-3.5 text-blue-600" />
+                    Hızlı Sırala:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => sortManageModalPresentations("name_asc")}
+                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 text-[11px] font-bold transition-colors"
+                  >
+                    Ad Soyad (A → Z)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => sortManageModalPresentations("name_desc")}
+                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 text-[11px] font-bold transition-colors"
+                  >
+                    Ad Soyad (Z → A)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => sortManageModalPresentations("author_asc")}
+                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 text-[11px] font-bold transition-colors"
+                  >
+                    Personele Göre (A → Z)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => sortManageModalPresentations("created_asc")}
+                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 text-[11px] font-bold transition-colors"
+                  >
+                    Eklenme (Eski → Yeni)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => sortManageModalPresentations("created_desc")}
+                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 text-[11px] font-bold transition-colors"
+                  >
+                    Eklenme (Yeni → Eski)
+                  </button>
+                </div>
+              )}
+
             <div ref={reorderListRef} className="flex-1 overflow-y-auto space-y-2.5 pr-1">
               {manageMeetingModal.orderedPresentations.length === 0 ? (
                 <div className="text-center py-10 text-sm text-slate-500">
@@ -8122,6 +8563,7 @@ export default function PresentationsPage() {
                           bulkPreviewModal.flatSlides[bulkIdx]?.slide.description || ""
                         }
                         onChange={(html, plain) => {
+                          setHasUnsavedBulkTextEdit(true);
                           setBulkPreviewModal((prev) => {
                             if (!prev) return null;
                             const target = prev.flatSlides[bulkIdx];

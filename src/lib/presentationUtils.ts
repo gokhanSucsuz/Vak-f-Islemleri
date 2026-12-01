@@ -52,29 +52,45 @@ export function sanitizeSlideHtmlServer(rawHtml: string, fallbackPlain = ""): st
     .replace(/<\s*br\s*\/?>/gi, " ")
     .replace(/<\/(p|div|li|h[1-6]|tr|blockquote)>/gi, "\n")
     .replace(/<(p|div|li|h[1-6]|tr|blockquote)\b[^>]*>/gi, "")
+    .replace(/<font\b[^>]*color=["']?(#[0-9a-fA-F]{6})["']?[^>]*>([\s\S]*?)<\/font>/gi, '<span data-keep-color="$1">$2</span>')
     .replace(/<\/?font\b[^>]*>/gi, "")
-    .replace(/<\/?span\b[^>]*>/gi, "");
+    .replace(/<span\b[^>]*style=["'][^"']*?(?:^|;|\s)color\s*:\s*(#[0-9a-fA-F]{6})\b[^"']*["'][^>]*>([\s\S]*?)<\/span>/gi, '<span data-keep-color="$1">$2</span>')
+    .replace(/<span\b(?![^>]*data-keep-color=)[^>]*>([\s\S]*?)<\/span>/gi, "$1")
+    .replace(/<span\b(?![^>]*data-keep-color=)[^>]*>/gi, "");
 
-  // Sadece temiz <b>/<strong>, <i>/<em>, <u> etiketlerini koru, diğer tüm etiketleri soy
+  // Sadece temiz <b>/<strong>, <i>/<em>, <u> ve kurumsal renk <span style="color:#RRGGBB"> etiketlerini koru
   const stripped = withoutDangerous.replace(
-    /<(\/?)([a-z0-9-]+)(?:\s[^>]*)?>/gi,
-    (_match, slash: string, tag: string) => {
+    /<(\/?)([a-z0-9-]+)([^>]*)>/gi,
+    (_match, slash: string, tag: string, attrs: string) => {
       const lower = tag.toLowerCase();
       if (lower === "b" || lower === "strong") return `<${slash}strong>`;
       if (lower === "i" || lower === "em") return `<${slash}em>`;
       if (lower === "u") return `<${slash}u>`;
+      if (lower === "span") {
+        if (slash) return "</span>";
+        const colorM = attrs.match(/data-keep-color=["'](#[0-9a-fA-F]{6})["']/i);
+        if (colorM) {
+          const hex = colorM[1].toUpperCase();
+          if (hex !== "#0F172A" && hex !== "#111827" && hex !== "#000000") {
+            return `<span style="color:${hex}">`;
+          }
+        }
+        return "<span>";
+      }
       return "";
     }
   );
 
   const lines = stripped
     .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, "")
-    .replace(/&nbsp;/gi, " ")
+    .replace(/&nbsp;|\u00A0/gi, " ")
     .split(/\r?\n/)
     .map((line) => {
-      // Satır başındaki olası etiketlerin içindeki ya da dışındaki madde işaretlerini temizle
+      // Çoklu boşlukları/sekmeleri tek boşluğa indir ve satır başı kopya madde işaretlerini temizle
       return line
-        .replace(/^(\s*(?:<(?:strong|em|u)>)*)\s*(?:[➢➤➔→•●▪▫◦❖✓✔✦»›]|[-–—*]+(?=\s))\s*/u, "$1")
+        .replace(/<span>([\s\S]*?)<\/span>/g, "$1")
+        .replace(/[\t ]{2,}/g, " ")
+        .replace(/^(\s*(?:<(?:strong|em|u|span[^>]*)>)*)\s*(?:[➢➤➔→•●▪▫◦❖✓✔✦»›]|[-–—*]+(?=\s))\s*/u, "$1")
         .trim();
     })
     .filter((line) => line.replace(/<[^>]+>/g, "").trim().length > 0);
@@ -150,7 +166,7 @@ export function buildMeetingArchiveSignature(params: {
     const ts = d.updatedAt ? new Date(d.updatedAt).getTime() : 0;
     return `${String(d._id)}:${ts}`;
   });
-  return `v3|cov=${params.coverStamp || "none"}|bg=${params.backgroundPreset || "template"}|fr=${params.photoFramePreset || "none"}|${parts.join(",")}`;
+  return `v5|cov=${params.coverStamp || "none"}|bg=${params.backgroundPreset || "template"}|fr=${params.photoFramePreset || "none"}|${parts.join(",")}`;
 }
 
 /**

@@ -258,6 +258,9 @@ export async function GET(
         status: meeting.status,
         isLocked: Boolean(meeting.isLocked),
         authorizedUserId: meeting.authorizedUserId || null,
+        presentationOrder: Array.isArray(meeting.presentationOrder)
+          ? meeting.presentationOrder.map((pid: any) => String(pid))
+          : [],
         backgroundPreset: meeting.backgroundPreset || "template",
         photoFramePreset: meeting.photoFramePreset || "none",
         transitionPreset: (meeting as any).transitionPreset || "kurumsal_kaydir",
@@ -579,6 +582,9 @@ export async function PATCH(
         _id: meeting._id,
         status: meeting.status,
         isLocked: Boolean(meeting.isLocked),
+        presentationOrder: Array.isArray(meeting.presentationOrder)
+          ? meeting.presentationOrder.map((pid: any) => String(pid))
+          : [],
         closedAt: meeting.closedAt,
         downloadedAt: meeting.downloadedAt,
         photosExpireAt: meeting.photosExpireAt,

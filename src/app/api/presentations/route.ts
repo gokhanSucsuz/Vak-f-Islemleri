@@ -203,14 +203,54 @@ export async function GET(req: NextRequest) {
     }
 
     // HIZLANDIRMA: slidesCompressed (MB'larca fotoğraf) liste sorgusunda hiç çekilmez!
-    const records = await Presentation.find(query)
-      .select("-slidesCompressed")
-      .populate("createdBy", "name")
-      .populate("lockedBy", "name")
-      .populate("meetingId", "title status meetingDate backgroundPreset photoFramePreset")
-      .sort({ createdAt: -1 })
-      .limit(300)
-      .lean();
+    const [rawRecords, meetingOrderDoc] = await Promise.all([
+      Presentation.find(query)
+        .select("-slidesCompressed")
+        .populate("createdBy", "name")
+        .populate("lockedBy", "name")
+        .populate("meetingId", "title status meetingDate backgroundPreset photoFramePreset")
+        .sort({ createdAt: 1 })
+        .limit(300)
+        .lean(),
+      meetingId
+        ? PresentationMeeting.findById(meetingId).select("presentationOrder").lean()
+        : Promise.resolve(null),
+    ]);
+
+    // Toplantının belirlenen sunu sırasını (presentationOrder) birebir uygula;
+    // henüz sıralamaya girmemiş yeni kayıtlar eklenme sırasına (createdAt: 1) göre sona eklenir.
+    let records: any[] = rawRecords as any[];
+    const orderRankMap = new Map<string, number>();
+    if (meetingId) {
+      const byId = new Map<string, any>(records.map((r: any) => [String(r._id), r]));
+      const ordered: any[] = [];
+      const seen = new Set<string>();
+      const savedOrder: string[] = Array.isArray((meetingOrderDoc as any)?.presentationOrder)
+        ? (meetingOrderDoc as any).presentationOrder
+        : [];
+      for (const pid of savedOrder) {
+        const hit = byId.get(String(pid));
+        if (hit && !seen.has(String(hit._id))) {
+          ordered.push(hit);
+          seen.add(String(hit._id));
+        }
+      }
+      for (const r of records) {
+        if (!seen.has(String(r._id))) {
+          ordered.push(r);
+          seen.add(String(r._id));
+        }
+      }
+      ordered.forEach((r, idx) => {
+        orderRankMap.set(String(r._id), idx + 1);
+      });
+      records = ordered;
+    } else {
+      records = [...records].reverse();
+      records.forEach((r, idx) => {
+        orderRankMap.set(String(r._id), idx + 1);
+      });
+    }
 
     // Eski kayıtlarda kart özet alanları (totalPhotos === null) henüz yazılmamışsa bir kez hesapla ve arka planda kaydet
     const missingIds = records
@@ -283,6 +323,7 @@ export async function GET(req: NextRequest) {
         meetingPhotoFramePreset:
           (r.meetingId as any)?.photoFramePreset || "none",
         summaryTitle: r.summaryTitle,
+        orderIndex: orderRankMap.get(String(r._id)) ?? 9999,
          _searchCorpus: legacy ? legacy.searchCorpus : r.searchCorpus || "",
         slideCount: legacy ? legacy.slideCount : r.slideCount || 1,
         totalPhotos: legacy ? legacy.totalPhotos : r.totalPhotos ?? 0,

@@ -53,6 +53,9 @@ export async function GET() {
         status: m.status,
         isLocked: Boolean(m.isLocked),
         authorizedUserId: m.authorizedUserId || null,
+        presentationOrder: Array.isArray((m as any).presentationOrder)
+          ? (m as any).presentationOrder.map((id: any) => String(id))
+          : [],
         backgroundPreset: m.backgroundPreset || "template",
         photoFramePreset: (m as any).photoFramePreset || "none",
         transitionPreset: (m as any).transitionPreset || "kurumsal_kaydir",
