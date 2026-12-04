@@ -551,9 +551,9 @@ export default function PetitionsPage() {
   };
 
   /**
-   * Hücrenin en az 3 satır genişliğinde (boş olsa bile 3 satır) görünmesini garanti eder
+   * Hücrenin en az 2 satır genişliğinde (boş olsa bile 2 satır) görünmesini garanti eder
    */
-  const enforceCellMinLines = (cell: HTMLElement, minLines = 3) => {
+  const enforceCellMinLines = (cell: HTMLElement, minLines = 2) => {
     if (cell.querySelector("table")) return;
     cell.style.minHeight = minLines >= 3 ? "44pt" : "28pt";
     // Mevcut padding boş satırlarını temizle, gerçek içerik satırlarını koru
@@ -693,6 +693,10 @@ export default function PetitionsPage() {
           cell.style.border = "1.5px solid #000";
         }
         if (!cell.getAttribute("style")?.trim()) cell.removeAttribute("style");
+        // Önceki pad satırlarını temizle ki varsayılan satır sayısı (en az 2 satır) temiz şekilde yeniden kurulsun
+        Array.from(cell.querySelectorAll<HTMLElement>('p[data-pad-line="true"]')).forEach((p) =>
+          p.remove()
+        );
         const paragraphs = Array.from(cell.querySelectorAll("p"));
         if (paragraphs.length > 0) {
           const nonEmpty = paragraphs.filter(
@@ -702,10 +706,7 @@ export default function PetitionsPage() {
             cell.innerHTML = "<p>&nbsp;</p>";
           } else {
             paragraphs.forEach((p) => {
-              if (
-                (p.textContent || "").replace(/\u00a0/g, " ").trim().length === 0 &&
-                p.getAttribute("data-pad-line") !== "true"
-              ) {
+              if ((p.textContent || "").replace(/\u00a0/g, " ").trim().length === 0) {
                 p.remove();
               }
             });
@@ -774,7 +775,7 @@ export default function PetitionsPage() {
               } else if (sampleCells[1]?.style.width) {
                 valTd.style.width = sampleCells[1].style.width;
               }
-              valTd.innerHTML = `<p><span data-live-field="coal_householdNotes" style="font-weight:normal;">&nbsp;</span></p><p data-pad-line="true">&nbsp;</p><p data-pad-line="true">&nbsp;</p>`;
+              valTd.innerHTML = `<p><span data-live-field="coal_householdNotes" style="font-weight:normal;">&nbsp;</span></p><p data-pad-line="true">&nbsp;</p>`;
 
               newTr.appendChild(labelTd);
               newTr.appendChild(valTd);
@@ -803,11 +804,11 @@ export default function PetitionsPage() {
               .toLocaleUpperCase("tr-TR");
             if (!txt) return;
 
-            let targetLines = isCoal ? 3 : 0;
+            let targetLines = isCoal ? 2 : 0;
             if (/MEDEN[İI]\s*HAL[İI]|ÇOCUKLARI|SOSYAL\s*DURUMU/.test(txt)) {
-              targetLines = Math.max(targetLines, isCoal ? 3 : 6);
+              targetLines = Math.max(targetLines, isCoal ? 2 : 6);
             } else if (/\bADRES[İI]?\b|\b[İI]MZA\b|HANE\s*B[İI]LG[İI]LER[İI]/.test(txt)) {
-              targetLines = Math.max(targetLines, 3);
+              targetLines = Math.max(targetLines, isCoal ? 2 : 3);
             }
             if (!targetLines) return;
 
@@ -831,13 +832,13 @@ export default function PetitionsPage() {
             }
           });
 
-          // Kömür dilekçesinde her satır en az 3 satır boş genişlikte; detaylı dilekçede en az 2 (imza 3) satır
+          // Kömür dilekçesinde her satır varsayılan en az 2 satır boş genişlikte; detaylı dilekçede en az 2 (imza 3) satır
           const rowText = (tr.textContent || "")
             .replace(/\u00a0/g, " ")
             .trim()
             .toLocaleUpperCase("tr-TR");
           const isImzaRow = /\b[İI]MZA\b/.test(rowText);
-          const minRowLines = isCoal ? 3 : isImzaRow ? 3 : 2;
+          const minRowLines = isCoal ? 2 : isImzaRow ? 3 : 2;
           cells.forEach((cell, cIdx) => {
             if (cell.querySelector("table")) return;
             cell.style.minHeight = minRowLines >= 3 ? "44pt" : "28pt";
@@ -1287,7 +1288,7 @@ export default function PetitionsPage() {
 
   /**
    * Dilekçe üzerine yazılan bilgiler koyu (bold) olmaz ve tüm harfler BÜYÜK (UPPERCASE) olarak yansır.
-   * Kömür dilekçesinde her satır en az 3 satır yüksekliğini korur.
+   * Kömür dilekçesinde her satır varsayılan en az 2 satır yüksekliğini korur.
    */
   const syncLiveFieldsToEditor = (
     nameVal: string,
@@ -1302,7 +1303,7 @@ export default function PetitionsPage() {
     const cleanTc = (tcVal || "").replace(/\D/g, "").slice(0, 11);
     const upperSubject = (subjectVal || "").toLocaleUpperCase("tr-TR");
     const activeDate = dateDotVal || editorDateStr || formatDateDotTR(new Date());
-    const minLinesForCell = editorType === "komur" ? 3 : 2;
+    const minLinesForCell = 2;
 
     const normTr = (s: string) =>
       s
@@ -1492,7 +1493,7 @@ export default function PetitionsPage() {
                   targetCell.innerHTML = `<p style="font-weight:normal;"><span data-live-field="${fieldKey}" style="font-weight:normal;">\u00a0</span></p>`;
                 }
               }
-              enforceCellMinLines(targetCell, 3);
+              enforceCellMinLines(targetCell, 2);
             }
           }
         });
@@ -1520,7 +1521,7 @@ export default function PetitionsPage() {
             .filter(Boolean);
           if (lines.length <= 1) {
             el.textContent = lines[0] || "\u00a0";
-            enforceCellMinLines(parentCell, 3);
+            enforceCellMinLines(parentCell, 2);
           } else {
             parentCell.innerHTML = lines
               .map((line, lIdx) =>
@@ -1529,12 +1530,12 @@ export default function PetitionsPage() {
                   : `<p style="font-weight:normal;">${line}</p>`
               )
               .join("");
-            enforceCellMinLines(parentCell, 3);
+            enforceCellMinLines(parentCell, 2);
           }
         } else {
           el.textContent = upperVal || "\u00a0";
           if (parentCell) {
-            enforceCellMinLines(parentCell, 3);
+            enforceCellMinLines(parentCell, 2);
           }
         }
       });

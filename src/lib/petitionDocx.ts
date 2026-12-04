@@ -149,7 +149,7 @@ function htmlToDocxChildren(html: string): Array<Paragraph | Table> {
       const rows = Array.from(el.querySelectorAll("tr")).map((tr) => {
         const rowUpper = (tr.textContent || "").trim().toLocaleUpperCase("tr-TR");
         const minCellLines = isCoalTable
-          ? 3
+          ? 2
           : !tableBorderless
             ? /\b[İI]MZA\b/.test(rowUpper)
               ? 3
