@@ -45,6 +45,8 @@ import {
   Settings,
   FileSpreadsheet,
   Lock,
+  BarChart3,
+  Plus,
 } from "lucide-react";
 import ModernConfirmDialog, { DialogType } from "@/components/ModernConfirmDialog";
 import PaginationControls from "@/components/PaginationControls";
@@ -55,6 +57,8 @@ import {
 } from "@/lib/staffIdentity";
 
 type PetitionKind = "detayli" | "matbu" | "komur";
+type PetitionMainTab = "detayli" | "matbu" | "komur" | "istatistik";
+type CoalQuickFilter = "all" | "eligible" | "over" | "renter" | "debtor";
 type PetitionFilterType = "all" | "general" | PetitionKind;
 type PetitionSortBy =
   | "date_desc"
@@ -253,18 +257,78 @@ export default function PetitionsPage() {
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [typeFilter, setTypeFilter] = useState<PetitionFilterType>("all");
+  const [activeTab, setActiveTab] = useState<PetitionMainTab>("detayli");
+  const [typeFilter, setTypeFilter] = useState<PetitionFilterType>("detayli");
+  const [coalFilter, setCoalFilter] = useState<CoalQuickFilter>("all");
   const [sortBy, setSortBy] = useState<PetitionSortBy>("date_desc");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(50);
   const [totalPages, setTotalPages] = useState(1);
   const [totalRecords, setTotalRecords] = useState(0);
-  const [stats, setStats] = useState({
+  const [stats, setStats] = useState<{
+    totalCount: number;
+    detayliCount: number;
+    matbuCount: number;
+    komurCount: number;
+    coalStats: {
+      eligibleCount: number;
+      overLimitCount: number;
+      renterCount: number;
+      debtorCount: number;
+      avgPerCapitaIncome: number;
+      totalIncomeSum: number;
+      totalDebtSum: number;
+      totalHouseholdMembers: number;
+    };
+    staffBreakdown: Array<{
+      name: string;
+      email: string;
+      detayli: number;
+      matbu: number;
+      komur: number;
+      total: number;
+    }>;
+  }>({
     totalCount: 0,
     detayliCount: 0,
     matbuCount: 0,
     komurCount: 0,
+    coalStats: {
+      eligibleCount: 0,
+      overLimitCount: 0,
+      renterCount: 0,
+      debtorCount: 0,
+      avgPerCapitaIncome: 0,
+      totalIncomeSum: 0,
+      totalDebtSum: 0,
+      totalHouseholdMembers: 0,
+    },
+    staffBreakdown: [],
   });
+
+  const handleSelectTab = useCallback(
+    (tab: PetitionMainTab) => {
+      setActiveTab(tab);
+      setPage(1);
+      if (tab === "detayli") {
+        setTypeFilter("detayli");
+        setCoalFilter("all");
+        setSortBy((prev) =>
+          ["date_desc", "date_asc", "name_asc", "name_desc"].includes(prev) ? prev : "date_desc"
+        );
+      } else if (tab === "matbu") {
+        setTypeFilter("matbu");
+        setCoalFilter("all");
+        setSortBy((prev) =>
+          ["date_desc", "date_asc", "name_asc", "name_desc"].includes(prev) ? prev : "date_desc"
+        );
+      } else if (tab === "komur") {
+        setTypeFilter("komur");
+        setSortBy("per_capita_asc");
+      }
+    },
+    []
+  );
 
   // Poverty Threshold (Güncel Kişi Başı Muhtaçlık Tutarı)
   const [povertyThreshold, setPovertyThreshold] = useState<number>(7368);
@@ -408,6 +472,7 @@ export default function PetitionsPage() {
         page: String(page),
         limit: String(pageSize),
         type: typeFilter,
+        coalFilter: typeFilter === "komur" ? coalFilter : "all",
         sortBy,
       });
       if (debouncedSearch.trim()) params.set("search", debouncedSearch.trim());
@@ -427,13 +492,26 @@ export default function PetitionsPage() {
         detayliCount: data.stats?.detayliCount || 0,
         matbuCount: data.stats?.matbuCount || 0,
         komurCount: data.stats?.komurCount || 0,
+        coalStats: {
+          eligibleCount: data.stats?.coalStats?.eligibleCount || 0,
+          overLimitCount: data.stats?.coalStats?.overLimitCount || 0,
+          renterCount: data.stats?.coalStats?.renterCount || 0,
+          debtorCount: data.stats?.coalStats?.debtorCount || 0,
+          avgPerCapitaIncome: data.stats?.coalStats?.avgPerCapitaIncome || 0,
+          totalIncomeSum: data.stats?.coalStats?.totalIncomeSum || 0,
+          totalDebtSum: data.stats?.coalStats?.totalDebtSum || 0,
+          totalHouseholdMembers: data.stats?.coalStats?.totalHouseholdMembers || 0,
+        },
+        staffBreakdown: Array.isArray(data.stats?.staffBreakdown)
+          ? data.stats.staffBreakdown
+          : [],
       });
     } catch (err: any) {
       toast.error(err.message || "Liste yüklenemedi");
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize, typeFilter, sortBy, debouncedSearch]);
+  }, [page, pageSize, typeFilter, coalFilter, sortBy, debouncedSearch]);
 
   useEffect(() => {
     fetchTemplates();
@@ -1821,13 +1899,36 @@ export default function PetitionsPage() {
     records: PetitionRecord[];
     threshold: number;
   }> => {
+    const effectiveSort =
+      activeTab === "komur" &&
+      [
+        "per_capita_asc",
+        "per_capita_desc",
+        "rent_desc",
+        "rent_asc",
+        "debt_desc",
+        "debt_asc",
+        "income_asc",
+        "income_desc",
+        "household_desc",
+        "household_asc",
+        "name_asc",
+        "name_desc",
+        "date_desc",
+        "date_asc",
+      ].includes(sortBy)
+        ? sortBy
+        : "per_capita_asc";
     const params = new URLSearchParams({
       page: "1",
       limit: "5000",
-      type: typeFilter === "all" ? "komur" : typeFilter,
-      sortBy,
+      type: "komur",
+      coalFilter: activeTab === "komur" ? coalFilter : "all",
+      sortBy: effectiveSort,
     });
-    if (debouncedSearch.trim()) params.set("search", debouncedSearch.trim());
+    if (debouncedSearch.trim() && activeTab === "komur") {
+      params.set("search", debouncedSearch.trim());
+    }
     const res = await fetch(`/api/petitions?${params.toString()}`);
     if (!res.ok) throw new Error("Rapor verileri alınamadı");
     const data = await res.json();
@@ -2852,7 +2953,7 @@ export default function PetitionsPage() {
   // ANA DİLEKÇE MERKEZİ & ARAMA LİSTESİ
   // =========================================================================
   return (
-    <div key="petition-main-view" className="space-y-6">
+    <div key="petition-main-view" className="space-y-3.5">
       {/* Gizli Şablon File Inputları */}
       <input
         ref={detayliInputRef}
@@ -2876,1398 +2977,1585 @@ export default function PetitionsPage() {
         onChange={(e) => handleUploadTemplate("komur", e.target.files?.[0])}
       />
 
-      {/* Kurumsal Koyu Lacivert Üst Başlık & Uyumlu Aksiyon Barı */}
-      <div className="rounded-3xl p-5 sm:p-6 bg-gradient-to-r from-[#0b192c] via-[#132c52] to-[#1e3a8a] text-white shadow-xl shadow-slate-900/15 border border-slate-800/60 flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 print:hidden">
-        <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-          <div className="p-3.5 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white shadow-lg shadow-blue-950/50 ring-1 ring-white/20 shrink-0">
-            <FileText className="w-6 h-6 sm:w-7 sm:h-7" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2 mb-1">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-[11px] font-bold text-blue-200">
-                <Sparkles className="w-3 h-3 text-amber-300" />
-                Kurumsal Dilekçe Otomasyonu
-              </span>
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-[11px] font-bold text-emerald-200">
-                Word (.docx) & Tek Sayfa A4 Çıktı
-              </span>
+      {/* ================================================================= */}
+      {/* KOMPAKT RESMİ ÜST BAŞLIK, SEKME ÇUBUĞU VE SEKMESİNE ÖZEL BUTON     */}
+      {/* ================================================================= */}
+      <div className="rounded-2xl bg-gradient-to-r from-[#0b192c] via-[#12284c] to-[#1e3a8a] text-white shadow-md border border-slate-800/70 px-4 py-3 sm:px-5 sm:py-3.5 print:hidden">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          {/* Sol: Resmi Kurum Başlığı */}
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center shrink-0">
+              {activeTab === "komur" ? (
+                <Flame className="w-5 h-5 text-amber-300" />
+              ) : activeTab === "matbu" ? (
+                <FileCheck2 className="w-5 h-5 text-emerald-300" />
+              ) : activeTab === "istatistik" ? (
+                <BarChart3 className="w-5 h-5 text-sky-300" />
+              ) : (
+                <FileText className="w-5 h-5 text-indigo-200" />
+              )}
             </div>
-            <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight">
-              Dilekçe İşlemleri
-            </h1>
-            <p className="text-xs sm:text-sm text-blue-100/85 mt-0.5 max-w-2xl">
-              Şablon üzerinden detaylı, matbu veya kömür yardımı dilekçesi hazırlayın, yazdırın, Word indirin ve arşivleyin.
-            </p>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center justify-end gap-2.5 w-full xl:w-auto shrink-0">
-          {isSuperAdmin && (
-            <button
-              type="button"
-              onClick={() => setIsTemplateModalOpen(true)}
-              className="flex-1 sm:flex-none h-10.5 px-4 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 whitespace-nowrap backdrop-blur-xs transition-all active:scale-95"
-            >
-              <UploadCloud className="w-4 h-4 text-blue-200 shrink-0" />
-              <span>Şablonları Yönet</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => handleStartFromTemplate("komur")}
-            className="flex-1 sm:flex-none h-11 px-4 sm:px-5 rounded-2xl bg-gradient-to-r from-stone-700 via-amber-700 to-orange-700 hover:from-stone-600 hover:via-amber-600 hover:to-orange-600 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-lg shadow-stone-950/40 ring-1 ring-amber-300/30 transition-all hover:-translate-y-0.5 active:scale-95"
-          >
-            <Flame className="w-4 h-4 text-amber-300 shrink-0" />
-            <span>Kömür Matbu Dilekçe Al</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleStartFromTemplate("matbu")}
-            className="flex-1 sm:flex-none h-11 px-4 sm:px-5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-lg shadow-emerald-950/35 ring-1 ring-white/20 transition-all hover:-translate-y-0.5 active:scale-95"
-          >
-            <FileCheck2 className="w-4 h-4 shrink-0" />
-            <span>Matbu Dilekçe Al</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => handleStartFromTemplate("detayli")}
-            className="flex-1 sm:flex-none h-11 px-4 sm:px-5 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 hover:from-amber-400 hover:via-orange-500 hover:to-rose-400 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-lg shadow-orange-950/35 ring-1 ring-white/25 transition-all hover:-translate-y-0.5 active:scale-95"
-          >
-            <FilePlus2 className="w-4 h-4 shrink-0" />
-            <span>Detaylı Dilekçe Al</span>
-          </button>
-        </div>
-      </div>
-
-      {/* İstatistik Kartları */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4 print:hidden">
-        <button
-          type="button"
-          onClick={() => {
-            setTypeFilter("all");
-            setSortBy("date_desc");
-            setPage(1);
-          }}
-          className={`gov-card p-4 sm:p-5 rounded-2xl sm:rounded-3xl flex items-center gap-4 text-left transition-all ${
-            typeFilter === "all" ? "ring-2 ring-blue-600 bg-blue-50/30" : "hover:bg-slate-50"
-          }`}
-        >
-          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center shrink-0">
-            <FileText className="w-5 h-5 sm:w-6 sm:h-6" />
-          </div>
-          <div>
-            <p className="text-[11px] sm:text-xs font-bold text-slate-400 uppercase tracking-wider">
-              Toplam Dilekçe
-            </p>
-            <h3 className="text-xl sm:text-2xl font-black text-slate-900 tabular-nums">
-              {stats.totalCount}
-            </h3>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setTypeFilter("detayli");
-            setSortBy("date_desc");
-            setPage(1);
-          }}
-          className={`gov-card p-4 sm:p-5 rounded-2xl sm:rounded-3xl flex items-center gap-4 text-left transition-all ${
-            typeFilter === "detayli" ? "ring-2 ring-indigo-600 bg-indigo-50/30" : "hover:bg-slate-50"
-          }`}
-        >
-          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-indigo-50 text-indigo-600 border border-indigo-100 flex items-center justify-center shrink-0">
-            <FilePlus2 className="w-5 h-5 sm:w-6 sm:h-6" />
-          </div>
-          <div>
-            <p className="text-[11px] sm:text-xs font-bold text-slate-400 uppercase tracking-wider">
-              Detaylı Dilekçe
-            </p>
-            <h3 className="text-xl sm:text-2xl font-black text-indigo-700 tabular-nums">
-              {stats.detayliCount}
-            </h3>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setTypeFilter("matbu");
-            setSortBy("date_desc");
-            setPage(1);
-          }}
-          className={`gov-card p-4 sm:p-5 rounded-2xl sm:rounded-3xl flex items-center gap-4 text-left transition-all ${
-            typeFilter === "matbu" ? "ring-2 ring-emerald-600 bg-emerald-50/30" : "hover:bg-slate-50"
-          }`}
-        >
-          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-100 flex items-center justify-center shrink-0">
-            <FileCheck2 className="w-5 h-5 sm:w-6 sm:h-6" />
-          </div>
-          <div>
-            <p className="text-[11px] sm:text-xs font-bold text-slate-400 uppercase tracking-wider">
-              Matbu Dilekçe
-            </p>
-            <h3 className="text-xl sm:text-2xl font-black text-emerald-700 tabular-nums">
-              {stats.matbuCount}
-            </h3>
-          </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            setTypeFilter("komur");
-            setSortBy("per_capita_asc");
-            setPage(1);
-          }}
-          className={`gov-card p-4 sm:p-5 rounded-2xl sm:rounded-3xl flex items-center gap-4 text-left transition-all ${
-            typeFilter === "komur" ? "ring-2 ring-amber-600 bg-amber-50/40" : "hover:bg-amber-50/20"
-          }`}
-        >
-          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-amber-50 text-amber-700 border border-amber-200/80 flex items-center justify-center shrink-0">
-            <Flame className="w-5 h-5 sm:w-6 sm:h-6" />
-          </div>
-          <div>
-            <p className="text-[11px] sm:text-xs font-bold text-amber-800/80 uppercase tracking-wider">
-              Kömür Yardımı Dilekçeleri
-            </p>
-            <h3 className="text-xl sm:text-2xl font-black text-amber-800 tabular-nums">
-              {stats.komurCount}
-            </h3>
-          </div>
-        </button>
-      </div>
-
-      {/* Ana Bölüm Seçici */}
-      <div className="bg-white p-2 rounded-2xl shadow-xs border border-slate-200/80 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 print:hidden">
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full">
-          <button
-            type="button"
-            onClick={() => {
-              setTypeFilter("general");
-              if (!["date_desc", "date_asc", "name_asc", "name_desc"].includes(sortBy)) {
-                setSortBy("date_desc");
-              }
-              setPage(1);
-            }}
-            className={`px-4 py-3 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 transition-all ${
-              typeFilter === "general" || typeFilter === "detayli" || typeFilter === "matbu"
-                ? "bg-blue-600 text-white shadow-md shadow-blue-600/20"
-                : "bg-slate-50 text-slate-700 hover:bg-slate-100"
-            }`}
-          >
-            <FileText className="w-4 h-4 shrink-0" />
-            <span>Diğer Dilekçeler (Detaylı & Matbu)</span>
-            <span className="px-2 py-0.5 rounded-full text-[11px] bg-black/15 text-current tabular-nums">
-              {stats.detayliCount + stats.matbuCount}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setTypeFilter("komur");
-              setPage(1);
-            }}
-            className={`px-4 py-3 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 transition-all ${
-              typeFilter === "komur"
-                ? "bg-gradient-to-r from-stone-800 via-amber-700 to-orange-700 text-white shadow-md shadow-amber-900/25"
-                : "bg-amber-50/70 text-amber-900 hover:bg-amber-100/80 border border-amber-200/70"
-            }`}
-          >
-            <Flame className="w-4 h-4 shrink-0" />
-            <span>Kömür Yardımı Dilekçeleri (Özel Tablo)</span>
-            <span className="px-2 py-0.5 rounded-full text-[11px] bg-black/15 text-current tabular-nums">
-              {stats.komurCount}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setTypeFilter("all");
-              setPage(1);
-            }}
-            className={`px-4 py-3 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 transition-all ${
-              typeFilter === "all"
-                ? "bg-slate-800 text-white shadow-md"
-                : "bg-slate-50 text-slate-700 hover:bg-slate-100"
-            }`}
-          >
-            <span>Tüm Dilekçeler Birlikte</span>
-            <span className="px-2 py-0.5 rounded-full text-[11px] bg-black/15 text-current tabular-nums">
-              {stats.totalCount}
-            </span>
-          </button>
-        </div>
-      </div>
-
-      {/* KÖMÜR YARDIMI SEKMESİ AKTİFKEN: MUHTAÇLIK SINIRI, RAPORLAMA VE ÖZET PANELİ */}
-      {typeFilter === "komur" && (
-        <div className="rounded-3xl p-4 sm:p-5 bg-gradient-to-br from-amber-50 via-orange-50/50 to-white border-2 border-amber-200/90 shadow-sm space-y-4 print:hidden">
-          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-            <div className="flex items-start sm:items-center gap-3">
-              <div className="p-3 rounded-2xl bg-amber-600 text-white shadow-md shadow-amber-600/20 shrink-0">
-                <Flame className="w-5 h-5" />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h1 className="text-base sm:text-lg font-extrabold tracking-tight text-white whitespace-nowrap">
+                  Dilekçe Yönetim Merkezi
+                </h1>
+                <span className="text-[11px] text-blue-200/90 hidden sm:inline">
+                  · Tek Sayfa A4 & Word (.docx) Resmi Otomasyon
+                </span>
               </div>
+              <p className="text-[11px] sm:text-xs text-blue-100/75 truncate">
+                {activeTab === "komur"
+                  ? "Kömür yardımı matbu dilekçeleri, kişi başı muhtaçlık ve borç önceliği sıralaması"
+                  : activeTab === "matbu"
+                    ? "Standart matbu dilekçe hazırlama, arşivleme ve tek sayfa A4 çıktı yönetimi"
+                    : activeTab === "istatistik"
+                      ? "Kurumsal dilekçe dağılımı, muhtaçlık sınırı analizi ve personel işlem istatistikleri"
+                      : "Detaylı vatandaş başvuru dilekçeleri hazırlama, düzenleme ve arşiv yönetimi"}
+              </p>
+            </div>
+          </div>
+
+          {/* Sağ: Aktif Sekmeye Özel Dikkat Çekici Ana Dilekçe Butonu + Şablon Yönetimi */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {isSuperAdmin && (
+              <button
+                type="button"
+                onClick={() => setIsTemplateModalOpen(true)}
+                className="h-9.5 px-3.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+                title="Word (.docx) Dilekçe Şablonlarını Yönet"
+              >
+                <UploadCloud className="w-3.5 h-3.5 text-blue-200 shrink-0" />
+                <span>Şablonlar</span>
+              </button>
+            )}
+
+            {activeTab === "detayli" && (
+              <button
+                type="button"
+                onClick={() => handleStartFromTemplate("detayli")}
+                className="h-10 px-4 sm:px-5 rounded-xl bg-gradient-to-r from-indigo-500 via-blue-600 to-indigo-600 hover:from-indigo-400 hover:via-blue-500 hover:to-indigo-500 text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 whitespace-nowrap shadow-lg shadow-indigo-950/50 ring-2 ring-indigo-300/70 transition-all hover:scale-[1.01] active:scale-95"
+              >
+                <FilePlus2 className="w-4 h-4 shrink-0" />
+                <span>+ Detaylı Dilekçe Al</span>
+              </button>
+            )}
+
+            {activeTab === "matbu" && (
+              <button
+                type="button"
+                onClick={() => handleStartFromTemplate("matbu")}
+                className="h-10 px-4 sm:px-5 rounded-xl bg-gradient-to-r from-emerald-500 via-teal-600 to-emerald-600 hover:from-emerald-400 hover:via-teal-500 hover:to-emerald-500 text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 whitespace-nowrap shadow-lg shadow-emerald-950/50 ring-2 ring-emerald-300/70 transition-all hover:scale-[1.01] active:scale-95"
+              >
+                <FileCheck2 className="w-4 h-4 shrink-0" />
+                <span>+ Matbu Dilekçe Al</span>
+              </button>
+            )}
+
+            {activeTab === "komur" && (
+              <button
+                type="button"
+                onClick={() => handleStartFromTemplate("komur")}
+                className="h-10 px-4 sm:px-5 rounded-xl bg-gradient-to-r from-amber-500 via-orange-600 to-amber-700 hover:from-amber-400 hover:via-orange-500 hover:to-amber-600 text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 whitespace-nowrap shadow-lg shadow-amber-950/50 ring-2 ring-amber-300/80 transition-all hover:scale-[1.01] active:scale-95"
+              >
+                <Flame className="w-4 h-4 text-amber-200 shrink-0" />
+                <span>+ Kömür Matbu Dilekçe Al</span>
+              </button>
+            )}
+
+            {activeTab === "istatistik" && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => handleStartFromTemplate("detayli")}
+                  className="h-9 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shadow-xs transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Detaylı Dilekçe</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleStartFromTemplate("matbu")}
+                  className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shadow-xs transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Matbu Dilekçe</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleStartFromTemplate("komur")}
+                  className="h-9 px-3 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shadow-xs transition-colors"
+                >
+                  <Flame className="w-3.5 h-3.5" />
+                  <span>Kömür Dilekçesi</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Alt Satır: 4 Resmi Sekme (Her Dilekçe Kendi Sekmesinde, Kömür ve İstatistik Ayrı) */}
+        <div className="mt-3 pt-2.5 border-t border-white/10 grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+          <button
+            type="button"
+            onClick={() => handleSelectTab("detayli")}
+            className={`h-9.5 px-3 rounded-xl text-xs font-extrabold flex items-center justify-between gap-2 transition-all whitespace-nowrap ${
+              activeTab === "detayli"
+                ? "bg-white text-indigo-950 shadow-sm ring-2 ring-indigo-400"
+                : "bg-white/10 text-blue-100 hover:bg-white/15"
+            }`}
+          >
+            <span className="inline-flex items-center gap-1.5 truncate">
+              <FilePlus2
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  activeTab === "detayli" ? "text-indigo-600" : "text-indigo-300"
+                }`}
+              />
+              <span className="truncate">Detaylı Dilekçeler</span>
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-md text-[11px] font-black tabular-nums ${
+                activeTab === "detayli"
+                  ? "bg-indigo-100 text-indigo-800"
+                  : "bg-black/25 text-white"
+              }`}
+            >
+              {stats.detayliCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleSelectTab("matbu")}
+            className={`h-9.5 px-3 rounded-xl text-xs font-extrabold flex items-center justify-between gap-2 transition-all whitespace-nowrap ${
+              activeTab === "matbu"
+                ? "bg-white text-emerald-950 shadow-sm ring-2 ring-emerald-400"
+                : "bg-white/10 text-blue-100 hover:bg-white/15"
+            }`}
+          >
+            <span className="inline-flex items-center gap-1.5 truncate">
+              <FileCheck2
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  activeTab === "matbu" ? "text-emerald-600" : "text-emerald-300"
+                }`}
+              />
+              <span className="truncate">Matbu Dilekçeler</span>
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-md text-[11px] font-black tabular-nums ${
+                activeTab === "matbu"
+                  ? "bg-emerald-100 text-emerald-800"
+                  : "bg-black/25 text-white"
+              }`}
+            >
+              {stats.matbuCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleSelectTab("komur")}
+            className={`h-9.5 px-3 rounded-xl text-xs font-extrabold flex items-center justify-between gap-2 transition-all whitespace-nowrap ${
+              activeTab === "komur"
+                ? "bg-gradient-to-r from-amber-500 to-orange-600 text-white shadow-sm ring-2 ring-amber-300"
+                : "bg-amber-500/20 text-amber-100 hover:bg-amber-500/30 border border-amber-400/30"
+            }`}
+          >
+            <span className="inline-flex items-center gap-1.5 truncate">
+              <Flame
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  activeTab === "komur" ? "text-white" : "text-amber-300"
+                }`}
+              />
+              <span className="truncate">Kömür Yardımı Dilekçeleri</span>
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-md text-[11px] font-black tabular-nums ${
+                activeTab === "komur" ? "bg-black/25 text-white" : "bg-black/25 text-amber-200"
+              }`}
+            >
+              {stats.komurCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleSelectTab("istatistik")}
+            className={`h-9.5 px-3 rounded-xl text-xs font-extrabold flex items-center justify-between gap-2 transition-all whitespace-nowrap ${
+              activeTab === "istatistik"
+                ? "bg-white text-slate-900 shadow-sm ring-2 ring-sky-400"
+                : "bg-white/10 text-blue-100 hover:bg-white/15"
+            }`}
+          >
+            <span className="inline-flex items-center gap-1.5 truncate">
+              <BarChart3
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  activeTab === "istatistik" ? "text-blue-600" : "text-sky-300"
+                }`}
+              />
+              <span className="truncate">Dilekçe İstatistikleri</span>
+            </span>
+            <span
+              className={`px-2 py-0.5 rounded-md text-[11px] font-black tabular-nums ${
+                activeTab === "istatistik"
+                  ? "bg-blue-100 text-blue-800"
+                  : "bg-black/25 text-white"
+              }`}
+            >
+              {stats.totalCount}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* ================================================================= */}
+      {/* SEKME 4: DİLEKÇE İSTATİSTİKLERİ VE MUHTAÇLIK ANALİZ MERKEZİ       */}
+      {/* ================================================================= */}
+      {activeTab === "istatistik" ? (
+        <div className="space-y-4 print:hidden">
+          {/* 4 Ana İstatistik Kartı */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="gov-card p-4 rounded-2xl border border-slate-200/80 flex items-center justify-between">
               <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-base sm:text-lg font-extrabold text-slate-900">
-                    Kömür Yardımı Başvuru & Muhtaçlık Analiz Tablosu
-                  </h2>
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-amber-100 text-amber-900 border border-amber-300">
-                    Güncel Kişi Başı Muhtaçlık Sınırı: {formatCurrencyTR(povertyThreshold)} ₺
-                  </span>
+                <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                  Toplam Alınan Dilekçe
+                </p>
+                <div className="text-2xl font-black text-slate-900 tabular-nums mt-0.5">
+                  {stats.totalCount}
                 </div>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  Kişi başı muhtaçlık tutarı = <strong>Toplam Hane Geliri ÷ Hanedeki Kişi Sayısı</strong> (Borç ve kira tutarları muhtaçlık hesabına dahil edilmez). Sınırın altındakiler{" "}
-                  <strong className="text-emerald-700">YEŞİL</strong>, üstündekiler{" "}
-                  <strong className="text-red-700">KIRMIZI</strong> ile gösterilir.
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Tüm şablon ve kategoriler toplamı
                 </p>
               </div>
+              <div className="w-11 h-11 rounded-xl bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center shrink-0">
+                <FileText className="w-5 h-5" />
+              </div>
             </div>
 
-            {/* Süper Admin (Gökhan SUÇSUZ) Resmi Excel/PDF Raporlama ve Muhtaçlık Sınırı Güncelleme */}
-            {isOnlySuperAdmin && (
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  disabled={exportingReport !== null}
-                  onClick={handleExportCoalExcel}
-                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50"
-                >
-                  <FileSpreadsheet className="w-4 h-4" />
-                  <span>
-                    {exportingReport === "excel" ? "Hazırlanıyor..." : "Resmi Excel Raporu (.xlsx)"}
-                  </span>
-                </button>
+            <button
+              type="button"
+              onClick={() => handleSelectTab("detayli")}
+              className="gov-card p-4 rounded-2xl border border-indigo-200/80 hover:border-indigo-400 flex items-center justify-between text-left transition-colors"
+            >
+              <div>
+                <p className="text-[11px] font-bold text-indigo-700 uppercase tracking-wider">
+                  Detaylı Dilekçeler
+                </p>
+                <div className="text-2xl font-black text-indigo-900 tabular-nums mt-0.5">
+                  {stats.detayliCount}
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                  Toplamın %
+                  {stats.totalCount > 0
+                    ? Math.round((stats.detayliCount / stats.totalCount) * 100)
+                    : 0}
+                  ’i · Listeyi Aç →
+                </p>
+              </div>
+              <div className="w-11 h-11 rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-100 flex items-center justify-center shrink-0">
+                <FilePlus2 className="w-5 h-5" />
+              </div>
+            </button>
 
-                <button
-                  type="button"
-                  disabled={exportingReport !== null}
-                  onClick={handleExportCoalPdf}
-                  className="px-3.5 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm transition-all disabled:opacity-50"
-                >
-                  <Download className="w-4 h-4" />
-                  <span>
-                    {exportingReport === "pdf" ? "Hazırlanıyor..." : "Resmi PDF Raporu (.pdf)"}
-                  </span>
-                </button>
+            <button
+              type="button"
+              onClick={() => handleSelectTab("matbu")}
+              className="gov-card p-4 rounded-2xl border border-emerald-200/80 hover:border-emerald-400 flex items-center justify-between text-left transition-colors"
+            >
+              <div>
+                <p className="text-[11px] font-bold text-emerald-700 uppercase tracking-wider">
+                  Matbu Dilekçeler
+                </p>
+                <div className="text-2xl font-black text-emerald-900 tabular-nums mt-0.5">
+                  {stats.matbuCount}
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                  Toplamın %
+                  {stats.totalCount > 0
+                    ? Math.round((stats.matbuCount / stats.totalCount) * 100)
+                    : 0}
+                  ’i · Listeyi Aç →
+                </p>
+              </div>
+              <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100 flex items-center justify-center shrink-0">
+                <FileCheck2 className="w-5 h-5" />
+              </div>
+            </button>
 
-                {isEditingThreshold ? (
-                  <div className="flex items-center gap-1.5 bg-white p-1.5 rounded-2xl border border-amber-300 shadow-xs">
-                    <input
-                      type="text"
-                      inputMode="decimal"
-                      value={thresholdDraft}
-                      onChange={(e) => setThresholdDraft(sanitizeCurrencyInputString(e.target.value))}
-                      placeholder="Örn: 7368"
-                      className="w-28 px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-extrabold text-slate-900 focus:outline-none focus:border-amber-600 tabular-nums"
-                    />
-                    <span className="text-xs font-bold text-slate-500">₺</span>
-                    <button
-                      type="button"
-                      disabled={savingThreshold}
-                      onClick={handleSavePovertyThreshold}
-                      className="px-3 py-1.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold transition-colors disabled:opacity-50"
-                    >
-                      {savingThreshold ? "..." : "Kaydet"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsEditingThreshold(false);
-                        setThresholdDraft(String(povertyThreshold));
-                      }}
-                      className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
+            <button
+              type="button"
+              onClick={() => handleSelectTab("komur")}
+              className="gov-card p-4 rounded-2xl border border-amber-300/90 hover:border-amber-500 flex items-center justify-between text-left transition-colors"
+            >
+              <div>
+                <p className="text-[11px] font-bold text-amber-800 uppercase tracking-wider">
+                  Kömür Yardımı Dilekçeleri
+                </p>
+                <div className="text-2xl font-black text-amber-900 tabular-nums mt-0.5">
+                  {stats.komurCount}
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                  Toplamın %
+                  {stats.totalCount > 0
+                    ? Math.round((stats.komurCount / stats.totalCount) * 100)
+                    : 0}
+                  ’i · Özel Tabloyu Aç →
+                </p>
+              </div>
+              <div className="w-11 h-11 rounded-xl bg-amber-50 text-amber-700 border border-amber-200 flex items-center justify-center shrink-0">
+                <Flame className="w-5 h-5" />
+              </div>
+            </button>
+          </div>
+
+          {/* Kömür Yardımı & Muhtaçlık Analiz Raporlama Özeti */}
+          <div className="gov-card rounded-2xl border border-amber-200/90 overflow-hidden">
+            <div className="px-4 py-3 bg-gradient-to-r from-amber-50 via-orange-50/60 to-white border-b border-amber-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="p-2 rounded-xl bg-amber-600 text-white shrink-0">
+                  <Flame className="w-4 h-4" />
+                </span>
+                <div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h2 className="text-sm sm:text-base font-extrabold text-slate-900">
+                      Kömür Yardımı Muhtaçlık Analizi & Resmi Raporlama
+                    </h2>
+                    <span className="px-2.5 py-0.5 rounded-md text-xs font-extrabold bg-amber-100 text-amber-900 border border-amber-300 tabular-nums">
+                      Güncel Kişi Başı Muhtaçlık Sınırı: {formatCurrencyTR(povertyThreshold)} ₺
+                    </span>
                   </div>
-                ) : (
+                  <p className="text-xs text-slate-600">
+                    Kişi başı gelir eşit ve muhtaçlık sınırı üzerinde çıkan başvurularda borcu yüksek olan hane otomatik olarak muhtaçlık sınırına daha yakın sıralanır.
+                  </p>
+                </div>
+              </div>
+
+              {isOnlySuperAdmin && (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
                   <button
                     type="button"
-                    onClick={() => {
-                      setThresholdDraft(String(povertyThreshold));
-                      setIsEditingThreshold(true);
-                    }}
-                    className="px-3.5 py-2 rounded-xl bg-white hover:bg-amber-100/60 text-amber-900 border border-amber-300 text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs transition-colors"
+                    disabled={exportingReport !== null}
+                    onClick={handleExportCoalExcel}
+                    className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs transition-colors disabled:opacity-50"
                   >
-                    <Settings className="w-3.5 h-3.5 text-amber-700" />
-                    Muhtaçlık Sınırı ({formatCurrencyTR(povertyThreshold)} ₺)
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    <span>
+                      {exportingReport === "excel" ? "Hazırlanıyor..." : "Resmi Excel Raporu (.xlsx)"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={exportingReport !== null}
+                    onClick={handleExportCoalPdf}
+                    className="h-9 px-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs transition-colors disabled:opacity-50"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>
+                      {exportingReport === "pdf" ? "Hazırlanıyor..." : "Resmi PDF Raporu (.pdf)"}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="p-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setCoalFilter("eligible");
+                  handleSelectTab("komur");
+                }}
+                className="p-3 rounded-xl border border-emerald-200 bg-emerald-50/50 hover:bg-emerald-50 text-left transition-colors"
+              >
+                <div className="text-[11px] font-bold text-emerald-800 uppercase">
+                  Sınır Altında (Uygun)
+                </div>
+                <div className="text-xl font-black text-emerald-900 tabular-nums mt-0.5">
+                  {stats.coalStats.eligibleCount}
+                </div>
+                <div className="text-[11px] text-emerald-700 font-semibold mt-0.5">
+                  ≤ {formatCurrencyTR(povertyThreshold)} ₺ / Kişi
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setCoalFilter("over");
+                  handleSelectTab("komur");
+                }}
+                className="p-3 rounded-xl border border-red-200 bg-red-50/50 hover:bg-red-50 text-left transition-colors"
+              >
+                <div className="text-[11px] font-bold text-red-800 uppercase">
+                  Sınır Üstünde
+                </div>
+                <div className="text-xl font-black text-red-900 tabular-nums mt-0.5">
+                  {stats.coalStats.overLimitCount}
+                </div>
+                <div className="text-[11px] text-red-700 font-semibold mt-0.5">
+                  &gt; {formatCurrencyTR(povertyThreshold)} ₺ / Kişi
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setCoalFilter("renter");
+                  handleSelectTab("komur");
+                }}
+                className="p-3 rounded-xl border border-amber-200 bg-amber-50/40 hover:bg-amber-50 text-left transition-colors"
+              >
+                <div className="text-[11px] font-bold text-amber-900 uppercase">
+                  Kiracı Başvuruları
+                </div>
+                <div className="text-xl font-black text-amber-950 tabular-nums mt-0.5">
+                  {stats.coalStats.renterCount}
+                </div>
+                <div className="text-[11px] text-amber-800 font-semibold mt-0.5">
+                  Kira Ödeyen Hane
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setCoalFilter("debtor");
+                  handleSelectTab("komur");
+                }}
+                className="p-3 rounded-xl border border-purple-200 bg-purple-50/40 hover:bg-purple-50 text-left transition-colors"
+              >
+                <div className="text-[11px] font-bold text-purple-900 uppercase">
+                  Borçlu Başvuruları
+                </div>
+                <div className="text-xl font-black text-purple-950 tabular-nums mt-0.5">
+                  {stats.coalStats.debtorCount}
+                </div>
+                <div className="text-[11px] text-purple-800 font-semibold tabular-nums mt-0.5">
+                  Top: {formatCurrencyTR(stats.coalStats.totalDebtSum)} ₺
+                </div>
+              </button>
+
+              <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70">
+                <div className="text-[11px] font-bold text-slate-600 uppercase">
+                  Ort. Kişi Başı Gelir
+                </div>
+                <div className="text-xl font-black text-slate-900 tabular-nums mt-0.5">
+                  {formatCurrencyTR(stats.coalStats.avgPerCapitaIncome)} ₺
+                </div>
+                <div className="text-[11px] text-slate-500 font-semibold mt-0.5">
+                  Kömür Başvuruları Ort.
+                </div>
+              </div>
+
+              <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70">
+                <div className="text-[11px] font-bold text-slate-600 uppercase">
+                  İncelenen Hane Nüfusu
+                </div>
+                <div className="text-xl font-black text-slate-900 tabular-nums mt-0.5">
+                  {stats.coalStats.totalHouseholdMembers} Kişi
+                </div>
+                <div className="text-[11px] text-slate-500 font-semibold mt-0.5">
+                  {stats.komurCount} Hane Toplamı
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Personel Bazlı Dilekçe İşlem Dağılımı Tablosu */}
+          <div className="gov-card rounded-2xl border border-slate-200/80 overflow-hidden">
+            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200/80 flex items-center justify-between">
+              <h3 className="text-sm font-extrabold text-slate-800">
+                Personel Bazlı Alınan Dilekçe Dağılımı
+              </h3>
+              <span className="text-xs font-semibold text-slate-500 tabular-nums">
+                Toplam {stats.staffBreakdown.length} Personel
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                <thead>
+                  <tr className="bg-slate-800 text-white text-[11px] font-bold uppercase tracking-wider">
+                    <th className="py-2.5 px-4">Sıra</th>
+                    <th className="py-2.5 px-4">Personel Adı Soyadı</th>
+                    <th className="py-2.5 px-4 text-right">Detaylı Dilekçe</th>
+                    <th className="py-2.5 px-4 text-right">Matbu Dilekçe</th>
+                    <th className="py-2.5 px-4 text-right">Kömür Yardımı</th>
+                    <th className="py-2.5 px-4 text-right">Toplam Dilekçe</th>
+                    <th className="py-2.5 px-4 text-right">Oran</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200/70">
+                  {stats.staffBreakdown.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-8 text-center text-slate-400">
+                        Henüz kayıtlı dilekçe istatistiği bulunmuyor.
+                      </td>
+                    </tr>
+                  ) : (
+                    stats.staffBreakdown.map((st, idx) => {
+                      const ratio =
+                        stats.totalCount > 0 ? Math.round((st.total / stats.totalCount) * 100) : 0;
+                      return (
+                        <tr
+                          key={`${st.name}-${idx}`}
+                          className={idx % 2 === 1 ? "bg-slate-50/90" : "bg-white"}
+                        >
+                          <td className="py-2.5 px-4 font-mono text-xs font-bold text-slate-500 tabular-nums">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2.5 px-4 font-bold text-slate-900">
+                            {formatStaffDisplayName(st.name, undefined, st.email, "-")}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-semibold text-indigo-700 tabular-nums">
+                            {st.detayli}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-semibold text-emerald-700 tabular-nums">
+                            {st.matbu}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-semibold text-amber-800 tabular-nums">
+                            {st.komur}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-black text-slate-900 tabular-nums">
+                            {st.total}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono text-xs font-bold text-slate-600 tabular-nums">
+                            %{ratio}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      ) : (
+        /* ================================================================= */
+        /* SEKMELER 1-2-3: KOMPAKT TEK KART İÇİ ARAMA, FİLTRE VE ZEBRA TABLO  */
+        /* ================================================================= */
+        <div className="gov-card rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden print:hidden">
+          {/* Üst Kompakt Arama & Sıralama Barı */}
+          <div className="px-3.5 py-2.5 sm:px-4 sm:py-3 bg-slate-50/90 border-b border-slate-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+            {/* Sol: Aktif Sekme Başlığı + Kompakt Arama Kutusu */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1 min-w-0">
+              <div className="flex items-center gap-2 shrink-0">
+                <h2
+                  id="petitions-list-heading"
+                  className="text-xs sm:text-sm font-extrabold text-slate-900 whitespace-nowrap flex items-center gap-1.5"
+                >
+                  {activeTab === "komur" ? (
+                    <>
+                      <Flame className="w-4 h-4 text-amber-600 shrink-0" />
+                      <span>Kömür Yardımı Dilekçeleri</span>
+                    </>
+                  ) : activeTab === "matbu" ? (
+                    <>
+                      <FileCheck2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>Matbu Dilekçeler</span>
+                    </>
+                  ) : (
+                    <>
+                      <FilePlus2 className="w-4 h-4 text-indigo-600 shrink-0" />
+                      <span>Detaylı Dilekçeler</span>
+                    </>
+                  )}
+                </h2>
+                <span className="px-2 py-0.5 rounded-md bg-slate-200/80 text-slate-800 text-xs font-black tabular-nums">
+                  {totalRecords}
+                </span>
+              </div>
+
+              {/* Kompakt Ara-Bul Input */}
+              <div className="relative flex-1 max-w-xl">
+                <Search
+                  aria-hidden="true"
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4 pointer-events-none"
+                />
+                <input
+                  id="petitions-search-input"
+                  name="petitionSearch"
+                  type="search"
+                  enterKeyHint="search"
+                  placeholder={
+                    activeTab === "komur"
+                      ? "Ad soyad, T.C. No, mahalle, telefon veya hane bilgileri ile ara..."
+                      : "Dilekçe sahibinin adı soyadı, 11 haneli T.C. No veya konusu ile ara..."
+                  }
+                  value={searchTerm}
+                  onChange={(e) => setSearchTerm(e.target.value)}
+                  className="w-full h-9 pl-9 pr-16 rounded-xl bg-white border border-slate-300 hover:border-blue-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 text-xs sm:text-sm font-semibold text-slate-900 placeholder:text-slate-400 placeholder:font-normal focus:outline-none transition-all"
+                />
+                {searchTerm && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchTerm("")}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 px-2 py-1 rounded-lg bg-slate-100 hover:bg-red-100 text-slate-600 hover:text-red-700 text-[11px] font-bold inline-flex items-center gap-0.5 transition-colors"
+                  >
+                    <X className="w-3 h-3" />
+                    <span>Temizle</span>
                   </button>
                 )}
               </div>
-            )}
-          </div>
-
-          {/* Kömür Tablosu Hızlı Sıralama Kartları */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                setSortBy(sortBy === "per_capita_asc" ? "per_capita_desc" : "per_capita_asc");
-                setPage(1);
-              }}
-              className={`p-3 rounded-2xl border text-left transition-all flex items-center justify-between ${
-                sortBy === "per_capita_asc"
-                  ? "bg-emerald-600 text-white border-emerald-700 shadow-sm"
-                  : "bg-white border-emerald-200 text-slate-800 hover:bg-emerald-50/60"
-              }`}
-            >
-              <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider opacity-80">
-                  Muhtaçlık Sınırı Altında (Yeşil)
-                </div>
-                <div className="text-base font-black tabular-nums mt-0.5">
-                  {coalListSummary.eligibleCount} Başvuru
-                </div>
-              </div>
-              <ArrowUpDown className="w-4 h-4 opacity-75 shrink-0" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setSortBy(sortBy === "per_capita_desc" ? "per_capita_asc" : "per_capita_desc");
-                setPage(1);
-              }}
-              className={`p-3 rounded-2xl border text-left transition-all flex items-center justify-between ${
-                sortBy === "per_capita_desc"
-                  ? "bg-red-600 text-white border-red-700 shadow-sm"
-                  : "bg-white border-red-200 text-slate-800 hover:bg-red-50/60"
-              }`}
-            >
-              <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider opacity-80">
-                  Muhtaçlık Sınırı Üstünde (Kırmızı)
-                </div>
-                <div className="text-base font-black tabular-nums mt-0.5">
-                  {coalListSummary.overLimitCount} Başvuru
-                </div>
-              </div>
-              <ArrowUpDown className="w-4 h-4 opacity-75 shrink-0" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setSortBy(sortBy === "rent_desc" ? "rent_asc" : "rent_desc");
-                setPage(1);
-              }}
-              className={`p-3 rounded-2xl border text-left transition-all flex items-center justify-between ${
-                sortBy === "rent_desc" || sortBy === "rent_asc"
-                  ? "bg-amber-700 text-white border-amber-800 shadow-sm"
-                  : "bg-white border-amber-200 text-slate-800 hover:bg-amber-50/60"
-              }`}
-            >
-              <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider opacity-80">
-                  Kira Durumuna Göre Sırala
-                </div>
-                <div className="text-base font-black tabular-nums mt-0.5">
-                  {coalListSummary.renterCount} Kiracı
-                </div>
-              </div>
-              <Home className="w-4 h-4 opacity-75 shrink-0" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setSortBy(sortBy === "debt_desc" ? "debt_asc" : "debt_desc");
-                setPage(1);
-              }}
-              className={`p-3 rounded-2xl border text-left transition-all flex items-center justify-between ${
-                sortBy === "debt_desc" || sortBy === "debt_asc"
-                  ? "bg-purple-700 text-white border-purple-800 shadow-sm"
-                  : "bg-white border-purple-200 text-slate-800 hover:bg-purple-50/60"
-              }`}
-            >
-              <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider opacity-80">
-                  Borç Durumuna Göre Sırala
-                </div>
-                <div className="text-base font-black tabular-nums mt-0.5">
-                  {coalListSummary.debtorCount} Borçlu
-                </div>
-              </div>
-              <CreditCard className="w-4 h-4 opacity-75 shrink-0" />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Dikkat Çekici Dilekçe Ara-Bul & Filtreleme Barı */}
-      <search
-        aria-label="Alınan dilekçelerde ara ve filtrele"
-        className="bg-gradient-to-br from-blue-50/90 via-indigo-50/40 to-white p-4 sm:p-6 rounded-3xl shadow-md shadow-blue-900/5 border-2 border-blue-200/95 focus-within:border-blue-600 focus-within:ring-4 focus-within:ring-blue-500/15 transition-all space-y-3.5 sm:space-y-4 print:hidden"
-      >
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-600 text-white text-[11px] sm:text-xs font-extrabold tracking-wide shadow-sm shadow-blue-600/20">
-              <Search className="w-3.5 h-3.5" aria-hidden="true" />
-              DİLEKÇE ARA-BUL
-            </span>
-            <span className="text-xs sm:text-sm font-medium text-slate-600">
-              Ad soyad, T.C. kimlik numarası, mahalle, telefon veya hane bilgileri ile anında filtreleyin
-            </span>
-          </div>
-          {debouncedSearch.trim() && (
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold">
-              <CheckCircle2 className="w-3.5 h-3.5" />
-              {loading ? "Aranıyor..." : `${totalRecords} eşleşen dilekçe`}
-            </span>
-          )}
-        </div>
-
-        <div className="relative">
-          <label htmlFor="petitions-search-input" className="sr-only">
-            Dilekçe sahibinin adı soyadı, T.C. kimlik no veya konusu ile ara
-          </label>
-          <Search
-            aria-hidden="true"
-            className="absolute left-4 top-1/2 -translate-y-1/2 text-blue-600 w-5 h-5 pointer-events-none"
-          />
-          <input
-            id="petitions-search-input"
-            name="petitionSearch"
-            type="search"
-            enterKeyHint="search"
-            placeholder="Dilekçe sahibinin adı soyadı, T.C. kimlik no, mahalle, telefon veya hane bilgileri ile ara-bul..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className={`w-full h-12 sm:h-13 pl-12 ${
-              searchTerm ? "pr-28" : "pr-4"
-            } rounded-2xl text-sm sm:text-base font-semibold text-slate-900 placeholder:text-slate-400 placeholder:font-normal focus:outline-none transition-all ${
-              searchTerm.trim()
-                ? "bg-white border-2 border-blue-600 ring-4 ring-blue-500/20 shadow-md"
-                : "bg-white border-2 border-blue-300/90 hover:border-blue-400 focus:border-blue-600 shadow-xs"
-            }`}
-          />
-          {searchTerm && (
-            <button
-              type="button"
-              onClick={() => setSearchTerm("")}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-red-100 text-slate-700 hover:text-red-700 text-xs font-bold inline-flex items-center gap-1 transition-colors"
-            >
-              <X className="w-3.5 h-3.5" />
-              <span>Temizle</span>
-            </button>
-          )}
-        </div>
-
-        <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3">
-          {/* Tür Sekmeleri */}
-          <div className="inline-flex items-center p-1 bg-white border border-slate-200/90 rounded-2xl shadow-2xs overflow-x-auto">
-            <button
-              type="button"
-              onClick={() => {
-                setTypeFilter("all");
-                setPage(1);
-              }}
-              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all whitespace-nowrap ${
-                typeFilter === "all"
-                  ? "bg-blue-600 text-white shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              Tümü ({stats.totalCount})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setTypeFilter("general");
-                setPage(1);
-              }}
-              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all whitespace-nowrap ${
-                typeFilter === "general"
-                  ? "bg-slate-800 text-white shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              Detaylı + Matbu ({stats.detayliCount + stats.matbuCount})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setTypeFilter("detayli");
-                setPage(1);
-              }}
-              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all whitespace-nowrap ${
-                typeFilter === "detayli"
-                  ? "bg-indigo-600 text-white shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              Detaylı ({stats.detayliCount})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setTypeFilter("matbu");
-                setPage(1);
-              }}
-              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all whitespace-nowrap ${
-                typeFilter === "matbu"
-                  ? "bg-emerald-600 text-white shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              Matbu ({stats.matbuCount})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setTypeFilter("komur");
-                setPage(1);
-              }}
-              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all whitespace-nowrap inline-flex items-center gap-1 ${
-                typeFilter === "komur"
-                  ? "bg-amber-700 text-white shadow-xs"
-                  : "text-amber-900 hover:bg-amber-50"
-              }`}
-            >
-              <Flame className="w-3.5 h-3.5" />
-              Kömür Yardımı ({stats.komurCount})
-            </button>
-          </div>
-
-          {/* Sıralama ve Sayfa Başına Kayıt Sayısı */}
-          <div className="flex flex-wrap items-center gap-2 justify-end">
-            <select
-              value={pageSize}
-              onChange={(e) => {
-                setPageSize(Number(e.target.value));
-                setPage(1);
-              }}
-              title="Sayfa başına gösterilecek kayıt sayısı"
-              className="h-9.5 px-3 rounded-xl border border-slate-200/90 bg-white hover:border-blue-300 text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-2xs"
-            >
-              <option value={50}>50 Kayıt / Sayfa</option>
-              <option value={100}>100 Kayıt / Sayfa</option>
-              <option value={250}>250 Kayıt / Sayfa</option>
-              <option value={500}>500 Kayıt / Sayfa</option>
-            </select>
-
-            <SlidersHorizontal className="w-4 h-4 text-slate-500" aria-hidden="true" />
-            <label htmlFor="petitions-sort-select" className="sr-only">
-              Dilekçe sıralama ölçütü
-            </label>
-            <select
-              id="petitions-sort-select"
-              value={sortBy}
-              onChange={(e) => {
-                setSortBy(e.target.value as PetitionSortBy);
-                setPage(1);
-              }}
-              className="h-9.5 px-3.5 rounded-xl border border-slate-200/90 bg-white hover:border-blue-300 text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-2xs"
-            >
-              <option value="date_desc">Tarihe Göre (En Yeni Önce)</option>
-              <option value="date_asc">Tarihe Göre (En Eski Önce)</option>
-              <option value="per_capita_asc">
-                Kişi Başı Gelir / Muhtaçlık (En Düşük → En Yüksek)
-              </option>
-              <option value="per_capita_desc">
-                Kişi Başı Gelir / Muhtaçlık (En Yüksek → En Düşük)
-              </option>
-              <option value="income_asc">Toplam Hane Geliri (En Düşük → En Yüksek)</option>
-              <option value="income_desc">Toplam Hane Geliri (En Yüksek → En Düşük)</option>
-              <option value="household_desc">Hanedeki Kişi Sayısı (Çoktan Aza)</option>
-              <option value="household_asc">Hanedeki Kişi Sayısı (Azdan Çoğa)</option>
-              <option value="rent_desc">Kira Durumu (Kiracılar & Yüksek Kira Önce)</option>
-              <option value="rent_asc">Kira Durumu (Düşük Kira Önce)</option>
-              <option value="debt_desc">Borç Durumu (Borçlular & Yüksek Borç Önce)</option>
-              <option value="debt_asc">Borç Durumu (Düşük Borç Önce)</option>
-              <option value="name_asc">Ad Soyad (A → Z)</option>
-              <option value="name_desc">Ad Soyad (Z → A)</option>
-            </select>
-          </div>
-        </div>
-      </search>
-
-      {/* ================================================================= */}
-      {/* LİSTE GÖRÜNÜMÜ (ZEBRA DESENLİ TABLO VE SAYFALAMA)                 */}
-      {/* ================================================================= */}
-      <div className="gov-card rounded-3xl overflow-hidden print:hidden">
-        <div className="px-5 py-3.5 border-b border-slate-100 bg-slate-50/60 flex items-center justify-between gap-2">
-          <h2
-            id="petitions-list-heading"
-            className="text-sm sm:text-base font-extrabold text-slate-800 flex items-center gap-2"
-          >
-            {typeFilter === "komur" ? (
-              <>
-                <Flame className="w-4 h-4 text-amber-700" aria-hidden="true" />
-                <span>Alınan Kömür Yardımı Dilekçeleri</span>
-              </>
-            ) : (
-              <>
-                <FileText className="w-4 h-4 text-blue-600" aria-hidden="true" />
-                <span>
-                  {typeFilter === "general"
-                    ? "Diğer Dilekçeler (Detaylı & Matbu)"
-                    : "Alınan Dilekçeler"}
-                </span>
-              </>
-            )}
-            <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-xs font-extrabold border border-blue-200/80 tabular-nums">
-              {totalRecords}
-            </span>
-          </h2>
-          <span className="text-[11px] font-medium text-slate-500 hidden sm:inline">
-            {typeFilter === "komur"
-              ? "Sütun başlıklarına tıklayarak kişi başı gelir, kira, borç veya tarihe göre sıralayabilirsiniz"
-              : "Personeller yalnızca kendi aldıkları dilekçeleri görüntüleyebilir ve düzenleyebilir"}
-          </span>
-        </div>
-
-        {/* Mobil Görünüm: Zebra Desenli Dilekçe Kartları */}
-        <div className="md:hidden divide-y divide-slate-200/70">
-          {loading ? (
-            <div className="py-12 text-center text-slate-500 text-sm flex items-center justify-center gap-2">
-              <div className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
-              Dilekçeler yükleniyor...
             </div>
-          ) : petitions.length === 0 ? (
-            <div className="py-12 text-center text-slate-400 text-sm">
-              Kayıtlı dilekçe bulunamadı.
-            </div>
-          ) : (
-            petitions.map((rec, idx) => {
-              const hasAccess = canAccessPetitionRecord(rec);
-              const canEdit = isPetitionEditable(rec);
-              const isBusy = loadingContentId === rec._id;
-              const cd = rec.coalData;
-              const isBelowLimit = (cd?.perCapitaIncome ?? 0) <= povertyThreshold;
 
-              return (
-                <div
-                  key={`mob-pet-${rec._id}`}
-                  className={`p-4 space-y-2.5 ${idx % 2 === 1 ? "bg-slate-50/90" : "bg-white"}`}
+            {/* Sağ: Sıralama & Sayfa Başına Kayıt Seçici (50, 100, 250, 500) */}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <div className="inline-flex items-center gap-1.5">
+                <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400 hidden sm:inline" />
+                <select
+                  id="petitions-sort-select"
+                  value={sortBy}
+                  onChange={(e) => {
+                    setSortBy(e.target.value as PetitionSortBy);
+                    setPage(1);
+                  }}
+                  aria-label="Dilekçe sıralama ölçütü"
+                  className="h-9 px-2.5 rounded-xl border border-slate-300 bg-white hover:border-blue-400 text-xs font-bold text-slate-700 focus:outline-none focus:border-blue-600"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <div className="text-sm font-extrabold text-slate-900 truncate uppercase">
-                        {highlightMatch(rec.citizenName, debouncedSearch)}
-                      </div>
-                      <div className="font-mono text-xs font-bold text-slate-600 mt-0.5">
-                        TC: {highlightMatch(rec.tcNo, debouncedSearch)}
-                      </div>
-                    </div>
-                    {rec.petitionType === "komur" ? (
-                      <span className="shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300">
-                        <Flame className="w-3 h-3 shrink-0" />
-                        Kömür Matbu
-                      </span>
-                    ) : rec.petitionType === "matbu" ? (
-                      <span className="shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                        Matbu
-                      </span>
-                    ) : (
-                      <span className="shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-indigo-100 text-indigo-800 border border-indigo-200">
-                        Detaylı
-                      </span>
-                    )}
-                  </div>
-
-                  {rec.petitionType === "komur" && cd && (
-                    <div className="grid grid-cols-2 gap-2 pt-1">
-                      <div
-                        className={`p-2 rounded-xl border text-xs ${
-                          isBelowLimit
-                            ? "bg-emerald-50 border-emerald-300 text-emerald-900"
-                            : "bg-red-50 border-red-300 text-red-900"
-                        }`}
-                      >
-                        <div className="text-[10px] font-bold uppercase">Kişi Başı Muhtaçlık</div>
-                        <div className="font-black tabular-nums">
-                          {formatCurrencyTR(cd.perCapitaIncome)} ₺
-                        </div>
-                        <div className="text-[10px] font-extrabold">
-                          {isBelowLimit ? "Sınır Altında (Uygun)" : "Sınır Üstünde"}
-                        </div>
-                      </div>
-                      <div className="p-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-700 space-y-0.5">
-                        <div>
-                          Gelir: <strong>{formatCurrencyTR(cd.totalHouseholdIncome)} ₺</strong> (
-                          {cd.householdSize} Kişi)
-                        </div>
-                        <div>
-                          Kira:{" "}
-                          <strong>
-                            {cd.isRenter
-                              ? `${formatCurrencyTR(cd.rentAmount)} ₺`
-                              : `${cd.housingStatus || "Ev Sahibi"} (0 ₺)`}
-                          </strong>
-                        </div>
-                        <div>
-                          Borç:{" "}
-                          <strong>
-                            {cd.hasDebt || cd.debtAmount > 0
-                              ? `${formatCurrencyTR(cd.debtAmount)} ₺`
-                              : "Yok"}
-                          </strong>
-                        </div>
-                      </div>
-                    </div>
+                  {activeTab === "komur" ? (
+                    <>
+                      <option value="per_capita_asc">
+                        Muhtaçlık Sıralaması (Sınıra En Yakın & Borç Öncelikli)
+                      </option>
+                      <option value="per_capita_desc">
+                        Kişi Başı Gelir (En Yüksek → En Düşük)
+                      </option>
+                      <option value="debt_desc">Borç Durumu (Yüksek Borçlu Önce)</option>
+                      <option value="rent_desc">Kira Durumu (Kiracılar & Yüksek Kira Önce)</option>
+                      <option value="income_asc">Toplam Hane Geliri (Düşük → Yüksek)</option>
+                      <option value="income_desc">Toplam Hane Geliri (Yüksek → Düşük)</option>
+                      <option value="household_desc">Hane Kişi Sayısı (Çoktan Aza)</option>
+                      <option value="date_desc">Tarihe Göre (En Yeni Önce)</option>
+                      <option value="date_asc">Tarihe Göre (En Eski Önce)</option>
+                      <option value="name_asc">Ad Soyad (A → Z)</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value="date_desc">Tarihe Göre (En Yeni Önce)</option>
+                      <option value="date_asc">Tarihe Göre (En Eski Önce)</option>
+                      <option value="name_asc">Ad Soyad (A → Z)</option>
+                      <option value="name_desc">Ad Soyad (Z → A)</option>
+                    </>
                   )}
+                </select>
+              </div>
 
-                  <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                    <span>
-                      {formatStaffDisplayName(
-                        rec.createdBy?.name,
-                        undefined,
-                        rec.createdBy?.email,
-                        "-"
-                      )}
-                    </span>
-                    <span className="font-mono">{formatDateDotTR(rec.createdAt)}</span>
-                  </div>
+              <select
+                value={pageSize}
+                onChange={(e) => {
+                  setPageSize(Number(e.target.value));
+                  setPage(1);
+                }}
+                title="Sayfa başına gösterilecek kayıt sayısı"
+                className="h-9 px-2.5 rounded-xl border border-slate-300 bg-white hover:border-blue-400 text-xs font-bold text-slate-700 focus:outline-none focus:border-blue-600 tabular-nums"
+              >
+                <option value={50}>50 Kayıt</option>
+                <option value={100}>100 Kayıt</option>
+                <option value={250}>250 Kayıt</option>
+                <option value={500}>500 Kayıt</option>
+              </select>
+            </div>
+          </div>
 
-                  <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between gap-2 flex-wrap">
-                    {hasAccess ? (
-                      <>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleOpenPetition(rec, "preview")}
-                            className="px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-bold inline-flex items-center gap-1"
-                          >
-                            <Eye className="w-3.5 h-3.5" /> Görüntüle
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleOpenPetition(rec, "useAsTemplate")}
-                            className="px-2.5 py-1.5 rounded-xl text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 inline-flex items-center gap-1"
-                          >
-                            <CopyPlus className="w-3.5 h-3.5" /> Şablon
-                          </button>
+          {/* KÖMÜR YARDIMI SEKMESİ AKTİFKEN: TEK SATIR KOMPAKT MUHTAÇLIK FİLTRESİ VE RESMİ RAPOR ÇUBUĞU */}
+          {activeTab === "komur" && (
+            <div className="px-3.5 py-2 sm:px-4 bg-amber-50/75 border-b border-amber-200/80 flex flex-col xl:flex-row xl:items-center justify-between gap-2">
+              {/* Sol: Hızlı Filtre Butonları */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCoalFilter("all");
+                    setSortBy("per_capita_asc");
+                    setPage(1);
+                  }}
+                  className={`h-7.5 px-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    coalFilter === "all"
+                      ? "bg-slate-900 text-white shadow-2xs"
+                      : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
+                  }`}
+                >
+                  <span>Tümü</span>
+                  <span className="tabular-nums opacity-80">({stats.komurCount})</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCoalFilter(coalFilter === "eligible" ? "all" : "eligible");
+                    setSortBy("per_capita_asc");
+                    setPage(1);
+                  }}
+                  className={`h-7.5 px-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    coalFilter === "eligible"
+                      ? "bg-emerald-600 text-white shadow-2xs"
+                      : "bg-white text-emerald-800 border border-emerald-300 hover:bg-emerald-50"
+                  }`}
+                >
+                  <span>Sınır Altında / Uygun</span>
+                  <span className="tabular-nums">({stats.coalStats.eligibleCount})</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCoalFilter(coalFilter === "over" ? "all" : "over");
+                    setSortBy("per_capita_asc");
+                    setPage(1);
+                  }}
+                  className={`h-7.5 px-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    coalFilter === "over"
+                      ? "bg-red-600 text-white shadow-2xs"
+                      : "bg-white text-red-800 border border-red-300 hover:bg-red-50"
+                  }`}
+                >
+                  <span>Sınır Üstünde (Borç Öncelikli)</span>
+                  <span className="tabular-nums">({stats.coalStats.overLimitCount})</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCoalFilter(coalFilter === "renter" ? "all" : "renter");
+                    setSortBy("rent_desc");
+                    setPage(1);
+                  }}
+                  className={`h-7.5 px-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    coalFilter === "renter"
+                      ? "bg-amber-700 text-white shadow-2xs"
+                      : "bg-white text-amber-900 border border-amber-300 hover:bg-amber-50"
+                  }`}
+                >
+                  <Home className="w-3 h-3 shrink-0" />
+                  <span>Kiracılar</span>
+                  <span className="tabular-nums">({stats.coalStats.renterCount})</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCoalFilter(coalFilter === "debtor" ? "all" : "debtor");
+                    setSortBy("debt_desc");
+                    setPage(1);
+                  }}
+                  className={`h-7.5 px-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    coalFilter === "debtor"
+                      ? "bg-purple-700 text-white shadow-2xs"
+                      : "bg-white text-purple-900 border border-purple-300 hover:bg-purple-50"
+                  }`}
+                >
+                  <CreditCard className="w-3 h-3 shrink-0" />
+                  <span>Borçlular</span>
+                  <span className="tabular-nums">({stats.coalStats.debtorCount})</span>
+                </button>
+              </div>
+
+              {/* Sağ: Muhtaçlık Sınırı Bilgisi / Güncelleme + Süper Admin Excel & PDF Rapor */}
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                {isOnlySuperAdmin ? (
+                  <>
+                    {isEditingThreshold ? (
+                      <div className="inline-flex items-center gap-1 bg-white px-2 py-1 rounded-lg border border-amber-400">
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={thresholdDraft}
+                          onChange={(e) =>
+                            setThresholdDraft(sanitizeCurrencyInputString(e.target.value))
+                          }
+                          placeholder="9358,50"
+                          className="w-22 px-1.5 py-0.5 rounded border border-slate-200 text-xs font-extrabold text-slate-900 focus:outline-none focus:border-amber-600 tabular-nums"
+                        />
+                        <span className="text-[11px] font-bold text-slate-500">₺</span>
+                        <button
+                          type="button"
+                          disabled={savingThreshold}
+                          onClick={handleSavePovertyThreshold}
+                          className="px-2 py-0.5 rounded bg-amber-700 hover:bg-amber-800 text-white text-[11px] font-bold"
+                        >
+                          {savingThreshold ? "..." : "Kaydet"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsEditingThreshold(false);
+                            setThresholdDraft(String(povertyThreshold));
+                          }}
+                          className="p-0.5 text-slate-400 hover:text-slate-600"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setThresholdDraft(String(povertyThreshold));
+                          setIsEditingThreshold(true);
+                        }}
+                        className="h-7.5 px-2.5 rounded-lg bg-white hover:bg-amber-100/70 text-amber-950 border border-amber-300 text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap transition-colors tabular-nums"
+                        title="Kişi başı muhtaçlık sınırını güncelle"
+                      >
+                        <Settings className="w-3 h-3 text-amber-700 shrink-0" />
+                        <span>Sınır: {formatCurrencyTR(povertyThreshold)} ₺</span>
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      disabled={exportingReport !== null}
+                      onClick={handleExportCoalExcel}
+                      className="h-7.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap shadow-2xs transition-colors disabled:opacity-50"
+                      title="Resmi Kurum Standartlarında Excel Raporu İndir"
+                    >
+                      <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
+                      <span>{exportingReport === "excel" ? "..." : "Excel Raporu"}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={exportingReport !== null}
+                      onClick={handleExportCoalPdf}
+                      className="h-7.5 px-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap shadow-2xs transition-colors disabled:opacity-50"
+                      title="Resmi Kurum Standartlarında Türkçe PDF Raporu İndir"
+                    >
+                      <Download className="w-3.5 h-3.5 shrink-0" />
+                      <span>{exportingReport === "pdf" ? "..." : "PDF Raporu"}</span>
+                    </button>
+                  </>
+                ) : (
+                  <span className="h-7.5 px-2.5 rounded-lg bg-white border border-amber-300 text-amber-950 text-xs font-extrabold inline-flex items-center gap-1 tabular-nums">
+                    Muhtaçlık Sınırı: {formatCurrencyTR(povertyThreshold)} ₺
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Mobil Görünüm: Zebra Desenli Dilekçe Kartları */}
+          <div className="md:hidden divide-y divide-slate-200/70">
+            {loading ? (
+              <div className="py-10 text-center text-slate-500 text-sm flex items-center justify-center gap-2">
+                <div className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                Dilekçeler yükleniyor...
+              </div>
+            ) : petitions.length === 0 ? (
+              <div className="py-10 text-center text-slate-400 text-sm">
+                Bu sekmede kayıtlı dilekçe bulunamadı.
+              </div>
+            ) : (
+              petitions.map((rec, idx) => {
+                const hasAccess = canAccessPetitionRecord(rec);
+                const canEdit = isPetitionEditable(rec);
+                const isBusy = loadingContentId === rec._id;
+                const cd = rec.coalData;
+                const isBelowLimit = (cd?.perCapitaIncome ?? 0) <= povertyThreshold;
+
+                return (
+                  <div
+                    key={`mob-pet-${rec._id}`}
+                    className={`p-3.5 space-y-2 ${idx % 2 === 1 ? "bg-slate-50/90" : "bg-white"}`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-sm font-extrabold text-slate-900 truncate uppercase">
+                          {highlightMatch(rec.citizenName, debouncedSearch)}
                         </div>
-                        <div className="flex items-center gap-1">
-                          {canEdit && (
+                        <div className="font-mono text-xs font-bold text-slate-600 mt-0.5 tabular-nums">
+                          TC: {highlightMatch(rec.tcNo, debouncedSearch)}
+                        </div>
+                      </div>
+                      <span className="font-mono text-xs font-bold text-slate-500 tabular-nums">
+                        #{(page - 1) * pageSize + idx + 1}
+                      </span>
+                    </div>
+
+                    {activeTab === "komur" && cd && (
+                      <div className="grid grid-cols-2 gap-2 pt-1">
+                        <div
+                          className={`p-2 rounded-xl border text-xs ${
+                            isBelowLimit
+                              ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                              : "bg-red-50 border-red-300 text-red-900"
+                          }`}
+                        >
+                          <div className="text-[10px] font-bold uppercase">Kişi Başı Muhtaçlık</div>
+                          <div className="font-black tabular-nums">
+                            {formatCurrencyTR(cd.perCapitaIncome)} ₺
+                          </div>
+                          <div className="text-[10px] font-extrabold">
+                            {isBelowLimit ? "Sınır Altında (Uygun)" : "Sınır Üstünde"}
+                          </div>
+                        </div>
+                        <div className="p-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-700 space-y-0.5 tabular-nums">
+                          <div>
+                            Gelir: <strong>{formatCurrencyTR(cd.totalHouseholdIncome)} ₺</strong> (
+                            {cd.householdSize} Kişi)
+                          </div>
+                          <div>
+                            Kira:{" "}
+                            <strong>
+                              {cd.isRenter
+                                ? `${formatCurrencyTR(cd.rentAmount)} ₺`
+                                : `${cd.housingStatus || "Ev Sahibi"} (0 ₺)`}
+                            </strong>
+                          </div>
+                          <div>
+                            Borç:{" "}
+                            <strong>
+                              {cd.hasDebt || cd.debtAmount > 0
+                                ? `${formatCurrencyTR(cd.debtAmount)} ₺`
+                                : "Yok"}
+                            </strong>
+                          </div>
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
+                      <span>
+                        {formatStaffDisplayName(
+                          rec.createdBy?.name,
+                          undefined,
+                          rec.createdBy?.email,
+                          "-"
+                        )}
+                      </span>
+                      <span className="font-mono tabular-nums">{formatDateDotTR(rec.createdAt)}</span>
+                    </div>
+
+                    <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between gap-2 flex-wrap">
+                      {hasAccess ? (
+                        <>
+                          <div className="flex items-center gap-1.5">
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => handleOpenPetition(rec, "edit")}
-                              aria-label="Düzenle"
-                              className="p-2 rounded-xl text-indigo-600 bg-indigo-50"
+                              onClick={() => handleOpenPetition(rec, "preview")}
+                              className="px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-bold inline-flex items-center gap-1"
                             >
-                              <Edit3 className="w-3.5 h-3.5" />
+                              <Eye className="w-3.5 h-3.5" /> Görüntüle
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => handleDeletePetition(rec)}
-                            aria-label="Sil"
-                            className="p-2 rounded-xl text-red-600 bg-red-50"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400">
-                        <Lock className="w-3.5 h-3.5" />
-                        Başka Personele Ait (Görüntülenemez)
-                      </span>
-                    )}
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleOpenPetition(rec, "useAsTemplate")}
+                              className="px-2.5 py-1.5 rounded-xl text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 inline-flex items-center gap-1"
+                            >
+                              <CopyPlus className="w-3.5 h-3.5" /> Şablon
+                            </button>
+                          </div>
+                          <div className="flex items-center gap-1">
+                            {canEdit && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleOpenPetition(rec, "edit")}
+                                aria-label="Düzenle"
+                                className="p-2 rounded-xl text-indigo-600 bg-indigo-50"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => handleDeletePetition(rec)}
+                              aria-label="Sil"
+                              className="p-2 rounded-xl text-red-600 bg-red-50"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400">
+                          <Lock className="w-3.5 h-3.5" />
+                          Başka Personele Ait (Görüntülenemez)
+                        </span>
+                      )}
+                    </div>
                   </div>
-                </div>
-              );
-            })
-          )}
-        </div>
+                );
+              })
+            )}
+          </div>
 
-        {/* Masaüstü Görünüm: Zebra Desenli Tablo */}
-        <div
-          role="region"
-          aria-labelledby="petitions-list-heading"
-          className="hidden md:block w-full overflow-x-auto"
-        >
-          {typeFilter === "komur" ? (
-            /* ============================================================= */
-            /* KÖMÜR YARDIMI DİLEKÇELERİ ÖZEL TABLOSU (ZEBRA DESENLİ)        */
-            /* ============================================================= */
-            <table className="w-full text-left border-collapse text-sm">
-              <thead>
-                <tr className="bg-slate-800 text-white border-b border-slate-700 text-[11px] font-extrabold uppercase tracking-wider">
-                  <th scope="col" className="py-3 px-3 w-[52px] text-center">
-                    No
-                  </th>
-                  <th scope="col" className="py-3 px-3">
-                    <button
-                      type="button"
-                      onClick={() => toggleCoalSort("name_asc", "name_desc")}
-                      className="inline-flex items-center gap-1 hover:text-amber-300"
-                    >
-                      <span>Başvuru Sahibi / T.C. / İletişim</span>
-                      <ArrowUpDown className="w-3 h-3" />
-                    </button>
-                  </th>
-                  <th scope="col" className="py-3 px-3">
-                    <button
-                      type="button"
-                      onClick={() => toggleCoalSort("income_asc", "income_desc")}
-                      className="inline-flex items-center gap-1 hover:text-amber-300"
-                    >
-                      <span>Hane Geliri & Kişi</span>
-                      <ArrowUpDown className="w-3 h-3" />
-                    </button>
-                  </th>
-                  <th scope="col" className="py-3 px-3">
-                    <button
-                      type="button"
-                      onClick={() => toggleCoalSort("per_capita_asc", "per_capita_desc")}
-                      className="inline-flex items-center gap-1 hover:text-amber-300"
-                    >
-                      <span>Kişi Başı Muhtaçlık</span>
-                      <ArrowUpDown className="w-3 h-3" />
-                    </button>
-                  </th>
-                  <th scope="col" className="py-3 px-3">
-                    <button
-                      type="button"
-                      onClick={() => toggleCoalSort("rent_desc", "rent_asc", "rent_desc")}
-                      className="inline-flex items-center gap-1 hover:text-amber-300"
-                    >
-                      <span>Kira Durumu</span>
-                      <ArrowUpDown className="w-3 h-3" />
-                    </button>
-                  </th>
-                  <th scope="col" className="py-3 px-3">
-                    <button
-                      type="button"
-                      onClick={() => toggleCoalSort("debt_desc", "debt_asc", "debt_desc")}
-                      className="inline-flex items-center gap-1 hover:text-amber-300"
-                    >
-                      <span>Borç & Hane Bilgileri</span>
-                      <ArrowUpDown className="w-3 h-3" />
-                    </button>
-                  </th>
-                  <th scope="col" className="py-3 px-3">
-                    <button
-                      type="button"
-                      onClick={() => toggleCoalSort("date_desc", "date_asc", "date_desc")}
-                      className="inline-flex items-center gap-1 hover:text-amber-300"
-                    >
-                      <span>Personel & Tarih</span>
-                      <ArrowUpDown className="w-3 h-3" />
-                    </button>
-                  </th>
-                  <th scope="col" className="py-3 px-3 text-right">
-                    İşlemler
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200/70">
-                {loading ? (
-                  <tr>
-                    <td colSpan={8} className="py-12 text-center text-slate-500">
-                      <div className="flex items-center justify-center gap-2">
-                        <div className="w-5 h-5 border-2 border-amber-600 border-t-transparent rounded-full animate-spin" />
-                        Kömür yardımı dilekçeleri yükleniyor...
-                      </div>
-                    </td>
-                  </tr>
-                ) : petitions.length === 0 ? (
-                  <tr>
-                    <td colSpan={8} className="py-12 text-center text-slate-400">
-                      Kayıtlı kömür yardımı dilekçesi bulunamadı.
-                    </td>
-                  </tr>
-                ) : (
-                  petitions.map((rec, idx) => {
-                    const hasAccess = canAccessPetitionRecord(rec);
-                    const canEdit = isPetitionEditable(rec);
-                    const isBusy = loadingContentId === rec._id;
-                    const rowNumber = (page - 1) * pageSize + idx + 1;
-                    const cd: CoalPetitionData = rec.coalData || {
-                      householdSize: 1,
-                      totalHouseholdIncome: 0,
-                      perCapitaIncome: 0,
-                      isRenter: false,
-                      housingStatus: "Ev Sahibi",
-                      rentAmount: 0,
-                      hasDebt: false,
-                      debtAmount: 0,
-                    };
-                    const isBelowLimit = cd.perCapitaIncome <= povertyThreshold;
-
-                    return (
-                      <tr
-                        key={rec._id}
-                        onClick={() => {
-                          if (!hasAccess) {
-                            toast.error(
-                              "Diğer personellerin aldığı dilekçeleri görüntüleyemez ve müdahale edemezsiniz."
-                            );
-                            return;
-                          }
-                          handleOpenPetition(rec, "preview");
-                        }}
-                        className={`${
-                          idx % 2 === 1 ? "bg-slate-50/95" : "bg-white"
-                        } hover:bg-amber-50/70 transition-colors ${
-                          hasAccess ? "cursor-pointer" : "cursor-default"
-                        } group`}
+          {/* Masaüstü Görünüm: Kompakt Resmi Zebra Desenli Tablo */}
+          <div
+            role="region"
+            aria-labelledby="petitions-list-heading"
+            className="hidden md:block w-full overflow-x-auto"
+          >
+            {activeTab === "komur" ? (
+              /* ============================================================= */
+              /* KÖMÜR YARDIMI DİLEKÇELERİ ÖZEL TABLOSU (ZEBRA DESENLİ)        */
+              /* ============================================================= */
+              <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                <thead>
+                  <tr className="bg-slate-800 text-white border-b border-slate-700 text-[11px] font-extrabold uppercase tracking-wider">
+                    <th scope="col" className="py-2.5 px-3 w-[48px] text-center">
+                      No
+                    </th>
+                    <th scope="col" className="py-2.5 px-3">
+                      <button
+                        type="button"
+                        onClick={() => toggleCoalSort("name_asc", "name_desc")}
+                        className="inline-flex items-center gap-1 hover:text-amber-300"
                       >
-                        <td className="py-3 px-3 align-middle text-center font-mono text-xs font-bold text-slate-500 tabular-nums">
-                          {rowNumber}
-                        </td>
+                        <span>Başvuru Sahibi / T.C. / İletişim</span>
+                        <ArrowUpDown className="w-3 h-3" />
+                      </button>
+                    </th>
+                    <th scope="col" className="py-2.5 px-3">
+                      <button
+                        type="button"
+                        onClick={() => toggleCoalSort("income_asc", "income_desc")}
+                        className="inline-flex items-center gap-1 hover:text-amber-300"
+                      >
+                        <span>Hane Geliri & Kişi</span>
+                        <ArrowUpDown className="w-3 h-3" />
+                      </button>
+                    </th>
+                    <th scope="col" className="py-2.5 px-3">
+                      <button
+                        type="button"
+                        onClick={() => toggleCoalSort("per_capita_asc", "per_capita_desc")}
+                        className="inline-flex items-center gap-1 hover:text-amber-300"
+                      >
+                        <span>Kişi Başı Muhtaçlık</span>
+                        <ArrowUpDown className="w-3 h-3" />
+                      </button>
+                    </th>
+                    <th scope="col" className="py-2.5 px-3">
+                      <button
+                        type="button"
+                        onClick={() => toggleCoalSort("rent_desc", "rent_asc", "rent_desc")}
+                        className="inline-flex items-center gap-1 hover:text-amber-300"
+                      >
+                        <span>Kira Durumu</span>
+                        <ArrowUpDown className="w-3 h-3" />
+                      </button>
+                    </th>
+                    <th scope="col" className="py-2.5 px-3">
+                      <button
+                        type="button"
+                        onClick={() => toggleCoalSort("debt_desc", "debt_asc", "debt_desc")}
+                        className="inline-flex items-center gap-1 hover:text-amber-300"
+                      >
+                        <span>Borç & Hane Bilgileri</span>
+                        <ArrowUpDown className="w-3 h-3" />
+                      </button>
+                    </th>
+                    <th scope="col" className="py-2.5 px-3">
+                      <button
+                        type="button"
+                        onClick={() => toggleCoalSort("date_desc", "date_asc", "date_desc")}
+                        className="inline-flex items-center gap-1 hover:text-amber-300"
+                      >
+                        <span>Personel & Tarih</span>
+                        <ArrowUpDown className="w-3 h-3" />
+                      </button>
+                    </th>
+                    <th scope="col" className="py-2.5 px-3 text-right">
+                      İşlemler
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200/70">
+                  {loading ? (
+                    <tr>
+                      <td colSpan={8} className="py-10 text-center text-slate-500">
+                        <div className="flex items-center justify-center gap-2">
+                          <div className="w-5 h-5 border-2 border-amber-600 border-t-transparent rounded-full animate-spin" />
+                          Kömür yardımı dilekçeleri yükleniyor...
+                        </div>
+                      </td>
+                    </tr>
+                  ) : petitions.length === 0 ? (
+                    <tr>
+                      <td colSpan={8} className="py-10 text-center text-slate-400">
+                        Kayıtlı kömür yardımı dilekçesi bulunamadı.
+                      </td>
+                    </tr>
+                  ) : (
+                    petitions.map((rec, idx) => {
+                      const hasAccess = canAccessPetitionRecord(rec);
+                      const canEdit = isPetitionEditable(rec);
+                      const isBusy = loadingContentId === rec._id;
+                      const rowNumber = (page - 1) * pageSize + idx + 1;
+                      const cd: CoalPetitionData = rec.coalData || {
+                        householdSize: 1,
+                        totalHouseholdIncome: 0,
+                        perCapitaIncome: 0,
+                        isRenter: false,
+                        housingStatus: "Ev Sahibi",
+                        rentAmount: 0,
+                        hasDebt: false,
+                        debtAmount: 0,
+                      };
+                      const isBelowLimit = cd.perCapitaIncome <= povertyThreshold;
 
-                        <td className="py-3 px-3 align-middle">
-                          <div className="font-bold text-slate-900 group-hover:text-amber-900 transition-colors uppercase">
-                            {highlightMatch(rec.citizenName, debouncedSearch)}
-                          </div>
-                          <div className="font-mono text-xs font-semibold text-slate-500 mt-0.5">
-                            TC: {highlightMatch(rec.tcNo, debouncedSearch)}
-                          </div>
-                          {(cd.neighborhood || cd.address || cd.phone) && (
-                            <div className="text-[11px] text-slate-600 mt-0.5 flex flex-wrap items-center gap-2">
-                              {(cd.neighborhood || cd.address) && (
-                                <span className="inline-flex items-center gap-0.5 max-w-[230px] truncate">
-                                  <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                                  {highlightMatch(
-                                    [cd.neighborhood, cd.address].filter(Boolean).join(" "),
-                                    debouncedSearch
-                                  )}
-                                </span>
-                              )}
-                              {cd.phone && (
-                                <span className="inline-flex items-center gap-0.5 font-mono">
-                                  <Phone className="w-3 h-3 text-slate-400 shrink-0" />
-                                  {highlightMatch(cd.phone, debouncedSearch)}
-                                </span>
-                              )}
+                      // Kişi başı geliri komşu satırla eşit ve muhtaçlık sınırı üzerinde olup borç önceliğiyle sıralananları kontrol et
+                      const prevCd = idx > 0 ? petitions[idx - 1]?.coalData : null;
+                      const nextCd =
+                        idx < petitions.length - 1 ? petitions[idx + 1]?.coalData : null;
+                      const hasEqualOverThresholdTie =
+                        !isBelowLimit &&
+                        (cd.debtAmount > 0 || cd.hasDebt) &&
+                        ((prevCd && prevCd.perCapitaIncome === cd.perCapitaIncome) ||
+                          (nextCd && nextCd.perCapitaIncome === cd.perCapitaIncome));
+
+                      return (
+                        <tr
+                          key={rec._id}
+                          onClick={() => {
+                            if (!hasAccess) {
+                              toast.error(
+                                "Diğer personellerin aldığı dilekçeleri görüntüleyemez ve müdahale edemezsiniz."
+                              );
+                              return;
+                            }
+                            handleOpenPetition(rec, "preview");
+                          }}
+                          className={`${
+                            idx % 2 === 1 ? "bg-slate-50/95" : "bg-white"
+                          } hover:bg-amber-50/70 transition-colors ${
+                            hasAccess ? "cursor-pointer" : "cursor-default"
+                          } group`}
+                        >
+                          <td className="py-2.5 px-3 align-middle text-center font-mono text-xs font-bold text-slate-500 tabular-nums">
+                            {rowNumber}
+                          </td>
+
+                          <td className="py-2.5 px-3 align-middle">
+                            <div className="font-bold text-slate-900 group-hover:text-amber-900 transition-colors uppercase">
+                              {highlightMatch(rec.citizenName, debouncedSearch)}
                             </div>
-                          )}
-                        </td>
-
-                        <td className="py-3 px-3 align-middle">
-                          <div className="font-extrabold text-slate-900 tabular-nums">
-                            {formatCurrencyTR(cd.totalHouseholdIncome)} ₺
-                          </div>
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-200/70 text-slate-700 mt-0.5">
-                            <Users className="w-3 h-3 text-slate-500" />
-                            {cd.householdSize} Kişi
-                          </span>
-                        </td>
-
-                        <td className="py-3 px-3 align-middle">
-                          <div
-                            className={`inline-flex flex-col px-3 py-1.5 rounded-xl border-2 ${
-                              isBelowLimit
-                                ? "bg-emerald-50 border-emerald-400 text-emerald-900"
-                                : "bg-red-50 border-red-400 text-red-900"
-                            }`}
-                          >
-                            <div className="text-sm font-black tabular-nums">
-                              {formatCurrencyTR(cd.perCapitaIncome)} ₺ / Kişi
+                            <div className="font-mono text-xs font-semibold text-slate-500 mt-0.5 tabular-nums">
+                              TC: {highlightMatch(rec.tcNo, debouncedSearch)}
                             </div>
-                            <span
-                              className={`mt-0.5 inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider ${
-                                isBelowLimit ? "text-emerald-700" : "text-red-700"
+                            {(cd.neighborhood || cd.address || cd.phone) && (
+                              <div className="text-[11px] text-slate-600 mt-0.5 flex flex-wrap items-center gap-2">
+                                {(cd.neighborhood || cd.address) && (
+                                  <span className="inline-flex items-center gap-0.5 max-w-[230px] truncate">
+                                    <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                                    {highlightMatch(
+                                      [cd.neighborhood, cd.address].filter(Boolean).join(" "),
+                                      debouncedSearch
+                                    )}
+                                  </span>
+                                )}
+                                {cd.phone && (
+                                  <span className="inline-flex items-center gap-0.5 font-mono tabular-nums">
+                                    <Phone className="w-3 h-3 text-slate-400 shrink-0" />
+                                    {highlightMatch(cd.phone, debouncedSearch)}
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </td>
+
+                          <td className="py-2.5 px-3 align-middle">
+                            <div className="font-extrabold text-slate-900 tabular-nums">
+                              {formatCurrencyTR(cd.totalHouseholdIncome)} ₺
+                            </div>
+                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 mt-0.5 tabular-nums">
+                              <Users className="w-3 h-3 text-slate-400" />
+                              {cd.householdSize} Kişi
+                            </span>
+                          </td>
+
+                          <td className="py-2.5 px-3 align-middle">
+                            <div
+                              className={`inline-flex flex-col px-2.5 py-1 rounded-xl border ${
+                                isBelowLimit
+                                  ? "bg-emerald-50 border-emerald-400 text-emerald-900"
+                                  : "bg-red-50 border-red-400 text-red-900"
                               }`}
                             >
+                              <div className="text-xs sm:text-sm font-black tabular-nums">
+                                {formatCurrencyTR(cd.perCapitaIncome)} ₺ / Kişi
+                              </div>
                               <span
-                                className={`w-2 h-2 rounded-full ${
-                                  isBelowLimit ? "bg-emerald-600" : "bg-red-600"
+                                className={`text-[10px] font-extrabold uppercase tracking-wider ${
+                                  isBelowLimit ? "text-emerald-700" : "text-red-700"
                                 }`}
-                              />
-                              {isBelowLimit ? "Muhtaçlık Sınırı Altında" : "Muhtaçlık Sınırı Üstünde"}
-                            </span>
-                          </div>
-                        </td>
-
-                        <td className="py-3 px-3 align-middle">
-                          {cd.isRenter ? (
-                            <div>
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300">
-                                <Home className="w-3 h-3" />
-                                Kiracı
+                              >
+                                {isBelowLimit ? "Sınır Altında (Uygun)" : "Sınır Üstünde"}
                               </span>
-                              <div className="text-xs font-extrabold text-slate-800 tabular-nums mt-1">
-                                {formatCurrencyTR(cd.rentAmount)} ₺ / Ay
-                              </div>
+                              {hasEqualOverThresholdTie && (
+                                <span className="mt-0.5 text-[10px] font-extrabold text-purple-800">
+                                  Borç Önceliği (Sınıra Yakın)
+                                </span>
+                              )}
                             </div>
-                          ) : (
-                            <div>
-                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-slate-200/70 text-slate-700">
-                                {cd.housingStatus || "Ev Sahibi"}
-                              </span>
-                              <div className="text-[11px] font-bold text-slate-500 tabular-nums mt-0.5">
-                                0 ₺
-                              </div>
-                            </div>
-                          )}
-                        </td>
+                          </td>
 
-                        <td className="py-3 px-3 align-middle max-w-[230px]">
-                          {cd.hasDebt || cd.debtAmount > 0 ? (
-                            <div>
-                              <div className="text-xs font-extrabold text-purple-900 tabular-nums">
-                                Borç: {formatCurrencyTR(cd.debtAmount)} ₺
-                              </div>
-                              {cd.debtDescription && (
-                                <div className="text-[11px] text-slate-600 truncate">
-                                  {cd.debtDescription}
+                          <td className="py-2.5 px-3 align-middle">
+                            {cd.isRenter ? (
+                              <div>
+                                <span className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-900">
+                                  <Home className="w-3 h-3 text-amber-700" />
+                                  Kiracı
+                                </span>
+                                <div className="text-xs font-extrabold text-slate-800 tabular-nums">
+                                  {formatCurrencyTR(cd.rentAmount)} ₺ / Ay
                                 </div>
-                              )}
-                            </div>
-                          ) : (
-                            <div className="text-xs text-slate-400 font-medium">Borç Yok</div>
-                          )}
-                          {cd.householdNotes && (
-                            <div
-                              className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200/80 rounded-lg px-2 py-0.5 mt-1 truncate"
-                              title={cd.householdNotes}
-                            >
-                              {highlightMatch(cd.householdNotes, debouncedSearch)}
-                            </div>
-                          )}
-                        </td>
-
-                        <td className="py-3 px-3 align-middle">
-                          <div className="text-xs font-semibold text-slate-700 truncate">
-                            {formatStaffDisplayName(
-                              rec.createdBy?.name,
-                              undefined,
-                              rec.createdBy?.email,
-                              "-"
+                              </div>
+                            ) : (
+                              <div>
+                                <span className="text-xs font-semibold text-slate-700">
+                                  {cd.housingStatus || "Ev Sahibi"}
+                                </span>
+                                <div className="text-[11px] font-bold text-slate-400 tabular-nums">
+                                  0 ₺
+                                </div>
+                              </div>
                             )}
-                          </div>
-                          <div className="text-[11px] font-mono text-slate-500 mt-0.5">
-                            {formatDateDotTR(rec.createdAt)}
-                          </div>
-                        </td>
+                          </td>
 
-                        <td
-                          className="py-3 px-3 align-middle text-right"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {hasAccess ? (
-                            <div className="inline-flex items-center justify-end gap-1">
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => handleOpenPetition(rec, "preview")}
-                                aria-label="Dilekçeyi görüntüle ve yazdır"
-                                className="w-7.5 h-7.5 rounded-lg bg-slate-100 hover:bg-blue-600 text-slate-700 hover:text-white inline-flex items-center justify-center transition-colors shrink-0"
-                                title="Görüntüle / Yazdır / Word İndir"
+                          <td className="py-2.5 px-3 align-middle max-w-[230px]">
+                            {cd.hasDebt || cd.debtAmount > 0 ? (
+                              <div>
+                                <div className="text-xs font-extrabold text-purple-900 tabular-nums">
+                                  Borç: {formatCurrencyTR(cd.debtAmount)} ₺
+                                </div>
+                                {cd.debtDescription && (
+                                  <div className="text-[11px] text-slate-600 truncate">
+                                    {cd.debtDescription}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <div className="text-xs text-slate-400 font-medium">Borç Yok</div>
+                            )}
+                            {cd.householdNotes && (
+                              <div
+                                className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200/80 rounded-lg px-2 py-0.5 mt-1 truncate"
+                                title={cd.householdNotes}
                               >
-                                <Eye className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => handleOpenPetition(rec, "useAsTemplate")}
-                                className="h-7.5 px-2 rounded-lg text-[11px] font-extrabold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
-                                title="Bu dilekçeyi şablon olarak kullanıp yeni dilekçe oluştur"
-                              >
-                                <CopyPlus className="w-3 h-3 shrink-0" />
-                                <span>Şablon</span>
-                              </button>
-                              {isSuperAdmin && (
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => handleSetAsDefaultTemplate(rec)}
-                                  aria-label="Varsayılan şablon yap"
-                                  className="w-7.5 h-7.5 rounded-lg text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors inline-flex items-center justify-center shrink-0"
-                                  title="Bu dilekçeyi tüm özellikleri ile varsayılan şablon yap"
-                                >
-                                  <Sparkles className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                              {canEdit && (
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => handleOpenPetition(rec, "edit")}
-                                  aria-label="Dilekçeyi düzenle"
-                                  className="w-7.5 h-7.5 rounded-lg text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 transition-colors inline-flex items-center justify-center shrink-0"
-                                  title="Düzenle"
-                                >
-                                  <Edit3 className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => handleDeletePetition(rec)}
-                                aria-label="Dilekçeyi sil"
-                                className="w-7.5 h-7.5 rounded-lg text-red-600 bg-red-50 hover:bg-red-100 border border-red-200/80 transition-colors inline-flex items-center justify-center shrink-0"
-                                title="Sil"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          ) : (
-                            <span
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-400 text-[11px] font-semibold select-none"
-                              title="Diğer personellerin aldığı dilekçeleri görüntüleyemez ve müdahale edemezsiniz"
-                            >
-                              <Lock className="w-3 h-3" />
-                              <span>Başka Personel</span>
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          ) : (
-            /* ============================================================= */
-            /* GENEL DİLEKÇELER TABLOSU (ZEBRA DESENLİ)                      */
-            /* ============================================================= */
-            <table className="w-full table-fixed text-left border-collapse text-sm">
-              <thead>
-                <tr className="bg-slate-800 text-white border-b border-slate-700 text-[11px] font-bold uppercase tracking-wider">
-                  <th scope="col" className="py-3 px-3 w-[52px] text-center">
-                    No
-                  </th>
-                  <th scope="col" className="py-3 px-3 w-[124px]">
-                    Tür
-                  </th>
-                  <th scope="col" className="py-3 px-3 w-[22%]">
-                    Dilekçe Sahibi / T.C.
-                  </th>
-                  <th scope="col" className="py-3 px-3">
-                    Konu / Not / Muhtaçlık Özeti
-                  </th>
-                  <th scope="col" className="py-3 px-3 w-[14%]">
-                    Alan Personel
-                  </th>
-                  <th scope="col" className="py-3 px-3 w-[106px]">
-                    Tarih
-                  </th>
-                  <th
-                    scope="col"
-                    className={`py-3 px-3 text-right ${
-                      isSuperAdmin ? "w-[244px]" : "w-[208px]"
-                    }`}
-                  >
-                    İşlemler
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200/70">
-                {loading ? (
-                  <tr>
-                    <td colSpan={7} className="py-12 text-center text-slate-500">
-                      <div className="flex items-center justify-center gap-2">
-                        <div className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
-                        Dilekçeler yükleniyor...
-                      </div>
-                    </td>
-                  </tr>
-                ) : petitions.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="py-12 text-center text-slate-400">
-                      Kayıtlı dilekçe bulunamadı.
-                    </td>
-                  </tr>
-                ) : (
-                  petitions.map((rec, idx) => {
-                    const hasAccess = canAccessPetitionRecord(rec);
-                    const canEdit = isPetitionEditable(rec);
-                    const isBusy = loadingContentId === rec._id;
-                    const rowNumber = (page - 1) * pageSize + idx + 1;
-                    const cd = rec.coalData;
-                    const isBelowLimit = (cd?.perCapitaIncome ?? 0) <= povertyThreshold;
+                                {highlightMatch(cd.householdNotes, debouncedSearch)}
+                              </div>
+                            )}
+                          </td>
 
-                    return (
-                      <tr
-                        key={rec._id}
-                        onClick={() => {
-                          if (!hasAccess) {
-                            toast.error(
-                              "Diğer personellerin aldığı dilekçeleri görüntüleyemez ve müdahale edemezsiniz."
-                            );
-                            return;
-                          }
-                          handleOpenPetition(rec, "preview");
-                        }}
-                        className={`${
-                          idx % 2 === 1 ? "bg-slate-50/95" : "bg-white"
-                        } hover:bg-blue-50/60 transition-colors ${
-                          hasAccess ? "cursor-pointer" : "cursor-default"
-                        } group`}
-                      >
-                        <td className="py-3 px-3 align-middle text-center font-mono text-xs font-bold text-slate-500 tabular-nums">
-                          {rowNumber}
-                        </td>
-
-                        <td className="py-3 px-3 align-middle overflow-hidden">
-                          {rec.petitionType === "komur" ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300">
-                              <Flame className="w-3 h-3 shrink-0" aria-hidden="true" />
-                              <span>Kömür Matbu</span>
-                            </span>
-                          ) : rec.petitionType === "matbu" ? (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                              <FileCheck2 className="w-3 h-3 shrink-0" aria-hidden="true" />
-                              <span>Matbu</span>
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-indigo-100 text-indigo-800 border border-indigo-200">
-                              <FilePlus2 className="w-3 h-3 shrink-0" aria-hidden="true" />
-                              <span>Detaylı</span>
-                            </span>
-                          )}
-                        </td>
-
-                        <td className="py-3 px-3 align-middle min-w-0 overflow-hidden">
-                          <div className="font-bold text-slate-900 group-hover:text-blue-700 truncate transition-colors uppercase">
-                            {highlightMatch(rec.citizenName, debouncedSearch)}
-                          </div>
-                          <div className="font-mono text-xs font-semibold text-slate-500 truncate mt-0.5">
-                            TC: {highlightMatch(rec.tcNo, debouncedSearch)}
-                          </div>
-                        </td>
-
-                        <td className="py-3 px-3 align-middle min-w-0 overflow-hidden">
-                          {rec.petitionType === "komur" && cd ? (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-extrabold border ${
-                                  isBelowLimit
-                                    ? "bg-emerald-50 border-emerald-300 text-emerald-800"
-                                    : "bg-red-50 border-red-300 text-red-800"
-                                }`}
-                              >
-                                Kişi Başı: {formatCurrencyTR(cd.perCapitaIncome)} ₺
-                              </span>
-                              <span className="text-xs text-slate-500">
-                                ({formatCurrencyTR(cd.totalHouseholdIncome)} ₺ / {cd.householdSize} Kişi)
-                              </span>
-                            </div>
-                          ) : (
-                            <div className="text-slate-600 text-xs sm:text-sm truncate uppercase">
-                              {rec.subject ? highlightMatch(rec.subject, debouncedSearch) : "-"}
-                            </div>
-                          )}
-                        </td>
-
-                        <td className="py-3 px-3 align-middle min-w-0 overflow-hidden">
-                          <div className="flex items-center gap-1.5 min-w-0 text-xs font-semibold text-slate-700">
-                            <UserIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-                            <span className="truncate">
+                          <td className="py-2.5 px-3 align-middle">
+                            <div className="text-xs font-semibold text-slate-700 truncate">
                               {formatStaffDisplayName(
                                 rec.createdBy?.name,
                                 undefined,
                                 rec.createdBy?.email,
                                 "-"
                               )}
-                            </span>
-                          </div>
-                        </td>
-
-                        <td className="py-3 px-3 align-middle overflow-hidden">
-                          <span className="block text-xs font-mono font-semibold text-slate-600 tabular-nums whitespace-nowrap">
-                            {formatDateDotTR(rec.createdAt)}
-                          </span>
-                        </td>
-
-                        <td
-                          className="py-3 px-3 align-middle text-right overflow-hidden"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {hasAccess ? (
-                            <div className="inline-flex items-center justify-end gap-1 max-w-full">
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => handleOpenPetition(rec, "preview")}
-                                aria-label="Dilekçeyi görüntüle ve yazdır"
-                                className="w-7.5 h-7.5 rounded-lg bg-slate-100 hover:bg-blue-600 text-slate-700 hover:text-white inline-flex items-center justify-center transition-colors shrink-0"
-                                title="Görüntüle / Yazdır / Word İndir"
-                              >
-                                <Eye className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => handleOpenPetition(rec, "useAsTemplate")}
-                                className="h-7.5 px-2 rounded-lg text-[11px] font-extrabold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
-                                title="Bu dilekçeyi şablon olarak kullanıp yeni dilekçe oluştur"
-                              >
-                                <CopyPlus className="w-3 h-3 shrink-0" />
-                                <span>Şablon</span>
-                              </button>
-                              {isSuperAdmin && (
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => handleSetAsDefaultTemplate(rec)}
-                                  aria-label="Varsayılan şablon yap"
-                                  className="w-7.5 h-7.5 rounded-lg text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors inline-flex items-center justify-center shrink-0"
-                                  title="Bu dilekçeyi tüm özellikleri ile varsayılan şablon yap"
-                                >
-                                  <Sparkles className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                              {canEdit && (
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => handleOpenPetition(rec, "edit")}
-                                  aria-label="Dilekçeyi düzenle"
-                                  className="w-7.5 h-7.5 rounded-lg text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 transition-colors inline-flex items-center justify-center shrink-0"
-                                  title="Düzenle"
-                                >
-                                  <Edit3 className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => handleDeletePetition(rec)}
-                                aria-label="Dilekçeyi sil"
-                                className="w-7.5 h-7.5 rounded-lg text-red-600 bg-red-50 hover:bg-red-100 border border-red-200/80 transition-colors inline-flex items-center justify-center shrink-0"
-                                title="Sil"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
                             </div>
-                          ) : (
-                            <span
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-400 text-[11px] font-semibold select-none"
-                              title="Diğer personellerin aldığı dilekçeleri görüntüleyemez ve müdahale edemezsiniz"
-                            >
-                              <Lock className="w-3 h-3" />
-                              <span>Başka Personel</span>
-                            </span>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
-          )}
-        </div>
+                            <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
+                              {formatDateDotTR(rec.createdAt)}
+                            </div>
+                          </td>
 
-        {/* Sayfalama (Varsayılan 50, Seçenekler: 50, 100, 250, 500) */}
-        <PaginationControls
-          currentPage={page}
-          totalPages={totalPages}
-          totalRecords={totalRecords}
-          pageSize={pageSize}
-          pageSizeOptions={[50, 100, 250, 500]}
-          onPageChange={(nextPage) => setPage(nextPage)}
-          onPageSizeChange={(nextSize) => {
-            setPageSize(nextSize);
-            setPage(1);
-          }}
-        />
-      </div>
+                          <td
+                            className="py-2.5 px-3 align-middle text-right"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {hasAccess ? (
+                              <div className="inline-flex items-center justify-end gap-1">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleOpenPetition(rec, "preview")}
+                                  aria-label="Dilekçeyi görüntüle ve yazdır"
+                                  className="w-7.5 h-7.5 rounded-lg bg-slate-100 hover:bg-blue-600 text-slate-700 hover:text-white inline-flex items-center justify-center transition-colors shrink-0"
+                                  title="Görüntüle / Yazdır / Word İndir"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleOpenPetition(rec, "useAsTemplate")}
+                                  className="h-7.5 px-2 rounded-lg text-[11px] font-extrabold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+                                  title="Bu dilekçeyi şablon olarak kullanıp yeni dilekçe oluştur"
+                                >
+                                  <CopyPlus className="w-3 h-3 shrink-0" />
+                                  <span>Şablon</span>
+                                </button>
+                                {isSuperAdmin && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => handleSetAsDefaultTemplate(rec)}
+                                    aria-label="Varsayılan şablon yap"
+                                    className="w-7.5 h-7.5 rounded-lg text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors inline-flex items-center justify-center shrink-0"
+                                    title="Bu dilekçeyi tüm özellikleri ile varsayılan şablon yap"
+                                  >
+                                    <Sparkles className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                                {canEdit && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => handleOpenPetition(rec, "edit")}
+                                    aria-label="Dilekçeyi düzenle"
+                                    className="w-7.5 h-7.5 rounded-lg text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 transition-colors inline-flex items-center justify-center shrink-0"
+                                    title="Düzenle"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeletePetition(rec)}
+                                  aria-label="Dilekçeyi sil"
+                                  className="w-7.5 h-7.5 rounded-lg text-red-600 bg-red-50 hover:bg-red-100 border border-red-200/80 transition-colors inline-flex items-center justify-center shrink-0"
+                                  title="Sil"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <span
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-400 text-[11px] font-semibold select-none"
+                                title="Diğer personellerin aldığı dilekçeleri görüntüleyemez ve müdahale edemezsiniz"
+                              >
+                                <Lock className="w-3 h-3" />
+                                <span>Başka Personel</span>
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            ) : (
+              /* ============================================================= */
+              /* DETAYLI VEYA MATBU DİLEKÇELER TABLOSU (ZEBRA DESENLİ)         */
+              /* ============================================================= */
+              <table className="w-full table-fixed text-left border-collapse text-xs sm:text-sm">
+                <thead>
+                  <tr className="bg-slate-800 text-white border-b border-slate-700 text-[11px] font-bold uppercase tracking-wider">
+                    <th scope="col" className="py-2.5 px-3 w-[52px] text-center">
+                      No
+                    </th>
+                    <th scope="col" className="py-2.5 px-3 w-[124px]">
+                      Tür
+                    </th>
+                    <th scope="col" className="py-2.5 px-3 w-[24%]">
+                      Dilekçe Sahibi / T.C.
+                    </th>
+                    <th scope="col" className="py-2.5 px-3">
+                      Dilekçe Konusu / Kısa Not
+                    </th>
+                    <th scope="col" className="py-2.5 px-3 w-[15%]">
+                      Alan Personel
+                    </th>
+                    <th scope="col" className="py-2.5 px-3 w-[106px]">
+                      Tarih
+                    </th>
+                    <th
+                      scope="col"
+                      className={`py-2.5 px-3 text-right ${
+                        isSuperAdmin ? "w-[244px]" : "w-[208px]"
+                      }`}
+                    >
+                      İşlemler
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200/70">
+                  {loading ? (
+                    <tr>
+                      <td colSpan={7} className="py-10 text-center text-slate-500">
+                        <div className="flex items-center justify-center gap-2">
+                          <div className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                          Dilekçeler yükleniyor...
+                        </div>
+                      </td>
+                    </tr>
+                  ) : petitions.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-10 text-center text-slate-400">
+                        Bu sekmede kayıtlı dilekçe bulunamadı.
+                      </td>
+                    </tr>
+                  ) : (
+                    petitions.map((rec, idx) => {
+                      const hasAccess = canAccessPetitionRecord(rec);
+                      const canEdit = isPetitionEditable(rec);
+                      const isBusy = loadingContentId === rec._id;
+                      const rowNumber = (page - 1) * pageSize + idx + 1;
+
+                      return (
+                        <tr
+                          key={rec._id}
+                          onClick={() => {
+                            if (!hasAccess) {
+                              toast.error(
+                                "Diğer personellerin aldığı dilekçeleri görüntüleyemez ve müdahale edemezsiniz."
+                              );
+                              return;
+                            }
+                            handleOpenPetition(rec, "preview");
+                          }}
+                          className={`${
+                            idx % 2 === 1 ? "bg-slate-50/95" : "bg-white"
+                          } hover:bg-blue-50/60 transition-colors ${
+                            hasAccess ? "cursor-pointer" : "cursor-default"
+                          } group`}
+                        >
+                          <td className="py-2.5 px-3 align-middle text-center font-mono text-xs font-bold text-slate-500 tabular-nums">
+                            {rowNumber}
+                          </td>
+
+                          <td className="py-2.5 px-3 align-middle overflow-hidden">
+                            {rec.petitionType === "matbu" ? (
+                              <span className="inline-flex items-center gap-1 text-xs font-extrabold text-emerald-800">
+                                <FileCheck2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                <span>Matbu</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-xs font-extrabold text-indigo-800">
+                                <FilePlus2 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                                <span>Detaylı</span>
+                              </span>
+                            )}
+                          </td>
+
+                          <td className="py-2.5 px-3 align-middle min-w-0 overflow-hidden">
+                            <div className="font-bold text-slate-900 group-hover:text-blue-700 truncate transition-colors uppercase">
+                              {highlightMatch(rec.citizenName, debouncedSearch)}
+                            </div>
+                            <div className="font-mono text-xs font-semibold text-slate-500 truncate mt-0.5 tabular-nums">
+                              TC: {highlightMatch(rec.tcNo, debouncedSearch)}
+                            </div>
+                          </td>
+
+                          <td className="py-2.5 px-3 align-middle min-w-0 overflow-hidden">
+                            <div className="text-slate-700 text-xs sm:text-sm truncate uppercase">
+                              {rec.subject ? highlightMatch(rec.subject, debouncedSearch) : "-"}
+                            </div>
+                          </td>
+
+                          <td className="py-2.5 px-3 align-middle min-w-0 overflow-hidden">
+                            <div className="flex items-center gap-1.5 min-w-0 text-xs font-semibold text-slate-700">
+                              <UserIcon
+                                className="w-3.5 h-3.5 text-slate-400 shrink-0"
+                                aria-hidden="true"
+                              />
+                              <span className="truncate">
+                                {formatStaffDisplayName(
+                                  rec.createdBy?.name,
+                                  undefined,
+                                  rec.createdBy?.email,
+                                  "-"
+                                )}
+                              </span>
+                            </div>
+                          </td>
+
+                          <td className="py-2.5 px-3 align-middle overflow-hidden">
+                            <span className="block text-xs font-mono font-semibold text-slate-600 tabular-nums whitespace-nowrap">
+                              {formatDateDotTR(rec.createdAt)}
+                            </span>
+                          </td>
+
+                          <td
+                            className="py-2.5 px-3 align-middle text-right overflow-hidden"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            {hasAccess ? (
+                              <div className="inline-flex items-center justify-end gap-1 max-w-full">
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleOpenPetition(rec, "preview")}
+                                  aria-label="Dilekçeyi görüntüle ve yazdır"
+                                  className="w-7.5 h-7.5 rounded-lg bg-slate-100 hover:bg-blue-600 text-slate-700 hover:text-white inline-flex items-center justify-center transition-colors shrink-0"
+                                  title="Görüntüle / Yazdır / Word İndir"
+                                >
+                                  <Eye className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleOpenPetition(rec, "useAsTemplate")}
+                                  className="h-7.5 px-2 rounded-lg text-[11px] font-extrabold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+                                  title="Bu dilekçeyi şablon olarak kullanıp yeni dilekçe oluştur"
+                                >
+                                  <CopyPlus className="w-3 h-3 shrink-0" />
+                                  <span>Şablon</span>
+                                </button>
+                                {isSuperAdmin && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => handleSetAsDefaultTemplate(rec)}
+                                    aria-label="Varsayılan şablon yap"
+                                    className="w-7.5 h-7.5 rounded-lg text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors inline-flex items-center justify-center shrink-0"
+                                    title="Bu dilekçeyi tüm özellikleri ile varsayılan şablon yap"
+                                  >
+                                    <Sparkles className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                                {canEdit && (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => handleOpenPetition(rec, "edit")}
+                                    aria-label="Dilekçeyi düzenle"
+                                    className="w-7.5 h-7.5 rounded-lg text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 transition-colors inline-flex items-center justify-center shrink-0"
+                                    title="Düzenle"
+                                  >
+                                    <Edit3 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeletePetition(rec)}
+                                  aria-label="Dilekçeyi sil"
+                                  className="w-7.5 h-7.5 rounded-lg text-red-600 bg-red-50 hover:bg-red-100 border border-red-200/80 transition-colors inline-flex items-center justify-center shrink-0"
+                                  title="Sil"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <span
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-400 text-[11px] font-semibold select-none"
+                                title="Diğer personellerin aldığı dilekçeleri görüntüleyemez ve müdahale edemezsiniz"
+                              >
+                                <Lock className="w-3 h-3" />
+                                <span>Başka Personel</span>
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          {/* Sayfalama (Varsayılan 50, Seçenekler: 50, 100, 250, 500) */}
+          <PaginationControls
+            currentPage={page}
+            totalPages={totalPages}
+            totalRecords={totalRecords}
+            pageSize={pageSize}
+            pageSizeOptions={[50, 100, 250, 500]}
+            onPageChange={(nextPage) => setPage(nextPage)}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setPage(1);
+            }}
+          />
+        </div>
+      )}
 
       {/* ================================================================= */}
       {/* ŞABLON YÖNETİM MODALI                                             */}

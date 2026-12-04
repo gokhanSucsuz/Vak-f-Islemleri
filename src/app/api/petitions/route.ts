@@ -136,56 +136,87 @@ function computePetitionRelevance(
   return 50;
 }
 
-function sortCoalDocs(docs: any[], sortBy: string): any[] {
+function sortCoalDocs(docs: any[], sortBy: string, povertyThreshold: number): any[] {
   const arr = [...docs];
   arr.sort((a, b) => {
     const ca = getDocCoalData(a);
     const cb = getDocCoalData(b);
 
+    const aDebt = ca.hasDebt || ca.debtAmount > 0 ? ca.debtAmount : 0;
+    const bDebt = cb.hasDebt || cb.debtAmount > 0 ? cb.debtAmount : 0;
+    const aRent = ca.isRenter || ca.rentAmount > 0 ? ca.rentAmount : 0;
+    const bRent = cb.isRenter || cb.rentAmount > 0 ? cb.rentAmount : 0;
+
     if (sortBy === "per_capita_asc") {
       if (ca.perCapitaIncome !== cb.perCapitaIncome) {
         return ca.perCapitaIncome - cb.perCapitaIncome;
       }
+      // Kişi başı gelir eşit olduğunda (özellikle muhtaçlık sınırı üzerinde çıkanlarda):
+      // Borcu yüksek olan muhtaçlık sınırına daha yakın (daha üst sırada) yer alır.
+      if (aDebt !== bDebt) return bDebt - aDebt;
+      if (ca.hasDebt !== cb.hasDebt) return (cb.hasDebt ? 1 : 0) - (ca.hasDebt ? 1 : 0);
+      if (aRent !== bRent) return bRent - aRent;
+      if (ca.householdSize !== cb.householdSize) return cb.householdSize - ca.householdSize;
     } else if (sortBy === "per_capita_desc") {
       if (ca.perCapitaIncome !== cb.perCapitaIncome) {
         return cb.perCapitaIncome - ca.perCapitaIncome;
       }
+      // Azalan sıralamada (yüksek gelirden muhtaçlık sınırına doğru inerken):
+      // Muhtaçlık sınırı üzerinde ve kişi başı geliri eşit olanlarda borcu yüksek olan muhtaçlık sınırına daha yakın tarafta yer alır.
+      if (ca.perCapitaIncome > povertyThreshold && aDebt !== bDebt) {
+        return aDebt - bDebt;
+      }
+      if (aDebt !== bDebt) return bDebt - aDebt;
+      if (aRent !== bRent) return bRent - aRent;
     } else if (sortBy === "rent_desc") {
       const aRentFlag = ca.isRenter || ca.rentAmount > 0 ? 1 : 0;
       const bRentFlag = cb.isRenter || cb.rentAmount > 0 ? 1 : 0;
       if (aRentFlag !== bRentFlag) return bRentFlag - aRentFlag;
       if (ca.rentAmount !== cb.rentAmount) return cb.rentAmount - ca.rentAmount;
+      if (ca.perCapitaIncome !== cb.perCapitaIncome) return ca.perCapitaIncome - cb.perCapitaIncome;
+      if (aDebt !== bDebt) return bDebt - aDebt;
     } else if (sortBy === "rent_asc") {
       const aRentFlag = ca.isRenter || ca.rentAmount > 0 ? 1 : 0;
       const bRentFlag = cb.isRenter || cb.rentAmount > 0 ? 1 : 0;
       if (aRentFlag !== bRentFlag) return bRentFlag - aRentFlag;
       if (ca.rentAmount !== cb.rentAmount) return ca.rentAmount - cb.rentAmount;
+      if (ca.perCapitaIncome !== cb.perCapitaIncome) return ca.perCapitaIncome - cb.perCapitaIncome;
     } else if (sortBy === "debt_desc") {
       const aDebtFlag = ca.hasDebt || ca.debtAmount > 0 ? 1 : 0;
       const bDebtFlag = cb.hasDebt || cb.debtAmount > 0 ? 1 : 0;
       if (aDebtFlag !== bDebtFlag) return bDebtFlag - aDebtFlag;
       if (ca.debtAmount !== cb.debtAmount) return cb.debtAmount - ca.debtAmount;
+      if (ca.perCapitaIncome !== cb.perCapitaIncome) return ca.perCapitaIncome - cb.perCapitaIncome;
     } else if (sortBy === "debt_asc") {
       const aDebtFlag = ca.hasDebt || ca.debtAmount > 0 ? 1 : 0;
       const bDebtFlag = cb.hasDebt || cb.debtAmount > 0 ? 1 : 0;
       if (aDebtFlag !== bDebtFlag) return bDebtFlag - aDebtFlag;
       if (ca.debtAmount !== cb.debtAmount) return ca.debtAmount - cb.debtAmount;
+      if (ca.perCapitaIncome !== cb.perCapitaIncome) return ca.perCapitaIncome - cb.perCapitaIncome;
     } else if (sortBy === "income_asc") {
       if (ca.totalHouseholdIncome !== cb.totalHouseholdIncome) {
         return ca.totalHouseholdIncome - cb.totalHouseholdIncome;
       }
+      if (ca.perCapitaIncome !== cb.perCapitaIncome) return ca.perCapitaIncome - cb.perCapitaIncome;
+      if (aDebt !== bDebt) return bDebt - aDebt;
     } else if (sortBy === "income_desc") {
       if (ca.totalHouseholdIncome !== cb.totalHouseholdIncome) {
         return cb.totalHouseholdIncome - ca.totalHouseholdIncome;
       }
+      if (ca.perCapitaIncome !== cb.perCapitaIncome) return cb.perCapitaIncome - ca.perCapitaIncome;
+      if (aDebt !== bDebt) return bDebt - aDebt;
     } else if (sortBy === "household_desc") {
       if (ca.householdSize !== cb.householdSize) {
         return cb.householdSize - ca.householdSize;
       }
+      if (ca.perCapitaIncome !== cb.perCapitaIncome) return ca.perCapitaIncome - cb.perCapitaIncome;
+      if (aDebt !== bDebt) return bDebt - aDebt;
     } else if (sortBy === "household_asc") {
       if (ca.householdSize !== cb.householdSize) {
         return ca.householdSize - cb.householdSize;
       }
+      if (ca.perCapitaIncome !== cb.perCapitaIncome) return ca.perCapitaIncome - cb.perCapitaIncome;
+      if (aDebt !== bDebt) return bDebt - aDebt;
     } else if (sortBy === "name_asc") {
       return String(a.citizenName || "").localeCompare(String(b.citizenName || ""), "tr");
     } else if (sortBy === "name_desc") {
@@ -211,7 +242,8 @@ export async function GET(req: Request) {
     const { searchParams } = new URL(req.url);
     const search = (searchParams.get("search") || "").trim();
     const type = searchParams.get("type") || "all"; // "all" | "general" | "detayli" | "matbu" | "komur"
-    const sortBy = searchParams.get("sortBy") || "date_desc";
+    const coalFilter = searchParams.get("coalFilter") || "all"; // "all" | "eligible" | "over" | "renter" | "debtor"
+    const sortBy = searchParams.get("sortBy") || (type === "komur" ? "per_capita_asc" : "date_desc");
     const page = Math.max(parseInt(searchParams.get("page") || "1", 10), 1);
     const limit = Math.max(parseInt(searchParams.get("limit") || "50", 10), 1);
 
@@ -225,6 +257,7 @@ export async function GET(req: Request) {
     const encryptedMode = isEncryptionEnabled();
     const isCustomCoalSort =
       type === "komur" ||
+      coalFilter !== "all" ||
       [
         "per_capita_asc",
         "per_capita_desc",
@@ -256,10 +289,107 @@ export async function GET(req: Request) {
     const statsPromise = Petition.aggregate([
       { $group: { _id: "$petitionType", count: { $sum: 1 } } },
     ]);
+    const staffAggPromise = Petition.aggregate([
+      {
+        $group: {
+          _id: { userId: "$createdBy", type: "$petitionType" },
+          count: { $sum: 1 },
+        },
+      },
+      {
+        $lookup: {
+          from: "users",
+          localField: "_id.userId",
+          foreignField: "_id",
+          as: "userDoc",
+        },
+      },
+    ]);
+    const allCoalDocsPromise = Petition.find({ petitionType: "komur" })
+      .select("coalData")
+      .lean();
     const thresholdPromise = SystemSetting.findOne({ key: "povertyThreshold" }).lean();
 
+    const buildExtendedStats = (
+      typeCounts: any[],
+      allCoalDocs: any[],
+      staffAgg: any[],
+      povertyThreshold: number
+    ) => {
+      const detayliCount = typeCounts.find((c: any) => c._id === "detayli")?.count || 0;
+      const matbuCount = typeCounts.find((c: any) => c._id === "matbu")?.count || 0;
+      const komurCount = typeCounts.find((c: any) => c._id === "komur")?.count || 0;
+      const totalCount = detayliCount + matbuCount + komurCount;
+
+      let eligibleCount = 0;
+      let overLimitCount = 0;
+      let renterCount = 0;
+      let debtorCount = 0;
+      let totalPerCapitaSum = 0;
+      let totalIncomeSum = 0;
+      let totalDebtSum = 0;
+      let totalHouseholdMembers = 0;
+
+      for (const cDoc of allCoalDocs) {
+        const cd = getDocCoalData(cDoc);
+        if (cd.perCapitaIncome <= povertyThreshold) eligibleCount++;
+        else overLimitCount++;
+        if (cd.isRenter || cd.rentAmount > 0) renterCount++;
+        if (cd.hasDebt || cd.debtAmount > 0) debtorCount++;
+        totalPerCapitaSum += cd.perCapitaIncome;
+        totalIncomeSum += cd.totalHouseholdIncome;
+        totalDebtSum += cd.debtAmount;
+        totalHouseholdMembers += cd.householdSize;
+      }
+
+      const staffMap = new Map<
+        string,
+        { name: string; email: string; detayli: number; matbu: number; komur: number; total: number }
+      >();
+      for (const row of staffAgg) {
+        const u = row.userDoc?.[0];
+        const key = String(row._id?.userId || "unknown");
+        const existing = staffMap.get(key) || {
+          name: u?.name || "Sistem Kullanıcısı",
+          email: u?.email || "",
+          detayli: 0,
+          matbu: 0,
+          komur: 0,
+          total: 0,
+        };
+        const pType = row._id?.type;
+        const cnt = Number(row.count || 0);
+        if (pType === "detayli") existing.detayli += cnt;
+        else if (pType === "matbu") existing.matbu += cnt;
+        else if (pType === "komur") existing.komur += cnt;
+        existing.total += cnt;
+        staffMap.set(key, existing);
+      }
+
+      const staffBreakdown = Array.from(staffMap.values()).sort((a, b) => b.total - a.total);
+
+      return {
+        totalCount,
+        detayliCount,
+        matbuCount,
+        komurCount,
+        coalStats: {
+          eligibleCount,
+          overLimitCount,
+          renterCount,
+          debtorCount,
+          avgPerCapitaIncome:
+            allCoalDocs.length > 0 ? Number((totalPerCapitaSum / allCoalDocs.length).toFixed(2)) : 0,
+          totalIncomeSum: Number(totalIncomeSum.toFixed(2)),
+          totalDebtSum: Number(totalDebtSum.toFixed(2)),
+          totalHouseholdMembers,
+        },
+        staffBreakdown,
+      };
+    };
+
     if (search || isCustomCoalSort) {
-      const [rawMatched, typeCounts, thresholdDoc] = await Promise.all([
+      const [rawMatched, typeCounts, thresholdDoc, allCoalDocs, staffAgg] = await Promise.all([
         Petition.find(query)
           .select("-contentCompressed")
           .populate("createdBy", "name email title")
@@ -268,6 +398,8 @@ export async function GET(req: Request) {
           .lean(),
         statsPromise,
         thresholdPromise,
+        allCoalDocsPromise,
+        staffAggPromise,
       ]);
 
       const rawT = Number((thresholdDoc as any)?.value);
@@ -280,11 +412,22 @@ export async function GET(req: Request) {
       }));
 
       let filteredDocs = normalizedDocs;
+      if (type === "komur" && coalFilter !== "all") {
+        filteredDocs = filteredDocs.filter((doc: any) => {
+          const cd = doc.coalData || getDocCoalData(doc);
+          if (coalFilter === "eligible") return cd.perCapitaIncome <= povertyThreshold;
+          if (coalFilter === "over") return cd.perCapitaIncome > povertyThreshold;
+          if (coalFilter === "renter") return Boolean(cd.isRenter || cd.rentAmount > 0);
+          if (coalFilter === "debtor") return Boolean(cd.hasDebt || cd.debtAmount > 0);
+          return true;
+        });
+      }
+
       if (search) {
         const normSearch = normalizeTurkish(search.replace(/\s+/g, " "));
         const normTokens = normSearch.split(/\s+/).filter(Boolean);
 
-        filteredDocs = normalizedDocs.filter((doc: any) => {
+        filteredDocs = filteredDocs.filter((doc: any) => {
           const cd = doc.coalData;
           const extraStr = cd
             ? [
@@ -307,8 +450,8 @@ export async function GET(req: Request) {
       }
 
       let ranked: any[];
-      if (isCustomCoalSort && sortBy !== "date_desc") {
-        ranked = sortCoalDocs(filteredDocs, sortBy);
+      if (isCustomCoalSort) {
+        ranked = sortCoalDocs(filteredDocs, sortBy, povertyThreshold);
       } else if (search) {
         const normSearch = normalizeTurkish(search.replace(/\s+/g, " "));
         const normTokens = normSearch.split(/\s+/).filter(Boolean);
@@ -319,17 +462,12 @@ export async function GET(req: Request) {
         scored.sort((a, b) => b.score - a.score);
         ranked = scored.map((s) => s.doc);
       } else {
-        ranked = sortCoalDocs(filteredDocs, sortBy);
+        ranked = sortCoalDocs(filteredDocs, sortBy, povertyThreshold);
       }
 
       const totalMatched = ranked.length;
       const skip = (page - 1) * limit;
       const petitions = ranked.slice(skip, skip + limit);
-
-      const detayliCount = typeCounts.find((c: any) => c._id === "detayli")?.count || 0;
-      const matbuCount = typeCounts.find((c: any) => c._id === "matbu")?.count || 0;
-      const komurCount = typeCounts.find((c: any) => c._id === "komur")?.count || 0;
-      const totalCount = detayliCount + matbuCount + komurCount;
 
       return NextResponse.json({
         petitions,
@@ -340,24 +478,27 @@ export async function GET(req: Request) {
           totalRecords: totalMatched,
           totalPages: Math.ceil(totalMatched / limit) || 1,
         },
-        stats: { totalCount, detayliCount, matbuCount, komurCount },
+        stats: buildExtendedStats(typeCounts, allCoalDocs, staffAgg, povertyThreshold),
       });
     }
 
     const skip = (page - 1) * limit;
-    const [pagePetitions, matchedCount, typeCounts, thresholdDoc] = await Promise.all([
-      Petition.find(query)
-        .select("-contentCompressed")
-        .populate("createdBy", "name email title")
-        .populate("updatedBy", "name email")
-        .sort(sortOptions)
-        .skip(skip)
-        .limit(limit)
-        .lean(),
-      Petition.countDocuments(query),
-      statsPromise,
-      thresholdPromise,
-    ]);
+    const [pagePetitions, matchedCount, typeCounts, thresholdDoc, allCoalDocs, staffAgg] =
+      await Promise.all([
+        Petition.find(query)
+          .select("-contentCompressed")
+          .populate("createdBy", "name email title")
+          .populate("updatedBy", "name email")
+          .sort(sortOptions)
+          .skip(skip)
+          .limit(limit)
+          .lean(),
+        Petition.countDocuments(query),
+        statsPromise,
+        thresholdPromise,
+        allCoalDocsPromise,
+        staffAggPromise,
+      ]);
 
     const rawT = Number((thresholdDoc as any)?.value);
     const povertyThreshold =
@@ -368,11 +509,6 @@ export async function GET(req: Request) {
       coalData: doc.petitionType === "komur" || doc.coalData ? getDocCoalData(doc) : null,
     }));
 
-    const detayliCount = typeCounts.find((c: any) => c._id === "detayli")?.count || 0;
-    const matbuCount = typeCounts.find((c: any) => c._id === "matbu")?.count || 0;
-    const komurCount = typeCounts.find((c: any) => c._id === "komur")?.count || 0;
-    const totalCount = detayliCount + matbuCount + komurCount;
-
     return NextResponse.json({
       petitions,
       povertyThreshold,
@@ -382,12 +518,7 @@ export async function GET(req: Request) {
         totalRecords: matchedCount,
         totalPages: Math.ceil(matchedCount / limit) || 1,
       },
-      stats: {
-        totalCount,
-        detayliCount,
-        matbuCount,
-        komurCount,
-      },
+      stats: buildExtendedStats(typeCounts, allCoalDocs, staffAgg, povertyThreshold),
     });
   } catch (error: any) {
     console.error("Petitions GET error:", error);
