@@ -398,6 +398,7 @@ export async function downloadPetitionAsDocx(
       borders: { top: noBorder, bottom: noBorder, left: noBorder, right: noBorder },
       children: [
         new Paragraph({
+          spacing: { before: 160 },
           children: [
             new TextRun({
               text: "Babademirtaş Mahallesi Sebil Sokak No:15/EDİRNE",
@@ -434,6 +435,7 @@ export async function downloadPetitionAsDocx(
       children: [
         new Paragraph({
           alignment: AlignmentType.LEFT,
+          spacing: { before: 160 },
           children: [
             new TextRun({
               text: `Bilgi için: ${staffName}`,
@@ -501,10 +503,11 @@ export async function downloadPetitionAsDocx(
         properties: {
           page: {
             margin: {
-              top: 794, // ~14mm
-              right: 850, // ~15mm
-              bottom: 1134, // ~20mm (footer alanı dahil)
-              left: 850, // ~15mm
+              top: 680, // ~12mm
+              right: 794, // ~14mm
+              bottom: 1360, // ~24mm (tablo ile altbilgi arasında net boşluk bırakır)
+              left: 794, // ~14mm
+              footer: 510, // ~9mm (altbilgi kağıt alt kenar mesafesi)
             },
           },
         },

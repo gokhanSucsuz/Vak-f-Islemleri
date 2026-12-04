@@ -165,14 +165,36 @@ export default function PetitionsPage() {
     return () => clearTimeout(t);
   }, [searchTerm]);
 
-  // Yazdırma işlemi öncesinde ekrandaki tüm bildirim/bilgi balonlarını temizle
+  const recalculatePrintFit = useCallback(() => {
+    if (typeof document === "undefined") return;
+    const sheets = document.querySelectorAll<HTMLElement>('[data-petition-a4-sheet="true"]');
+    sheets.forEach((sheetEl) => {
+      sheetEl.style.removeProperty("--petition-print-zoom");
+      const widthPx = sheetEl.offsetWidth;
+      if (widthPx <= 0) return;
+      const maxSinglePageHeightPx = widthPx * (295 / 210);
+      const actualHeightPx = sheetEl.scrollHeight;
+      if (actualHeightPx > maxSinglePageHeightPx + 1) {
+        const zoomFactor = Math.max(
+          0.72,
+          Math.floor((maxSinglePageHeightPx / actualHeightPx) * 1000) / 1000
+        );
+        sheetEl.style.setProperty("--petition-print-zoom", String(zoomFactor));
+      } else {
+        sheetEl.style.setProperty("--petition-print-zoom", "1");
+      }
+    });
+  }, []);
+
+  // Yazdırma işlemi öncesinde ekrandaki tüm bildirim/bilgi balonlarını temizle ve A4 tek sayfa sığdırma oranını hesapla
   useEffect(() => {
     const handleBeforePrint = () => {
       toast.dismiss();
+      recalculatePrintFit();
     };
     window.addEventListener("beforeprint", handleBeforePrint);
     return () => window.removeEventListener("beforeprint", handleBeforePrint);
-  }, []);
+  }, [recalculatePrintFit]);
 
   const fetchTemplates = useCallback(async () => {
     try {
@@ -231,8 +253,15 @@ export default function PetitionsPage() {
     if (editorMode && editorRef.current) {
       editorRef.current.innerHTML = editorInitialHtml || "<p></p>";
       syncLiveFieldsToEditor(citizenName, tcNo, subject);
+      requestAnimationFrame(() => recalculatePrintFit());
     }
-  }, [editorMode, editorInitialHtml]);
+  }, [editorMode, editorInitialHtml, recalculatePrintFit]);
+
+  useEffect(() => {
+    if (previewPetition) {
+      requestAnimationFrame(() => recalculatePrintFit());
+    }
+  }, [previewPetition, recalculatePrintFit]);
 
   const exitEditorMode = useCallback(() => {
     if (editorRef.current) {
@@ -1012,9 +1041,11 @@ export default function PetitionsPage() {
       toast.error("Yazdırmak için önce dilekçeyi sisteme kaydedin.");
       return;
     }
-    // Yazdırma öncesi ekrandaki tüm bildirim/bilgi balonlarını anında kapat
+    // Yazdırma öncesi ekrandaki tüm bildirim/bilgi balonlarını anında kapat ve A4 sayfa oranını güncelle
     toast.dismiss();
+    recalculatePrintFit();
     setTimeout(() => {
+      recalculatePrintFit();
       window.print();
     }, 60);
   };
@@ -1294,7 +1325,7 @@ export default function PetitionsPage() {
           </div>
         </div>
 
-        {/* Yazdırmada tarayıcı üst/alt bilgi (tarih, başlık, site linki), bildirim balonları, sağa taşma ve fazladan boş sayfa engellenir */}
+        {/* Yazdırmada tarayıcı üst/alt bilgi (tarih, başlık, site linki), bildirim balonları, sağa taşma ve altbilgi üst üste binmesi engellenir */}
         <style>{`@media print {
           @page { size: A4 portrait; margin: 0; }
           html, body {
@@ -1304,8 +1335,23 @@ export default function PetitionsPage() {
             min-height: 0 !important;
             margin: 0 !important;
             padding: 0 !important;
+            overflow: visible !important;
           }
-          body * { min-height: 0 !important; }
+          [data-petition-a4-sheet="true"] {
+            width: 210mm !important;
+            min-width: 210mm !important;
+            max-width: 210mm !important;
+            min-height: 295mm !important;
+            height: auto !important;
+            box-sizing: border-box !important;
+            page-break-inside: avoid !important;
+            break-inside: avoid !important;
+            zoom: var(--petition-print-zoom, 1) !important;
+          }
+          [data-petition-a4-content="true"],
+          [data-petition-a4-footer="true"] {
+            flex-shrink: 0 !important;
+          }
           #react-hot-toast,
           .toaster,
           [data-toaster-wrapper],
@@ -1321,8 +1367,8 @@ export default function PetitionsPage() {
           }
           [data-matbu-title],
           div[style*="fit-content"] {
-            margin-top: 12pt !important;
-            margin-bottom: 12pt !important;
+            margin-top: 10pt !important;
+            margin-bottom: 10pt !important;
             margin-left: auto !important;
             margin-right: auto !important;
           }
@@ -1330,28 +1376,35 @@ export default function PetitionsPage() {
 
         {/* A4 Word Kağıt Alanı */}
         <div className="bg-slate-200/70 p-2 sm:p-8 rounded-3xl overflow-x-auto print:bg-white print:p-0 print:overflow-visible">
-          <div className="w-[210mm] min-h-[297mm] print:w-[210mm] print:max-w-[210mm] print:h-[296mm] print:min-h-[296mm] print:box-border mx-auto bg-white shadow-xl border border-slate-200 px-10 py-8 sm:px-14 sm:py-10 text-slate-900 print:shadow-none print:border-none print:px-[14mm] print:py-[12mm] flex flex-col justify-between">
-            <div>
-              <div className="flex justify-center mb-3">
+          <div
+            data-petition-a4-sheet="true"
+            className="w-[210mm] min-w-[210mm] max-w-[210mm] min-h-[295mm] print:w-[210mm] print:max-w-[210mm] print:min-h-[295mm] print:h-auto box-border mx-auto bg-white shadow-xl border border-slate-200 px-[14mm] py-[10mm] print:px-[14mm] print:py-[10mm] text-slate-900 print:shadow-none print:border-none flex flex-col justify-between"
+          >
+            <div data-petition-a4-content="true" className="shrink-0">
+              <div className="flex justify-center mb-2.5">
                 <img
                   src="/logo-vakif.jpg"
                   alt="Vakıf Logosu"
-                  className="w-16 h-16 object-contain rounded-full"
+                  className="w-15 h-15 object-contain rounded-full"
                 />
               </div>
               <div
                 ref={editorRef}
                 contentEditable
                 suppressContentEditableWarning
-                className={`w-full min-h-[225mm] print:min-h-0 text-slate-900 text-[13.5px] leading-snug focus:outline-none [&_h1]:text-xl [&_h1]:font-bold [&_h1]:mb-2 [&_h2]:text-lg [&_h2]:font-bold [&_h2]:mb-2 [&_p]:m-0 [&_p]:leading-snug [&_table]:w-full [&_table]:border-collapse [&_tr]:!h-auto [&_td]:!py-1.5 [&_td]:!px-2.5 [&_td]:!align-middle [&_td_p]:!m-0 [&_td_p]:!leading-snug [&_th]:!py-1.5 [&_th]:!px-2.5 [&_th]:!align-middle [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 ${editorType === "matbu"
+                onInput={() => recalculatePrintFit()}
+                className={`w-full min-h-[200mm] print:min-h-0 text-slate-900 text-[13px] leading-[1.32] focus:outline-none [&_h1]:text-xl [&_h1]:font-bold [&_h1]:mb-2 [&_h2]:text-lg [&_h2]:font-bold [&_h2]:mb-2 [&_p]:m-0 [&_p]:leading-[1.32] [&_table]:w-full [&_table]:border-collapse [&_tr]:!h-auto [&_td]:!py-1 [&_td]:!px-2.5 [&_td]:!align-middle [&_td_p]:!m-0 [&_td_p]:!leading-[1.3] [&_th]:!py-1 [&_th]:!px-2.5 [&_th]:!align-middle [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 ${editorType === "matbu"
                     ? "[&_td]:!border-0 [&_th]:!border-0"
                     : "[&_td]:border [&_td]:border-black [&_th]:border [&_th]:border-black"
                   }`}
               />
             </div>
 
-            {/* Standart Altbilgi (Resim 2 formatı) */}
-            <div className="pt-8 mt-6 flex justify-between items-end gap-6 text-[10.5px] leading-snug text-slate-600 select-none">
+            {/* Standart Altbilgi (Resim 2 formatı - tablo ile arasında her zaman net boşluk korunur) */}
+            <div
+              data-petition-a4-footer="true"
+              className="shrink-0 pt-7 mt-4 flex justify-between items-end gap-6 text-[10.5px] leading-snug text-slate-600 select-none"
+            >
               <div className="space-y-0.5">
                 <p>Babademirtaş Mahallesi Sebil Sokak No:15/EDİRNE</p>
                 <p>Telefon No: 0 (284) 2120957 Faks No: 0(284) 2120957</p>
@@ -2084,12 +2137,12 @@ export default function PetitionsPage() {
       {/* DİLEKÇE ÖNİZLEME & ÇIKTI MODALI                                   */}
       {/* ================================================================= */}
       {previewPetition && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 print:static print:p-0">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 print:static print:block print:p-0">
           <div
             className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm print:hidden"
             onClick={() => setPreviewPetition(null)}
           />
-          <div className="relative w-full max-w-4xl bg-white rounded-3xl shadow-2xl border border-slate-100 p-6 z-10 max-h-[92vh] flex flex-col print:max-h-none print:shadow-none print:border-none print:p-0">
+          <div className="relative w-full max-w-4xl bg-white rounded-3xl shadow-2xl border border-slate-100 p-6 z-10 max-h-[92vh] flex flex-col print:max-w-none print:max-h-none print:block print:shadow-none print:border-none print:p-0">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100 print:hidden">
               <div>
                 <div className="flex items-center gap-2">
@@ -2222,8 +2275,23 @@ export default function PetitionsPage() {
                   min-height: 0 !important;
                   margin: 0 !important;
                   padding: 0 !important;
+                  overflow: visible !important;
                 }
-                body * { min-height: 0 !important; }
+                [data-petition-a4-sheet="true"] {
+                  width: 210mm !important;
+                  min-width: 210mm !important;
+                  max-width: 210mm !important;
+                  min-height: 295mm !important;
+                  height: auto !important;
+                  box-sizing: border-box !important;
+                  page-break-inside: avoid !important;
+                  break-inside: avoid !important;
+                  zoom: var(--petition-print-zoom, 1) !important;
+                }
+                [data-petition-a4-content="true"],
+                [data-petition-a4-footer="true"] {
+                  flex-shrink: 0 !important;
+                }
                 #react-hot-toast,
                 .toaster,
                 [data-toaster-wrapper],
@@ -2239,23 +2307,26 @@ export default function PetitionsPage() {
                 }
                 [data-matbu-title],
                 div[style*="fit-content"] {
-                  margin-top: 12pt !important;
-                  margin-bottom: 12pt !important;
+                  margin-top: 10pt !important;
+                  margin-bottom: 10pt !important;
                   margin-left: auto !important;
                   margin-right: auto !important;
                 }
               }`}</style>
-              <div className="w-[210mm] min-h-[260mm] print:w-[210mm] print:max-w-[210mm] print:h-[296mm] print:min-h-[296mm] print:box-border mx-auto bg-white shadow-md border border-slate-200 px-10 py-8 sm:px-14 sm:py-10 text-slate-900 print:shadow-none print:border-none print:px-[14mm] print:py-[12mm] flex flex-col justify-between">
-                <div>
-                  <div className="flex justify-center mb-3">
+              <div
+                data-petition-a4-sheet="true"
+                className="w-[210mm] min-w-[210mm] max-w-[210mm] min-h-[295mm] print:w-[210mm] print:max-w-[210mm] print:min-h-[295mm] print:h-auto box-border mx-auto bg-white shadow-md border border-slate-200 px-[14mm] py-[10mm] print:px-[14mm] print:py-[10mm] text-slate-900 print:shadow-none print:border-none flex flex-col justify-between"
+              >
+                <div data-petition-a4-content="true" className="shrink-0">
+                  <div className="flex justify-center mb-2.5">
                     <img
                       src="/logo-vakif.jpg"
                       alt="Vakıf Logosu"
-                      className="w-16 h-16 object-contain rounded-full"
+                      className="w-15 h-15 object-contain rounded-full"
                     />
                   </div>
                   <div
-                    className={`text-slate-900 text-[13.5px] leading-snug [&_h1]:text-xl [&_h1]:font-bold [&_h1]:mb-2 [&_h2]:text-lg [&_h2]:font-bold [&_h2]:mb-2 [&_p]:m-0 [&_p]:leading-snug [&_table]:w-full [&_table]:border-collapse [&_tr]:!h-auto [&_td]:!py-1.5 [&_td]:!px-2.5 [&_td]:!align-middle [&_td_p]:!m-0 [&_td_p]:!leading-snug [&_th]:!py-1.5 [&_th]:!px-2.5 [&_th]:!align-middle [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 ${previewPetition.petitionType === "matbu"
+                    className={`text-slate-900 text-[13px] leading-[1.32] [&_h1]:text-xl [&_h1]:font-bold [&_h1]:mb-2 [&_h2]:text-lg [&_h2]:font-bold [&_h2]:mb-2 [&_p]:m-0 [&_p]:leading-[1.32] [&_table]:w-full [&_table]:border-collapse [&_tr]:!h-auto [&_td]:!py-1 [&_td]:!px-2.5 [&_td]:!align-middle [&_td_p]:!m-0 [&_td_p]:!leading-[1.3] [&_th]:!py-1 [&_th]:!px-2.5 [&_th]:!align-middle [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 ${previewPetition.petitionType === "matbu"
                         ? "[&_td]:!border-0 [&_th]:!border-0"
                         : "[&_td]:border [&_td]:border-black [&_th]:border [&_th]:border-black"
                       }`}
@@ -2263,8 +2334,11 @@ export default function PetitionsPage() {
                   />
                 </div>
 
-                {/* Standart Altbilgi (Resim 2 formatı) */}
-                <div className="pt-8 mt-6 flex justify-between items-end gap-6 text-[10.5px] leading-snug text-slate-600 select-none">
+                {/* Standart Altbilgi (Resim 2 formatı - tablo ile arasında her zaman net boşluk korunur) */}
+                <div
+                  data-petition-a4-footer="true"
+                  className="shrink-0 pt-7 mt-4 flex justify-between items-end gap-6 text-[10.5px] leading-snug text-slate-600 select-none"
+                >
                   <div className="space-y-0.5">
                     <p>Babademirtaş Mahallesi Sebil Sokak No:15/EDİRNE</p>
                     <p>Telefon No: 0 (284) 2120957 Faks No: 0(284) 2120957</p>
