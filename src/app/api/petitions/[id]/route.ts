@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/authOptions";
 import dbConnect from "@/lib/db";
 import Petition from "@/models/Petition";
 import Log from "@/models/Log";
+import { sanitizeCoalData } from "@/app/api/petitions/route";
 import { gunzipSync, gzipSync } from "zlib";
 
 export async function GET(
@@ -40,6 +41,10 @@ export async function GET(
     return NextResponse.json({
       petition: {
         ...rest,
+        coalData:
+          rest.petitionType === "komur" || rest.coalData
+            ? sanitizeCoalData(rest.coalData)
+            : null,
         htmlContent,
       },
     });
@@ -66,8 +71,17 @@ export async function PUT(
     const citizenName = String(body.citizenName || "").trim();
     const tcNo = String(body.tcNo || "").trim();
     const subject = String(body.subject || "").trim();
-    const petitionType = body.petitionType === "matbu" ? "matbu" : "detayli";
+    const petitionType =
+      body.petitionType === "matbu"
+        ? "matbu"
+        : body.petitionType === "komur"
+          ? "komur"
+          : "detayli";
     const htmlContent = String(body.htmlContent || "").trim();
+    const coalData =
+      petitionType === "komur" || body.coalData
+        ? sanitizeCoalData(body.coalData)
+        : null;
 
     if (!citizenName || !tcNo || !htmlContent) {
       return NextResponse.json(
@@ -104,13 +118,14 @@ export async function PUT(
     const rawBuffer = Buffer.from(htmlContent, "utf8");
     const contentCompressed = gzipSync(rawBuffer);
 
-    const updated = await Petition.findByIdAndUpdate(
+    const updated: any = await Petition.findByIdAndUpdate(
       id,
       {
         petitionType,
         citizenName,
         tcNo,
         subject,
+        coalData,
         contentCompressed,
         originalSize: rawBuffer.length,
         updatedBy: (session.user as any).id,
@@ -132,7 +147,15 @@ export async function PUT(
       details: `${citizenName} (${tcNo}) dilekçesi güncellendi.`,
     });
 
-    return NextResponse.json({ petition: updated });
+    return NextResponse.json({
+      petition: {
+        ...updated,
+        coalData:
+          updated.petitionType === "komur" || updated.coalData
+            ? sanitizeCoalData(updated.coalData)
+            : null,
+      },
+    });
   } catch (error: any) {
     return NextResponse.json(
       { error: error.message || "Dilekçe güncellenemedi" },

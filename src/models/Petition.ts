@@ -1,11 +1,35 @@
 import mongoose, { Schema, Document } from "mongoose";
 import { applyFieldEncryption } from "@/lib/encryption";
 
+export interface ICoalExtractedField {
+  key: string;
+  label: string;
+  value: string;
+}
+
+export interface ICoalPetitionData {
+  householdSize: number;
+  totalHouseholdIncome: number;
+  perCapitaIncome: number;
+  isRenter: boolean;
+  housingStatus?: string;
+  rentAmount: number;
+  hasDebt: boolean;
+  debtAmount: number;
+  debtDescription?: string;
+  phone?: string;
+  address?: string;
+  neighborhood?: string;
+  extractedFields?: ICoalExtractedField[];
+  extraValues?: Record<string, string>;
+}
+
 export interface IPetition extends Document {
-  petitionType: "detayli" | "matbu";
+  petitionType: "detayli" | "matbu" | "komur";
   citizenName: string;
   tcNo: string;
   subject?: string;
+  coalData?: ICoalPetitionData | null;
   contentCompressed: Buffer;
   originalSize: number;
   createdBy: mongoose.Types.ObjectId;
@@ -18,7 +42,7 @@ const PetitionSchema = new Schema<IPetition>(
   {
     petitionType: {
       type: String,
-      enum: ["detayli", "matbu"],
+      enum: ["detayli", "matbu", "komur"],
       required: true,
       index: true,
     },
@@ -38,6 +62,11 @@ const PetitionSchema = new Schema<IPetition>(
       type: String,
       trim: true,
       default: "",
+    },
+    // Kömür yardımı dilekçelerindeki tüm alanlar, gelir/kişi sayısı/kira/borç verileri
+    coalData: {
+      type: Schema.Types.Mixed,
+      default: null,
     },
     // Gzip ile sıkıştırılmış HTML içerik (~1-2 KB/kayıt) - veritabanı şişmesini önler
     contentCompressed: {
@@ -67,8 +96,20 @@ PetitionSchema.index({ createdBy: 1, createdAt: -1 });
 
 applyFieldEncryption(PetitionSchema, {
   stringFields: ["citizenName", "tcNo", "subject"],
+  jsonFields: ["coalData"],
   bufferFields: ["contentCompressed"],
 });
+
+if (mongoose.models.Petition) {
+  const existingTypePath = mongoose.models.Petition.schema.path("petitionType") as any;
+  const existingCoalDataPath = mongoose.models.Petition.schema.path("coalData");
+  if (
+    (existingTypePath?.enumValues && !existingTypePath.enumValues.includes("komur")) ||
+    !existingCoalDataPath
+  ) {
+    delete mongoose.models.Petition;
+  }
+}
 
 export default mongoose.models.Petition ||
   mongoose.model<IPetition>("Petition", PetitionSchema);

@@ -68,7 +68,9 @@ export async function POST(req: Request) {
           return NextResponse.json({ error: "Dilekçe bulunamadı." }, { status: 404 });
         }
         const targetType =
-          body.type === "detayli" || body.type === "matbu" ? body.type : petition.petitionType;
+          body.type === "detayli" || body.type === "matbu" || body.type === "komur"
+            ? body.type
+            : petition.petitionType;
         let htmlContent = "<p></p>";
         if (petition.contentCompressed) {
           try {
@@ -95,10 +97,16 @@ export async function POST(req: Request) {
           .populate("uploadedBy", "name email");
         invalidatePetitionTemplatesCache();
 
+        const typeLabel =
+          targetType === "detayli"
+            ? "Detaylı"
+            : targetType === "komur"
+              ? "Kömür Matbu"
+              : "Matbu";
         void Log.create({
           userId: (session.user as any).id,
           action: "DİLEKÇE VARSAYILAN ŞABLON YAPILDI",
-          details: `${targetType === "detayli" ? "Detaylı" : "Matbu"} varsayılan şablon güncellendi: ${petition.citizenName}`,
+          details: `${typeLabel} varsayılan şablon güncellendi: ${petition.citizenName}`,
         }).catch(() => {});
 
         return NextResponse.json({ template });
@@ -110,9 +118,9 @@ export async function POST(req: Request) {
     const type = String(formData.get("type") || "").trim();
     const file = formData.get("file") as File | null;
 
-    if (type !== "detayli" && type !== "matbu") {
+    if (type !== "detayli" && type !== "matbu" && type !== "komur") {
       return NextResponse.json(
-        { error: "Geçersiz şablon türü (detayli veya matbu olmalı)." },
+        { error: "Geçersiz şablon türü (detayli, matbu veya komur olmalı)." },
         { status: 400 }
       );
     }
@@ -161,10 +169,16 @@ export async function POST(req: Request) {
       .populate("uploadedBy", "name email");
     invalidatePetitionTemplatesCache();
 
+    const uploadTypeLabel =
+      type === "detayli"
+        ? "Detaylı"
+        : type === "komur"
+          ? "Kömür Yardımı Matbu"
+          : "Matbu";
     void Log.create({
       userId: (session.user as any).id,
       action: "DİLEKÇE ŞABLONU YÜKLENDİ",
-      details: `${type === "detayli" ? "Detaylı" : "Matbu"} dilekçe şablonu güncellendi: ${fileName}`,
+      details: `${uploadTypeLabel} dilekçe şablonu güncellendi: ${fileName}`,
     }).catch(() => {});
 
     return NextResponse.json({ template });

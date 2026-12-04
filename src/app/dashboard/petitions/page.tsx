@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import toast from "react-hot-toast";
 import {
@@ -31,12 +31,20 @@ import {
   Redo2,
   SlidersHorizontal,
   User as UserIcon,
-  Calendar,
   Sparkles,
   ChevronLeft,
   ChevronRight,
   CheckCircle2,
   AlertCircle,
+  Flame,
+  Users,
+  Wallet,
+  Home,
+  CreditCard,
+  ArrowUpDown,
+  Phone,
+  MapPin,
+  Settings,
 } from "lucide-react";
 import ModernConfirmDialog, { DialogType } from "@/components/ModernConfirmDialog";
 import {
@@ -45,9 +53,107 @@ import {
   replaceSuperAdminLabel,
 } from "@/lib/staffIdentity";
 
+type PetitionKind = "detayli" | "matbu" | "komur";
+type PetitionFilterType = "all" | "general" | PetitionKind;
+type PetitionSortBy =
+  | "date_desc"
+  | "date_asc"
+  | "name_asc"
+  | "name_desc"
+  | "per_capita_asc"
+  | "per_capita_desc"
+  | "income_asc"
+  | "income_desc"
+  | "rent_desc"
+  | "rent_asc"
+  | "debt_desc"
+  | "debt_asc"
+  | "household_desc"
+  | "household_asc";
+
+export interface CoalExtractedField {
+  key: string;
+  label: string;
+  value: string;
+}
+
+export interface CoalPetitionData {
+  householdSize: number;
+  totalHouseholdIncome: number;
+  perCapitaIncome: number;
+  isRenter: boolean;
+  housingStatus?: string;
+  rentAmount: number;
+  hasDebt: boolean;
+  debtAmount: number;
+  debtDescription?: string;
+  phone?: string;
+  address?: string;
+  neighborhood?: string;
+  extractedFields?: CoalExtractedField[];
+  extraValues?: Record<string, string>;
+}
+
+interface CoalFormState {
+  householdSize: string;
+  totalHouseholdIncome: string;
+  housingStatus: "Ev Sahibi" | "Kiracı" | "Akraba Yanı / Kira Ödemiyor";
+  rentAmount: string;
+  hasDebt: boolean;
+  debtAmount: string;
+  debtDescription: string;
+  phone: string;
+  neighborhood: string;
+  address: string;
+}
+
+const DEFAULT_COAL_FORM: CoalFormState = {
+  householdSize: "1",
+  totalHouseholdIncome: "0",
+  housingStatus: "Ev Sahibi",
+  rentAmount: "0",
+  hasDebt: false,
+  debtAmount: "0",
+  debtDescription: "",
+  phone: "",
+  neighborhood: "",
+  address: "",
+};
+
+function parseTurkishCurrencyInput(val: string | number | undefined | null): number {
+  if (typeof val === "number" && Number.isFinite(val)) return Math.max(0, Number(val.toFixed(2)));
+  if (!val) return 0;
+  const str = String(val).trim();
+  if (!str) return 0;
+  const cleaned = str
+    .replace(/[^\d,.-]/g, "")
+    .replace(/\.(?=\d{3}(?:[,.]|$))/g, "")
+    .replace(",", ".");
+  const n = Number(cleaned);
+  return Number.isFinite(n) && n >= 0 ? Number(n.toFixed(2)) : 0;
+}
+
+function formatCurrencyTR(amount: number | undefined | null): string {
+  const num = typeof amount === "number" && Number.isFinite(amount) ? amount : 0;
+  return num.toLocaleString("tr-TR", {
+    minimumFractionDigits: num % 1 !== 0 ? 2 : 0,
+    maximumFractionDigits: 2,
+  });
+}
+
+function isMatbuLike(type?: PetitionKind | string): boolean {
+  return type === "matbu" || type === "komur";
+}
+
+function getPetitionTypeLabel(type?: PetitionKind | string, full = false): string {
+  if (type === "komur") return full ? "Kömür Yardımı Dilekçesi" : "Kömür Matbu";
+  if (type === "matbu") return full ? "Matbu Dilekçe" : "Matbu";
+  return full ? "Detaylı Dilekçe" : "Detaylı";
+}
+
 interface TemplateInfo {
   _id: string;
-  type: "detayli" | "matbu";
+  type: PetitionKind;
   fileName: string;
   fileSize: number;
   htmlContent: string;
@@ -57,10 +163,11 @@ interface TemplateInfo {
 
 interface PetitionRecord {
   _id: string;
-  petitionType: "detayli" | "matbu";
+  petitionType: PetitionKind;
   citizenName: string;
   tcNo: string;
   subject?: string;
+  coalData?: CoalPetitionData | null;
   originalSize?: number;
   createdBy?: { _id: string; name: string; email: string; title?: string };
   updatedBy?: { _id: string; name: string; email: string };
@@ -94,6 +201,7 @@ export default function PetitionsPage() {
   const { data: session } = useSession();
   const userRole = (session?.user as any)?.role;
   const userId = (session?.user as any)?.id;
+  const isOnlySuperAdmin = userRole === "superadmin";
   const isSuperAdmin = userRole === "superadmin" || userRole === "manager";
   const isManager =
     userRole === "superadmin" ||
@@ -104,33 +212,45 @@ export default function PetitionsPage() {
   const [templates, setTemplates] = useState<{
     detayli: TemplateInfo | null;
     matbu: TemplateInfo | null;
-  }>({ detayli: null, matbu: null });
+    komur: TemplateInfo | null;
+  }>({ detayli: null, matbu: null, komur: null });
   const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
-  const [uploadingType, setUploadingType] = useState<"detayli" | "matbu" | null>(null);
+  const [uploadingType, setUploadingType] = useState<PetitionKind | null>(null);
   const detayliInputRef = useRef<HTMLInputElement>(null);
   const matbuInputRef = useRef<HTMLInputElement>(null);
+  const komurInputRef = useRef<HTMLInputElement>(null);
 
   // List & Search State
   const [petitions, setPetitions] = useState<PetitionRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [typeFilter, setTypeFilter] = useState<"all" | "detayli" | "matbu">("all");
-  const [sortBy, setSortBy] = useState<"date_desc" | "date_asc" | "name_asc" | "name_desc">(
-    "date_desc"
-  );
+  const [typeFilter, setTypeFilter] = useState<PetitionFilterType>("all");
+  const [sortBy, setSortBy] = useState<PetitionSortBy>("date_desc");
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [totalRecords, setTotalRecords] = useState(0);
-  const [stats, setStats] = useState({ totalCount: 0, detayliCount: 0, matbuCount: 0 });
+  const [stats, setStats] = useState({
+    totalCount: 0,
+    detayliCount: 0,
+    matbuCount: 0,
+    komurCount: 0,
+  });
+
+  // Poverty Threshold (Güncel Kişi Başı Muhtaçlık Tutarı)
+  const [povertyThreshold, setPovertyThreshold] = useState<number>(7368);
+  const [thresholdDraft, setThresholdDraft] = useState<string>("7368");
+  const [isEditingThreshold, setIsEditingThreshold] = useState(false);
+  const [savingThreshold, setSavingThreshold] = useState(false);
 
   // Editor Workspace State (Sayfa içi Word Editörü)
   const [editorMode, setEditorMode] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editorType, setEditorType] = useState<"detayli" | "matbu">("detayli");
+  const [editorType, setEditorType] = useState<PetitionKind>("detayli");
   const [citizenName, setCitizenName] = useState("");
   const [tcNo, setTcNo] = useState("");
   const [subject, setSubject] = useState("");
+  const [coalForm, setCoalForm] = useState<CoalFormState>(DEFAULT_COAL_FORM);
   const [editorInitialHtml, setEditorInitialHtml] = useState("");
   const [editorStaffInfo, setEditorStaffInfo] = useState<{ name: string; title: string }>({
     name: "",
@@ -155,6 +275,33 @@ export default function PetitionsPage() {
     onConfirm?: () => void;
     isLoading?: boolean;
   }>({ isOpen: false, title: "", message: null, type: "danger" });
+
+  // Live per-capita calculation in Editor (Toplam Hane Geliri / Hanedeki Kişi Sayısı - Kira ve borç hesaba katılmaz)
+  const computedEditorCoalMetrics = useMemo(() => {
+    const householdSize = Math.max(
+      1,
+      parseInt(String(coalForm.householdSize || "1").replace(/\D/g, ""), 10) || 1
+    );
+    const totalHouseholdIncome = parseTurkishCurrencyInput(coalForm.totalHouseholdIncome);
+    const perCapitaIncome = Number((totalHouseholdIncome / householdSize).toFixed(2));
+    const rentAmount = parseTurkishCurrencyInput(coalForm.rentAmount);
+    const isRenter = coalForm.housingStatus === "Kiracı" || rentAmount > 0;
+    const debtAmount = parseTurkishCurrencyInput(coalForm.debtAmount);
+    const hasDebt = Boolean(
+      coalForm.hasDebt || debtAmount > 0 || coalForm.debtDescription.trim().length > 0
+    );
+    const isBelowThreshold = perCapitaIncome <= povertyThreshold;
+    return {
+      householdSize,
+      totalHouseholdIncome,
+      perCapitaIncome,
+      rentAmount,
+      isRenter,
+      debtAmount,
+      hasDebt,
+      isBelowThreshold,
+    };
+  }, [coalForm, povertyThreshold]);
 
   // Debounce search
   useEffect(() => {
@@ -201,13 +348,19 @@ export default function PetitionsPage() {
       const res = await fetch("/api/petitions/templates");
       if (!res.ok) return;
       const data = await res.json();
-      const map: { detayli: TemplateInfo | null; matbu: TemplateInfo | null } = {
+      const map: {
+        detayli: TemplateInfo | null;
+        matbu: TemplateInfo | null;
+        komur: TemplateInfo | null;
+      } = {
         detayli: null,
         matbu: null,
+        komur: null,
       };
       for (const tpl of data.templates || []) {
         if (tpl.type === "detayli") map.detayli = tpl;
         if (tpl.type === "matbu") map.matbu = tpl;
+        if (tpl.type === "komur") map.komur = tpl;
       }
       setTemplates(map);
     } catch {
@@ -230,9 +383,18 @@ export default function PetitionsPage() {
       if (!res.ok) throw new Error("Dilekçeler alınamadı");
       const data = await res.json();
       setPetitions(data.petitions || []);
+      if (typeof data.povertyThreshold === "number") {
+        setPovertyThreshold(data.povertyThreshold);
+        setThresholdDraft(String(data.povertyThreshold));
+      }
       setTotalPages(data.pagination?.totalPages || 1);
       setTotalRecords(data.pagination?.totalRecords || 0);
-      setStats(data.stats || { totalCount: 0, detayliCount: 0, matbuCount: 0 });
+      setStats({
+        totalCount: data.stats?.totalCount || 0,
+        detayliCount: data.stats?.detayliCount || 0,
+        matbuCount: data.stats?.matbuCount || 0,
+        komurCount: data.stats?.komurCount || 0,
+      });
     } catch (err: any) {
       toast.error(err.message || "Liste yüklenemedi");
     } finally {
@@ -248,11 +410,43 @@ export default function PetitionsPage() {
     fetchPetitions();
   }, [fetchPetitions]);
 
+  const handleSavePovertyThreshold = async () => {
+    const parsed = parseTurkishCurrencyInput(thresholdDraft);
+    if (parsed <= 0) {
+      toast.error("Lütfen geçerli bir kişi başı muhtaçlık tutarı girin.");
+      return;
+    }
+    setSavingThreshold(true);
+    try {
+      const res = await fetch("/api/settings/system", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ povertyThreshold: parsed }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Muhtaçlık sınırı güncellenemedi");
+      const nextVal = typeof data.povertyThreshold === "number" ? data.povertyThreshold : parsed;
+      setPovertyThreshold(nextVal);
+      setThresholdDraft(String(nextVal));
+      setIsEditingThreshold(false);
+      toast.success(
+        `Güncel kişi başı muhtaçlık sınırı ${formatCurrencyTR(nextVal)} ₺ olarak kaydedildi.`
+      );
+    } catch (err: any) {
+      toast.error(err.message || "Güncelleme başarısız");
+    } finally {
+      setSavingThreshold(false);
+    }
+  };
+
   // Sync editor initial HTML whenever editor opens
   useEffect(() => {
     if (editorMode && editorRef.current) {
       editorRef.current.innerHTML = editorInitialHtml || "<p></p>";
       syncLiveFieldsToEditor(citizenName, tcNo, subject);
+      if (editorType === "komur") {
+        syncCoalFieldsToEditor(coalForm);
+      }
       requestAnimationFrame(() => recalculatePrintFit());
     }
   }, [editorMode, editorInitialHtml, recalculatePrintFit]);
@@ -271,6 +465,7 @@ export default function PetitionsPage() {
     setEditingId(null);
     setPreviewPetition(null);
     setEditorInitialHtml("");
+    setCoalForm(DEFAULT_COAL_FORM);
   }, []);
 
   // Tarayıcı geri tuşuna basıldığında da düzenleme/önizleme modundan temiz çıkış yap
@@ -288,7 +483,7 @@ export default function PetitionsPage() {
     };
   }, [editorMode, exitEditorMode]);
 
-  const handleUploadTemplate = async (type: "detayli" | "matbu", file?: File) => {
+  const handleUploadTemplate = async (type: PetitionKind, file?: File) => {
     if (!file) return;
     if (!file.name.toLowerCase().endsWith(".docx")) {
       toast.error("Lütfen yalnızca .docx uzantılı Word dosyası seçin.");
@@ -308,9 +503,7 @@ export default function PetitionsPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Şablon yüklenemedi");
 
-      toast.success(
-        `${type === "detayli" ? "Detaylı Dilekçe" : "Matbu Dilekçe"} şablonu başarıyla yüklendi.`
-      );
+      toast.success(`${getPetitionTypeLabel(type, true)} şablonu başarıyla yüklendi.`);
       fetchTemplates();
     } catch (err: any) {
       toast.error(err.message || "Şablon yükleme hatası");
@@ -318,14 +511,17 @@ export default function PetitionsPage() {
       setUploadingType(null);
       if (detayliInputRef.current) detayliInputRef.current.value = "";
       if (matbuInputRef.current) matbuInputRef.current.value = "";
+      if (komurInputRef.current) komurInputRef.current.value = "";
     }
   };
 
   const normalizePetitionTableHtml = (
     html: string,
-    type?: "detayli" | "matbu"
+    type?: PetitionKind
   ): string => {
     if (typeof window === "undefined" || !html) return html;
+    const matbuStyle = isMatbuLike(type);
+    const isStrictBorderlessMatbu = type === "matbu";
     try {
       const doc = new DOMParser().parseFromString(html, "text/html");
       doc.querySelectorAll<HTMLElement>("tr").forEach((tr) => {
@@ -334,7 +530,14 @@ export default function PetitionsPage() {
       });
       doc.querySelectorAll<HTMLElement>("td, th").forEach((cell) => {
         cell.style.removeProperty("height");
-        if (type === "matbu") {
+        const parentTable = cell.closest("table");
+        const tableIsBorderless =
+          isStrictBorderlessMatbu ||
+          parentTable?.getAttribute("data-borderless") === "true" ||
+          cell.style.border === "none" ||
+          cell.style.borderStyle === "none";
+
+        if (tableIsBorderless) {
           cell.style.border = "none";
         } else {
           cell.style.border = "1.5px solid #000";
@@ -357,7 +560,7 @@ export default function PetitionsPage() {
         }
       });
 
-      if (type !== "matbu") {
+      if (!matbuStyle) {
         doc.querySelectorAll<HTMLElement>("table").forEach((tbl) => {
           tbl.removeAttribute("data-borderless");
         });
@@ -443,7 +646,7 @@ export default function PetitionsPage() {
         });
       }
 
-      if (type !== "matbu") {
+      if (!matbuStyle) {
         // Ayrıntılı dilekçede başlığın altındaki "Muhtaçlığım nedeniyle..." yazısı:
         // başlık ile ve altındaki tabloyla arasında 1 boş satır, küçük harflerle ve başlıktan biraz daha küçük punto
         doc.querySelectorAll<HTMLElement>("p, div").forEach((el) => {
@@ -471,7 +674,7 @@ export default function PetitionsPage() {
         });
       }
 
-      if (type === "matbu") {
+      if (matbuStyle) {
         // Matbu dilekçe: başlık ortalı, alttan ve üstten tam 1 satır boşluk (12pt)
         doc.querySelectorAll<HTMLElement>("div, p, h1, h2, h3").forEach((div) => {
           const t = (div.textContent || "").toLocaleUpperCase("tr-TR");
@@ -491,11 +694,13 @@ export default function PetitionsPage() {
           }
         });
 
-        doc.querySelectorAll<HTMLElement>("table").forEach((tbl) => {
-          tbl.setAttribute("data-borderless", "true");
-          tbl.style.border = "none";
-          tbl.style.marginTop = "0";
-        });
+        if (isStrictBorderlessMatbu) {
+          doc.querySelectorAll<HTMLElement>("table").forEach((tbl) => {
+            tbl.setAttribute("data-borderless", "true");
+            tbl.style.border = "none";
+            tbl.style.marginTop = "0";
+          });
+        }
 
         doc.querySelectorAll<HTMLElement>("p, td, th").forEach((el) => {
           if (el.querySelector("p, table")) return;
@@ -636,13 +841,33 @@ export default function PetitionsPage() {
     }
   };
 
-  // Şablondan Yeni Dilekçe Aç ("Dilekçe Al" veya "Matbu Dilekçe Al")
-  const handleStartFromTemplate = (type: "detayli" | "matbu") => {
+  const coalDataToFormState = (cd?: CoalPetitionData | null): CoalFormState => {
+    if (!cd) return DEFAULT_COAL_FORM;
+    const housingStatus: CoalFormState["housingStatus"] = cd.isRenter
+      ? "Kiracı"
+      : cd.housingStatus === "Akraba Yanı / Kira Ödemiyor"
+        ? "Akraba Yanı / Kira Ödemiyor"
+        : "Ev Sahibi";
+    return {
+      householdSize: String(Math.max(1, cd.householdSize || 1)),
+      totalHouseholdIncome: String(cd.totalHouseholdIncome ?? 0),
+      housingStatus,
+      rentAmount: String(cd.rentAmount ?? 0),
+      hasDebt: Boolean(cd.hasDebt || (cd.debtAmount ?? 0) > 0 || cd.debtDescription),
+      debtAmount: String(cd.debtAmount ?? 0),
+      debtDescription: cd.debtDescription || "",
+      phone: cd.phone || "",
+      neighborhood: cd.neighborhood || "",
+      address: cd.address || "",
+    };
+  };
+
+  // Şablondan Yeni Dilekçe Aç ("Detaylı Dilekçe Al", "Matbu Dilekçe Al" veya "Kömür Matbu Dilekçe Al")
+  const handleStartFromTemplate = (type: PetitionKind) => {
     const tpl = templates[type];
     if (!tpl) {
       toast.error(
-        `${type === "detayli" ? "Detaylı Dilekçe" : "Matbu Dilekçe"
-        } şablonu henüz yönetici tarafından yüklenmemiş.`
+        `${getPetitionTypeLabel(type, true)} şablonu henüz yönetici tarafından yüklenmemiş.`
       );
       if (isManager) setIsTemplateModalOpen(true);
       return;
@@ -664,15 +889,16 @@ export default function PetitionsPage() {
             `<div data-matbu-title="true" style="width:fit-content;margin:12pt auto 12pt auto;text-align:center;line-height:1.2;"><div style="font-weight:bold;">${titleText.trim()}</div><div style="text-align:right;font-weight:bold;">${cityText.trim()}</div></div>`
         );
       filledHtml = normalizePetitionTableHtml(filledHtml, type);
-    } else if (type === "matbu") {
-      filledHtml = normalizePetitionTableHtml(filledHtml, "matbu");
+    } else if (isMatbuLike(type)) {
+      filledHtml = normalizePetitionTableHtml(filledHtml, type);
     }
 
     setEditingId(null);
     setEditorType(type);
     setCitizenName("");
     setTcNo("");
-    setSubject("");
+    setSubject(type === "komur" ? "Kömür Yardımı" : "");
+    setCoalForm(DEFAULT_COAL_FORM);
     const currentStaffName = formatStaffDisplayName(
       session?.user?.name,
       userRole,
@@ -734,6 +960,7 @@ export default function PetitionsPage() {
         setCitizenName(full.citizenName);
         setTcNo(full.tcNo);
         setSubject(full.subject || "");
+        setCoalForm(coalDataToFormState(full.coalData));
         const resolvedEditName = formatStaffDisplayName(
           full.createdBy?.name || session?.user?.name,
           full.createdBy ? undefined : userRole,
@@ -758,7 +985,8 @@ export default function PetitionsPage() {
         setEditorType(full.petitionType);
         setCitizenName("");
         setTcNo("");
-        setSubject(full.subject || "");
+        setSubject(full.subject || (full.petitionType === "komur" ? "Kömür Yardımı" : ""));
+        setCoalForm(DEFAULT_COAL_FORM);
         const resolvedTplName = formatStaffDisplayName(
           session?.user?.name,
           userRole,
@@ -789,7 +1017,11 @@ export default function PetitionsPage() {
     }
   };
 
-  const handleSetAsDefaultTemplate = async (rec: { _id: string; citizenName: string; petitionType: "detayli" | "matbu" }) => {
+  const handleSetAsDefaultTemplate = async (rec: {
+    _id: string;
+    citizenName: string;
+    petitionType: PetitionKind;
+  }) => {
     setLoadingContentId(rec._id);
     try {
       const res = await fetch("/api/petitions/templates", {
@@ -804,8 +1036,7 @@ export default function PetitionsPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Varsayılan şablon güncellenemedi");
       toast.success(
-        `"${rec.citizenName}" dilekçesi ${rec.petitionType === "matbu" ? "Matbu" : "Detaylı"
-        } varsayılan şablonu olarak kaydedildi.`
+        `"${rec.citizenName}" dilekçesi ${getPetitionTypeLabel(rec.petitionType)} varsayılan şablonu olarak kaydedildi.`
       );
       await fetchTemplates();
     } catch (err: any) {
@@ -856,7 +1087,7 @@ export default function PetitionsPage() {
     });
 
     const ensureFieldTargets = (
-      field: "citizenName" | "tcNo" | "subject",
+      field: string,
       labelRegex: RegExp,
       inlineRegex: RegExp
     ) => {
@@ -955,6 +1186,288 @@ export default function PetitionsPage() {
     });
   };
 
+  // Kömür Yardımı dilekçesi özel alanlarını Word şablonundaki tablo/satırlarla canlı eşitle
+  const syncCoalFieldsToEditor = (nextForm: CoalFormState) => {
+    const root = editorRef.current;
+    if (!root) return;
+
+    const normTr = (s: string) =>
+      s
+        .replace(/[\u00a0\u2003\u2002]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .toLocaleUpperCase("tr-TR");
+
+    const getTargetCell = (cells: HTMLElement[], idx: number): HTMLElement | undefined => {
+      const next = cells[idx + 1];
+      if (!next) return undefined;
+      if (normTr(next.textContent || "") === ":") {
+        return cells[idx + 2];
+      }
+      return next;
+    };
+
+    const bindCoalField = (fieldKey: string, labelRegex: RegExp, inlineRegex: RegExp, displayVal: string) => {
+      root.querySelectorAll("tr").forEach((tr) => {
+        const cells = Array.from(tr.children).filter(
+          (c): c is HTMLElement => c.tagName === "TD" || c.tagName === "TH"
+        );
+        cells.forEach((cell, idx) => {
+          const txt = normTr(cell.textContent || "");
+          if (labelRegex.test(txt)) {
+            const targetCell = getTargetCell(cells, idx);
+            if (
+              targetCell &&
+              !targetCell.querySelector("table") &&
+              !targetCell.querySelector(`[data-live-field="${fieldKey}"]`)
+            ) {
+              const existingVal = (targetCell.textContent || "").replace(/\u00a0/g, " ").trim();
+              if (!existingVal || /^[_.\s…-]+$/.test(existingVal)) {
+                targetCell.innerHTML = `<p><span data-live-field="${fieldKey}" style="font-weight: normal;">\u00a0</span></p>`;
+              }
+            }
+          }
+        });
+      });
+
+      root.querySelectorAll<HTMLElement>("p, td, th").forEach((el) => {
+        if (el.querySelector("p, table")) return;
+        if (el.querySelector(`[data-live-field="${fieldKey}"]`)) return;
+        const rawTxt = (el.textContent || "").replace(/[\u00a0\u2003\u2002]/g, " ").trim();
+        const upperTxt = rawTxt.toLocaleUpperCase("tr-TR");
+        if (inlineRegex.test(upperTxt)) {
+          const colonIdx = rawTxt.indexOf(":");
+          const labelPart = colonIdx >= 0 ? rawTxt.slice(0, colonIdx + 1).trim() : rawTxt;
+          el.innerHTML = `<strong>${labelPart}</strong> <span data-live-field="${fieldKey}" style="font-weight: normal;">\u00a0</span>`;
+        }
+      });
+
+      root.querySelectorAll<HTMLElement>(`[data-live-field="${fieldKey}"]`).forEach((el) => {
+        el.textContent = displayVal || "\u00a0";
+      });
+    };
+
+    const hhSizeNum = Math.max(
+      1,
+      parseInt(String(nextForm.householdSize || "1").replace(/\D/g, ""), 10) || 1
+    );
+    const incomeNum = parseTurkishCurrencyInput(nextForm.totalHouseholdIncome);
+    const perCapitaNum = Number((incomeNum / hhSizeNum).toFixed(2));
+    const rentNum = parseTurkishCurrencyInput(nextForm.rentAmount);
+    const debtNum = parseTurkishCurrencyInput(nextForm.debtAmount);
+
+    const rentText =
+      nextForm.housingStatus === "Kiracı" || rentNum > 0
+        ? rentNum > 0
+          ? `Kiracı (${formatCurrencyTR(rentNum)} ₺)`
+          : "Kiracı"
+        : nextForm.housingStatus;
+
+    const debtText =
+      nextForm.hasDebt || debtNum > 0 || nextForm.debtDescription.trim()
+        ? [
+            debtNum > 0 ? `${formatCurrencyTR(debtNum)} ₺` : "Var",
+            nextForm.debtDescription.trim(),
+          ]
+            .filter(Boolean)
+            .join(" - ")
+        : "Yok";
+
+    bindCoalField(
+      "coal_householdSize",
+      /^(?:HANEDEK[İI]\s*K[İI]Ş[İI]\s*SAYISI|HANE\s*K[İI]Ş[İI]\s*SAYISI|HANE\s*NÜFUSU|HANEDE\s*YAŞAYAN\s*K[İI]Ş[İI]\s*SAYISI|A[İI]LEDEK[İI]\s*K[İI]Ş[İI]\s*SAYISI|K[İI]Ş[İI]\s*SAYISI)\s*:?$/,
+      /^(?:HANEDEK[İI]\s*K[İI]Ş[İI]\s*SAYISI|HANE\s*K[İI]Ş[İI]\s*SAYISI|HANE\s*NÜFUSU|HANEDE\s*YAŞAYAN\s*K[İI]Ş[İI]\s*SAYISI|A[İI]LEDEK[İI]\s*K[İI]Ş[İI]\s*SAYISI|K[İI]Ş[İI]\s*SAYISI)\s*:(?:[\s._…-]*)$/,
+      `${hhSizeNum} Kişi`
+    );
+
+    bindCoalField(
+      "coal_totalIncome",
+      /^(?:TOPLAM\s*HANE\s*GEL[İI]R[İI]|HANE\s*GEL[İI]R[İI]|HANEN[İI]N\s*TOPLAM\s*GEL[İI]R[İI]|AYLIK\s*TOPLAM\s*GEL[İI]R[İI]?|TOPLAM\s*GEL[İI]R[İI]?|AYLIK\s*GEL[İI]R[İI]?|GEL[İI]R\s*DURUMU)\s*:?$/,
+      /^(?:TOPLAM\s*HANE\s*GEL[İI]R[İI]|HANE\s*GEL[İI]R[İI]|HANEN[İI]N\s*TOPLAM\s*GEL[İI]R[İI]|AYLIK\s*TOPLAM\s*GEL[İI]R[İI]?|TOPLAM\s*GEL[İI]R[İI]?|AYLIK\s*GEL[İI]R[İI]?|GEL[İI]R\s*DURUMU)\s*:(?:[\s._…-]*)$/,
+      incomeNum > 0 ? `${formatCurrencyTR(incomeNum)} ₺` : "0 ₺"
+    );
+
+    bindCoalField(
+      "coal_perCapita",
+      /^(?:K[İI]Ş[İI]\s*BAŞI(?:NA\s*DÜŞEN)?\s*GEL[İI]R|K[İI]Ş[İI]\s*BAŞI\s*MUHTAÇLIK(?:\s*TUTARI)?)\s*:?$/,
+      /^(?:K[İI]Ş[İI]\s*BAŞI(?:NA\s*DÜŞEN)?\s*GEL[İI]R|K[İI]Ş[İI]\s*BAŞI\s*MUHTAÇLIK(?:\s*TUTARI)?)\s*:(?:[\s._…-]*)$/,
+      `${formatCurrencyTR(perCapitaNum)} ₺`
+    );
+
+    bindCoalField(
+      "coal_housing",
+      /^(?:EV\s*DURUMU|KONUT\s*DURUMU|MÜLK[İI]YET\s*DURUMU|[İI]KAMET\s*DURUMU|EV[İI]\s*K[İI]RA\s*MI|K[İI]RA\s*DURUMU)\s*:?$/,
+      /^(?:EV\s*DURUMU|KONUT\s*DURUMU|MÜLK[İI]YET\s*DURUMU|[İI]KAMET\s*DURUMU|EV[İI]\s*K[İI]RA\s*MI|K[İI]RA\s*DURUMU)\s*:(?:[\s._…-]*)$/,
+      rentText
+    );
+
+    bindCoalField(
+      "coal_rentAmount",
+      /^(?:K[İI]RA\s*TUTARI|AYLIK\s*K[İI]RA(?:\s*TUTARI)?|K[İI]RA\s*M[İI]KTARI|K[İI]RA\s*BEDEL[İI])\s*:?$/,
+      /^(?:K[İI]RA\s*TUTARI|AYLIK\s*K[İI]RA(?:\s*TUTARI)?|K[İI]RA\s*M[İI]KTARI|K[İI]RA\s*BEDEL[İI])\s*:(?:[\s._…-]*)$/,
+      rentNum > 0 ? `${formatCurrencyTR(rentNum)} ₺` : "Yok"
+    );
+
+    bindCoalField(
+      "coal_debt",
+      /^(?:BORÇ\s*DURUMU|BORÇ\s*TUTARI|TOPLAM\s*BORÇ|BORÇ\s*M[İI]KTARI|BORCU(?:\s*VAR\s*MI)?)\s*:?$/,
+      /^(?:BORÇ\s*DURUMU|BORÇ\s*TUTARI|TOPLAM\s*BORÇ|BORÇ\s*M[İI]KTARI|BORCU(?:\s*VAR\s*MI)?)\s*:(?:[\s._…-]*)$/,
+      debtText
+    );
+
+    bindCoalField(
+      "coal_phone",
+      /^(?:TELEFON(?:\s*NO|\s*NUMARASI)?|CEP\s*TELEFONU|TEL(?:\s*NO)?|[İI]LET[İI]Ş[İI]M(?:\s*NO)?|GSM)\s*:?$/,
+      /^(?:TELEFON(?:\s*NO|\s*NUMARASI)?|CEP\s*TELEFONU|TEL(?:\s*NO)?|[İI]LET[İI]Ş[İI]M(?:\s*NO)?|GSM)\s*:(?:[\s._…-]*)$/,
+      nextForm.phone
+    );
+
+    bindCoalField(
+      "coal_neighborhood",
+      /^(?:MAHALLE(?:\s*\/\s*KÖY)?|MAHALLES[İI]|KÖYÜ?)\s*:?$/,
+      /^(?:MAHALLE(?:\s*\/\s*KÖY)?|MAHALLES[İI]|KÖYÜ?)\s*:(?:[\s._…-]*)$/,
+      nextForm.neighborhood
+    );
+
+    bindCoalField(
+      "coal_address",
+      /^(?:ADRES[İI]?|AÇIK\s*ADRES[İI]?|[İI]KAMETGAH\s*ADRES[İI]?|EV\s*ADRES[İI]?)\s*:?$/,
+      /^(?:ADRES[İI]?|AÇIK\s*ADRES[İI]?|[İI]KAMETGAH\s*ADRES[İI]?|EV\s*ADRES[İI]?)\s*:(?:[\s._…-]*)$/,
+      nextForm.address
+    );
+  };
+
+  // Word şablonundaki tablo ve satırlardan tüm alanları ayrıştırarak coalData nesnesi üretir
+  const extractCoalDataFromEditorDom = (): CoalPetitionData => {
+    const root = editorRef.current;
+    const extractedFields: CoalExtractedField[] = [];
+    const extraValues: Record<string, string> = {};
+
+    let householdSize = Math.max(
+      1,
+      parseInt(String(coalForm.householdSize || "1").replace(/\D/g, ""), 10) || 1
+    );
+    let totalHouseholdIncome = parseTurkishCurrencyInput(coalForm.totalHouseholdIncome);
+    let rentAmount = parseTurkishCurrencyInput(coalForm.rentAmount);
+    let housingStatus: string = coalForm.housingStatus;
+    let isRenter = coalForm.housingStatus === "Kiracı" || rentAmount > 0;
+    let debtAmount = parseTurkishCurrencyInput(coalForm.debtAmount);
+    let debtDescription = coalForm.debtDescription.trim();
+    let hasDebt = Boolean(coalForm.hasDebt || debtAmount > 0 || debtDescription.length > 0);
+    let phone = coalForm.phone.trim();
+    let neighborhood = coalForm.neighborhood.trim();
+    let address = coalForm.address.trim();
+
+    if (root) {
+      const cleanStr = (s: string) =>
+        s.replace(/[\u00a0\u2003\u2002]/g, " ").replace(/\s+/g, " ").trim();
+
+      const recordPair = (rawLabel: string, rawVal: string) => {
+        const label = cleanStr(rawLabel).replace(/:$/, "").trim();
+        const value = cleanStr(rawVal);
+        if (!label || label.length > 90) return;
+        const key = label.toLocaleUpperCase("tr-TR");
+        extraValues[key] = value;
+        if (!extractedFields.some((f) => f.key === key)) {
+          extractedFields.push({ key, label, value });
+        }
+
+        if (!value || /^[_.\s…-]+$/.test(value)) return;
+
+        // Eğer kullanıcı form yerine doğrudan Word tablosu içine yazdıysa değerleri yakala
+        if (
+          /HANEDEK[İI]\s*K[İI]Ş[İI]|HANE\s*K[İI]Ş[İI]|HANE\s*NÜFUSU|K[İI]Ş[İI]\s*SAYISI/.test(key) &&
+          householdSize === 1
+        ) {
+          const n = parseInt(value.replace(/\D/g, ""), 10);
+          if (n > 0 && n <= 30) householdSize = n;
+        } else if (
+          /(?:TOPLAM|HANE|AYLIK)\s*GEL[İI]R|GEL[İI]R\s*DURUMU/.test(key) &&
+          !/K[İI]Ş[İI]\s*BAŞI/.test(key) &&
+          totalHouseholdIncome === 0
+        ) {
+          const amt = parseTurkishCurrencyInput(value);
+          if (amt > 0) totalHouseholdIncome = amt;
+        } else if (/K[İI]RA\s*(?:TUTARI|M[İI]KTARI|BEDEL[İI])|AYLIK\s*K[İI]RA/.test(key) && rentAmount === 0) {
+          const amt = parseTurkishCurrencyInput(value);
+          if (amt > 0) {
+            rentAmount = amt;
+            isRenter = true;
+            housingStatus = "Kiracı";
+          }
+        } else if (/EV\s*DURUMU|KONUT\s*DURUMU|MÜLK[İI]YET|K[İI]RA\s*DURUMU/.test(key)) {
+          if (/K[İI]RACI|K[İI]RADA/i.test(value)) {
+            isRenter = true;
+            housingStatus = "Kiracı";
+          }
+          const amt = parseTurkishCurrencyInput(value);
+          if (amt > 0 && rentAmount === 0) rentAmount = amt;
+        } else if (/BORÇ/.test(key) && debtAmount === 0 && !debtDescription) {
+          const amt = parseTurkishCurrencyInput(value);
+          if (amt > 0) {
+            debtAmount = amt;
+            hasDebt = true;
+          } else if (!/^(?:YOK|HAYIR|-|0)$/i.test(value)) {
+            hasDebt = true;
+            debtDescription = value;
+          }
+        } else if (/TELEFON|CEP\s*TEL|GSM|[İI]LET[İI]Ş[İI]M/.test(key) && !phone) {
+          phone = value;
+        } else if (/MAHALLE|KÖY/.test(key) && !neighborhood) {
+          neighborhood = value;
+        } else if (/ADRES|[İI]KAMETGAH/.test(key) && !address) {
+          address = value;
+        }
+      };
+
+      // Tablo satırlarını tara
+      root.querySelectorAll("tr").forEach((tr) => {
+        const cells = Array.from(tr.children).filter(
+          (c): c is HTMLElement => c.tagName === "TD" || c.tagName === "TH"
+        );
+        if (cells.length === 2) {
+          recordPair(cells[0].textContent || "", cells[1].textContent || "");
+        } else if (cells.length === 3 && cleanStr(cells[1].textContent || "") === ":") {
+          recordPair(cells[0].textContent || "", cells[2].textContent || "");
+        } else if (cells.length >= 4) {
+          for (let i = 0; i + 1 < cells.length; i += 2) {
+            recordPair(cells[i].textContent || "", cells[i + 1].textContent || "");
+          }
+        }
+      });
+
+      // "Etiket : Değer" formatındaki paragrafları tara
+      root.querySelectorAll<HTMLElement>("p").forEach((p) => {
+        if (p.closest("table")) return;
+        const txt = cleanStr(p.textContent || "");
+        const colonIdx = txt.indexOf(":");
+        if (colonIdx > 1 && colonIdx < 45) {
+          recordPair(txt.slice(0, colonIdx), txt.slice(colonIdx + 1));
+        }
+      });
+    }
+
+    // Kişi başı muhtaçlık tutarı = Toplam Hane Geliri / Hanedeki Kişi Sayısı (Kira ve borç hesaba katılmaz)
+    const perCapitaIncome = Number((totalHouseholdIncome / Math.max(1, householdSize)).toFixed(2));
+
+    return {
+      householdSize,
+      totalHouseholdIncome,
+      perCapitaIncome,
+      isRenter,
+      housingStatus,
+      rentAmount,
+      hasDebt,
+      debtAmount,
+      debtDescription,
+      phone,
+      address,
+      neighborhood,
+      extractedFields,
+      extraValues,
+    };
+  };
+
   const handleSavePetition = async () => {
     const cleanName = citizenName.trim();
     const cleanTc = tcNo.trim();
@@ -969,6 +1482,8 @@ export default function PetitionsPage() {
       return;
     }
 
+    const coalDataPayload = editorType === "komur" ? extractCoalDataFromEditorDom() : null;
+
     setSaving(true);
     try {
       const url = editingId ? `/api/petitions/${editingId}` : "/api/petitions";
@@ -981,7 +1496,8 @@ export default function PetitionsPage() {
           petitionType: editorType,
           citizenName: cleanName,
           tcNo: cleanTc,
-          subject: subject.trim(),
+          subject: subject.trim() || (editorType === "komur" ? "Kömür Yardımı" : ""),
+          coalData: coalDataPayload,
           htmlContent,
         }),
       });
@@ -1057,11 +1573,36 @@ export default function PetitionsPage() {
     }
     const html = editorRef.current?.innerHTML || "";
     const namePart = citizenName.trim() || "Dilekce";
-    const typePart = editorType === "matbu" ? "Matbu" : "Detayli";
+    const typePart =
+      editorType === "komur" ? "Komur_Matbu" : editorType === "matbu" ? "Matbu" : "Detayli";
     const { downloadPetitionAsDocx } = await import("@/lib/petitionDocx");
     await downloadPetitionAsDocx(html, `${namePart}_${typePart}_Dilekce`, editorStaffInfo);
     toast.success("Word (.docx) dosyası indirildi.");
   };
+
+  const toggleCoalSort = (ascKey: PetitionSortBy, descKey: PetitionSortBy, defaultFirst: PetitionSortBy = ascKey) => {
+    setSortBy((prev) => (prev === defaultFirst ? (defaultFirst === ascKey ? descKey : ascKey) : defaultFirst));
+    setPage(1);
+  };
+
+  // Kömür dilekçeleri özet sayaçları (listelenen kayıtlar üzerinden)
+  const coalListSummary = useMemo(() => {
+    const coalItems = petitions.filter((p) => p.petitionType === "komur");
+    let eligibleCount = 0;
+    let overLimitCount = 0;
+    let renterCount = 0;
+    let debtorCount = 0;
+
+    for (const item of coalItems) {
+      const cd = item.coalData;
+      const perCapita = cd?.perCapitaIncome ?? 0;
+      if (perCapita <= povertyThreshold) eligibleCount++;
+      else overLimitCount++;
+      if (cd?.isRenter || (cd?.rentAmount ?? 0) > 0) renterCount++;
+      if (cd?.hasDebt || (cd?.debtAmount ?? 0) > 0) debtorCount++;
+    }
+    return { eligibleCount, overLimitCount, renterCount, debtorCount, count: coalItems.length };
+  }, [petitions, povertyThreshold]);
 
   // =========================================================================
   // SAYFA İÇİ WORD DİLEKÇE EDİTÖRÜ GÖRÜNÜMÜ
@@ -1094,12 +1635,15 @@ export default function PetitionsPage() {
                     {editingId ? "Dilekçeyi Düzenle" : "Yeni Dilekçe Hazırla"}
                   </h2>
                   <span
-                    className={`px-2.5 py-0.5 rounded-full text-xs font-extrabold ${editorType === "matbu"
-                        ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
-                        : "bg-indigo-100 text-indigo-800 border border-indigo-200"
-                      }`}
+                    className={`px-2.5 py-0.5 rounded-full text-xs font-extrabold ${
+                      editorType === "komur"
+                        ? "bg-amber-100 text-amber-900 border border-amber-300"
+                        : editorType === "matbu"
+                          ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
+                          : "bg-indigo-100 text-indigo-800 border border-indigo-200"
+                    }`}
                   >
-                    {editorType === "matbu" ? "Matbu Dilekçe" : "Detaylı Dilekçe"}
+                    {getPetitionTypeLabel(editorType, true)}
                   </span>
                 </div>
                 <p className="text-xs text-slate-500">
@@ -1120,8 +1664,9 @@ export default function PetitionsPage() {
                 onClick={handlePrintCurrent}
                 disabled={!editingId}
                 title={!editingId ? "Önce dilekçeyi sisteme kaydedin" : "Yazdır / PDF"}
-                className={`px-4 py-2.5 rounded-xl bg-slate-800 text-white text-xs sm:text-sm font-bold flex items-center gap-2 transition-all shadow-sm ${!editingId ? "opacity-45 cursor-not-allowed" : "hover:bg-slate-900"
-                  }`}
+                className={`px-4 py-2.5 rounded-xl bg-slate-800 text-white text-xs sm:text-sm font-bold flex items-center gap-2 transition-all shadow-sm ${
+                  !editingId ? "opacity-45 cursor-not-allowed" : "hover:bg-slate-900"
+                }`}
               >
                 <Printer className="w-4 h-4" />
                 Yazdır / PDF
@@ -1131,8 +1676,9 @@ export default function PetitionsPage() {
                 onClick={handleDownloadEditorDocx}
                 disabled={!editingId}
                 title={!editingId ? "Önce dilekçeyi sisteme kaydedin" : "Word (.docx) İndir"}
-                className={`px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs sm:text-sm font-bold flex items-center gap-2 transition-all shadow-sm ${!editingId ? "opacity-45 cursor-not-allowed" : "hover:bg-indigo-700"
-                  }`}
+                className={`px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs sm:text-sm font-bold flex items-center gap-2 transition-all shadow-sm ${
+                  !editingId ? "opacity-45 cursor-not-allowed" : "hover:bg-indigo-700"
+                }`}
               >
                 <Download className="w-4 h-4" />
                 Word (.docx) İndir
@@ -1209,11 +1755,271 @@ export default function PetitionsPage() {
                   setSubject(val);
                   syncLiveFieldsToEditor(citizenName, tcNo, val);
                 }}
-                placeholder="Örn: Nakdi Yardım / Eğitim / Sağlık"
+                placeholder="Örn: Kömür Yardımı / Nakdi Yardım"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-blue-500 focus:outline-none text-sm text-slate-900"
               />
             </div>
           </div>
+
+          {/* KÖMÜR YARDIMI DİLEKÇESİ ÖZEL VERİLERİ VE KİŞİ BAŞI MUHTAÇLIK HESABI */}
+          {editorType === "komur" && (
+            <div className="p-4 rounded-2xl bg-gradient-to-br from-amber-50/80 via-orange-50/40 to-stone-50 border border-amber-200/90 space-y-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-amber-200/70">
+                <div className="flex items-center gap-2">
+                  <span className="p-1.5 rounded-lg bg-amber-600 text-white">
+                    <Flame className="w-4 h-4" />
+                  </span>
+                  <div>
+                    <h3 className="text-xs sm:text-sm font-extrabold text-slate-900">
+                      Kömür Yardımı Dilekçe Verileri & Kişi Başı Muhtaçlık Hesabı
+                    </h3>
+                    <p className="text-[11px] text-slate-600">
+                      Kişi başı muhtaçlık tutarı yalnızca <strong>Toplam Hane Geliri ÷ Hanedeki Kişi Sayısı</strong> ile hesaplanır (Kira ve borç hesaba dahil edilmez).
+                    </p>
+                  </div>
+                </div>
+
+                {/* Canlı Kişi Başı Muhtaçlık Rozeti (Yeşil / Kırmızı) */}
+                <div
+                  className={`px-3.5 py-2 rounded-xl border-2 flex items-center gap-2.5 shadow-2xs ${
+                    computedEditorCoalMetrics.isBelowThreshold
+                      ? "bg-emerald-50 border-emerald-400 text-emerald-900"
+                      : "bg-red-50 border-red-400 text-red-900"
+                  }`}
+                >
+                  <div className="text-right">
+                    <div className="text-[10px] font-bold uppercase tracking-wider opacity-80">
+                      Kişi Başı Muhtaçlık (Sınır: {formatCurrencyTR(povertyThreshold)} ₺)
+                    </div>
+                    <div className="text-sm sm:text-base font-black tabular-nums">
+                      {formatCurrencyTR(computedEditorCoalMetrics.perCapitaIncome)} ₺ / Kişi
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold text-white ${
+                      computedEditorCoalMetrics.isBelowThreshold ? "bg-emerald-600" : "bg-red-600"
+                    }`}
+                  >
+                    {computedEditorCoalMetrics.isBelowThreshold
+                      ? "SINIR ALTINDA (UYGUN)"
+                      : "SINIR ÜSTÜNDE"}
+                  </span>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                {/* Hanedeki Kişi Sayısı */}
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
+                    Hanedeki Kişi Sayısı *
+                  </label>
+                  <div className="relative">
+                    <Users className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={coalForm.householdSize}
+                      onChange={(e) => {
+                        const next = { ...coalForm, householdSize: e.target.value };
+                        setCoalForm(next);
+                        syncCoalFieldsToEditor(next);
+                      }}
+                      className="w-full pl-9 pr-3 py-2 rounded-xl border border-amber-300 bg-white focus:border-amber-600 focus:outline-none text-sm font-extrabold text-slate-900 tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                {/* Toplam Hane Geliri */}
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
+                    Toplam Hane Geliri (₺) *
+                  </label>
+                  <div className="relative">
+                    <Wallet className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={coalForm.totalHouseholdIncome}
+                      onChange={(e) => {
+                        const next = { ...coalForm, totalHouseholdIncome: e.target.value };
+                        setCoalForm(next);
+                        syncCoalFieldsToEditor(next);
+                      }}
+                      placeholder="Örn: 17002"
+                      className="w-full pl-9 pr-8 py-2 rounded-xl border border-amber-300 bg-white focus:border-amber-600 focus:outline-none text-sm font-extrabold text-slate-900 tabular-nums"
+                    />
+                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500">
+                      ₺
+                    </span>
+                  </div>
+                </div>
+
+                {/* Ev / Kira Durumu */}
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
+                    Ev / Konut Durumu
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <div className="relative flex-1">
+                      <Home className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <select
+                        value={coalForm.housingStatus}
+                        onChange={(e) => {
+                          const statusVal = e.target.value as CoalFormState["housingStatus"];
+                          const next = {
+                            ...coalForm,
+                            housingStatus: statusVal,
+                            rentAmount: statusVal === "Kiracı" ? coalForm.rentAmount : "0",
+                          };
+                          setCoalForm(next);
+                          syncCoalFieldsToEditor(next);
+                        }}
+                        className="w-full pl-9 pr-2 py-2 rounded-xl border border-amber-300 bg-white focus:border-amber-600 focus:outline-none text-xs font-bold text-slate-900"
+                      >
+                        <option value="Ev Sahibi">Ev Sahibi</option>
+                        <option value="Kiracı">Kiracı</option>
+                        <option value="Akraba Yanı / Kira Ödemiyor">Akraba Yanı / Kira Yok</option>
+                      </select>
+                    </div>
+                    <div className="relative w-28 shrink-0">
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={coalForm.rentAmount}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const amt = parseTurkishCurrencyInput(val);
+                          const next: CoalFormState = {
+                            ...coalForm,
+                            rentAmount: val,
+                            housingStatus: amt > 0 ? "Kiracı" : coalForm.housingStatus,
+                          };
+                          setCoalForm(next);
+                          syncCoalFieldsToEditor(next);
+                        }}
+                        placeholder="Kira ₺"
+                        title="Aylık Kira Tutarı (₺)"
+                        className="w-full px-2.5 pr-6 py-2 rounded-xl border border-amber-300 bg-white focus:border-amber-600 focus:outline-none text-xs font-extrabold text-slate-900 tabular-nums"
+                      />
+                      <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">
+                        ₺
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Borç Durumu */}
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
+                    Borç Tutarı (₺) & Açıklama
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <div className="relative w-28 shrink-0">
+                      <CreditCard className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="text"
+                        inputMode="decimal"
+                        value={coalForm.debtAmount}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          const amt = parseTurkishCurrencyInput(val);
+                          const next: CoalFormState = {
+                            ...coalForm,
+                            debtAmount: val,
+                            hasDebt: amt > 0 || Boolean(coalForm.debtDescription.trim()),
+                          };
+                          setCoalForm(next);
+                          syncCoalFieldsToEditor(next);
+                        }}
+                        placeholder="Borç ₺"
+                        className="w-full pl-7 pr-5 py-2 rounded-xl border border-amber-300 bg-white focus:border-amber-600 focus:outline-none text-xs font-extrabold text-slate-900 tabular-nums"
+                      />
+                      <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">
+                        ₺
+                      </span>
+                    </div>
+                    <input
+                      type="text"
+                      value={coalForm.debtDescription}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        const next: CoalFormState = {
+                          ...coalForm,
+                          debtDescription: val,
+                          hasDebt:
+                            Boolean(val.trim()) ||
+                            parseTurkishCurrencyInput(coalForm.debtAmount) > 0,
+                        };
+                        setCoalForm(next);
+                        syncCoalFieldsToEditor(next);
+                      }}
+                      placeholder="Kredi / Fatura vb."
+                      className="flex-1 min-w-0 px-2.5 py-2 rounded-xl border border-amber-300 bg-white focus:border-amber-600 focus:outline-none text-xs text-slate-900"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* İletişim & Adres Satırı */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">
+                    Telefon No
+                  </label>
+                  <div className="relative">
+                    <Phone className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={coalForm.phone}
+                      onChange={(e) => {
+                        const next = { ...coalForm, phone: e.target.value };
+                        setCoalForm(next);
+                        syncCoalFieldsToEditor(next);
+                      }}
+                      placeholder="05XX XXX XX XX"
+                      className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 bg-white focus:border-amber-600 focus:outline-none text-xs font-semibold text-slate-900"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">
+                    Mahalle / Köy
+                  </label>
+                  <div className="relative">
+                    <MapPin className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={coalForm.neighborhood}
+                      onChange={(e) => {
+                        const next = { ...coalForm, neighborhood: e.target.value };
+                        setCoalForm(next);
+                        syncCoalFieldsToEditor(next);
+                      }}
+                      placeholder="Örn: Babademirtaş Mah."
+                      className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 bg-white focus:border-amber-600 focus:outline-none text-xs font-semibold text-slate-900"
+                    />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">
+                    Açık Adres
+                  </label>
+                  <input
+                    type="text"
+                    value={coalForm.address}
+                    onChange={(e) => {
+                      const next = { ...coalForm, address: e.target.value };
+                      setCoalForm(next);
+                      syncCoalFieldsToEditor(next);
+                    }}
+                    placeholder="Sokak, Kapı No, Daire..."
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white focus:border-amber-600 focus:outline-none text-xs text-slate-900"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Word Biçimlendirme Araç Çubuğu */}
           <div className="flex flex-wrap items-center gap-1 pt-2 border-t border-slate-100">
@@ -1393,10 +2199,13 @@ export default function PetitionsPage() {
                 contentEditable
                 suppressContentEditableWarning
                 onInput={() => recalculatePrintFit()}
-                className={`w-full min-h-[200mm] print:min-h-0 text-slate-900 text-[13px] leading-[1.32] focus:outline-none [&_h1]:text-xl [&_h1]:font-bold [&_h1]:mb-2 [&_h2]:text-lg [&_h2]:font-bold [&_h2]:mb-2 [&_p]:m-0 [&_p]:leading-[1.32] [&_table]:w-full [&_table]:border-collapse [&_tr]:!h-auto [&_td]:!py-1 [&_td]:!px-2.5 [&_td]:!align-middle [&_td_p]:!m-0 [&_td_p]:!leading-[1.3] [&_th]:!py-1 [&_th]:!px-2.5 [&_th]:!align-middle [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 ${editorType === "matbu"
+                className={`w-full min-h-[200mm] print:min-h-0 text-slate-900 text-[13px] leading-[1.32] focus:outline-none [&_h1]:text-xl [&_h1]:font-bold [&_h1]:mb-2 [&_h2]:text-lg [&_h2]:font-bold [&_h2]:mb-2 [&_p]:m-0 [&_p]:leading-[1.32] [&_table]:w-full [&_table]:border-collapse [&_tr]:!h-auto [&_td]:!py-1 [&_td]:!px-2.5 [&_td]:!align-middle [&_td_p]:!m-0 [&_td_p]:!leading-[1.3] [&_th]:!py-1 [&_th]:!px-2.5 [&_th]:!align-middle [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 ${
+                  editorType === "matbu"
                     ? "[&_td]:!border-0 [&_th]:!border-0"
-                    : "[&_td]:border [&_td]:border-black [&_th]:border [&_th]:border-black"
-                  }`}
+                    : editorType === "komur"
+                      ? "[&_table[data-borderless='true']_td]:!border-0 [&_table[data-borderless='true']_th]:!border-0 [&_table:not([data-borderless='true'])_td]:border [&_table:not([data-borderless='true'])_td]:border-black [&_table:not([data-borderless='true'])_th]:border [&_table:not([data-borderless='true'])_th]:border-black"
+                      : "[&_td]:border [&_td]:border-black [&_th]:border [&_th]:border-black"
+                }`}
               />
             </div>
 
@@ -1456,8 +2265,15 @@ export default function PetitionsPage() {
         className="hidden"
         onChange={(e) => handleUploadTemplate("matbu", e.target.files?.[0])}
       />
+      <input
+        ref={komurInputRef}
+        type="file"
+        accept=".docx"
+        className="hidden"
+        onChange={(e) => handleUploadTemplate("komur", e.target.files?.[0])}
+      />
 
-      {/* Kurumsal Koyu Lacivert Üst Başlık & Uyumlu Aksiyon Barı (Sunular Tasarımıyla Birebir Uyumlu) */}
+      {/* Kurumsal Koyu Lacivert Üst Başlık & Uyumlu Aksiyon Barı */}
       <div className="rounded-3xl p-5 sm:p-6 bg-gradient-to-r from-[#0b192c] via-[#132c52] to-[#1e3a8a] text-white shadow-xl shadow-slate-900/15 border border-slate-800/60 flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4 print:hidden">
         <div className="flex items-start sm:items-center gap-3.5 min-w-0">
           <div className="p-3.5 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white shadow-lg shadow-blue-950/50 ring-1 ring-white/20 shrink-0">
@@ -1477,12 +2293,12 @@ export default function PetitionsPage() {
               Dilekçe İşlemleri
             </h1>
             <p className="text-xs sm:text-sm text-blue-100/85 mt-0.5 max-w-2xl">
-              Şablon üzerinden detaylı veya matbu dilekçe hazırlayın, yazdırın, Word indirin ve arşivleyin.
+              Şablon üzerinden detaylı, matbu veya kömür yardımı dilekçesi hazırlayın, yazdırın, Word indirin ve arşivleyin.
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap sm:flex-nowrap items-center justify-end gap-2.5 w-full xl:w-auto shrink-0">
+        <div className="flex flex-wrap items-center justify-end gap-2.5 w-full xl:w-auto shrink-0">
           {isSuperAdmin && (
             <button
               type="button"
@@ -1496,8 +2312,17 @@ export default function PetitionsPage() {
 
           <button
             type="button"
+            onClick={() => handleStartFromTemplate("komur")}
+            className="flex-1 sm:flex-none h-11 px-4 sm:px-5 rounded-2xl bg-gradient-to-r from-stone-700 via-amber-700 to-orange-700 hover:from-stone-600 hover:via-amber-600 hover:to-orange-600 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-lg shadow-stone-950/40 ring-1 ring-amber-300/30 transition-all hover:-translate-y-0.5 active:scale-95"
+          >
+            <Flame className="w-4 h-4 text-amber-300 shrink-0" />
+            <span>Kömür Matbu Dilekçe Al</span>
+          </button>
+
+          <button
+            type="button"
             onClick={() => handleStartFromTemplate("matbu")}
-            className="flex-1 sm:flex-none h-11 px-5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-lg shadow-emerald-950/35 ring-1 ring-white/20 transition-all hover:-translate-y-0.5 active:scale-95"
+            className="flex-1 sm:flex-none h-11 px-4 sm:px-5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-lg shadow-emerald-950/35 ring-1 ring-white/20 transition-all hover:-translate-y-0.5 active:scale-95"
           >
             <FileCheck2 className="w-4 h-4 shrink-0" />
             <span>Matbu Dilekçe Al</span>
@@ -1506,7 +2331,7 @@ export default function PetitionsPage() {
           <button
             type="button"
             onClick={() => handleStartFromTemplate("detayli")}
-            className="flex-1 sm:flex-none h-11 px-5 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 hover:from-amber-400 hover:via-orange-500 hover:to-rose-400 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-lg shadow-orange-950/35 ring-1 ring-white/25 transition-all hover:-translate-y-0.5 active:scale-95"
+            className="flex-1 sm:flex-none h-11 px-4 sm:px-5 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 hover:from-amber-400 hover:via-orange-500 hover:to-rose-400 text-white text-xs sm:text-sm font-extrabold inline-flex items-center justify-center gap-2 whitespace-nowrap shadow-lg shadow-orange-950/35 ring-1 ring-white/25 transition-all hover:-translate-y-0.5 active:scale-95"
           >
             <FilePlus2 className="w-4 h-4 shrink-0" />
             <span>Detaylı Dilekçe Al</span>
@@ -1514,9 +2339,19 @@ export default function PetitionsPage() {
         </div>
       </div>
 
-      {/* İstatistik Kartları */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3.5 sm:gap-4 print:hidden">
-        <div className="gov-card p-4 sm:p-5 rounded-2xl sm:rounded-3xl flex items-center gap-4">
+      {/* İstatistik Kartları (Tıklanabilir Hızlı Geçiş) */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 sm:gap-4 print:hidden">
+        <button
+          type="button"
+          onClick={() => {
+            setTypeFilter("all");
+            setSortBy("date_desc");
+            setPage(1);
+          }}
+          className={`gov-card p-4 sm:p-5 rounded-2xl sm:rounded-3xl flex items-center gap-4 text-left transition-all ${
+            typeFilter === "all" ? "ring-2 ring-blue-600 bg-blue-50/30" : "hover:bg-slate-50"
+          }`}
+        >
           <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center shrink-0">
             <FileText className="w-5 h-5 sm:w-6 sm:h-6" />
           </div>
@@ -1524,11 +2359,23 @@ export default function PetitionsPage() {
             <p className="text-[11px] sm:text-xs font-bold text-slate-400 uppercase tracking-wider">
               Toplam Dilekçe
             </p>
-            <h3 className="text-xl sm:text-2xl font-black text-slate-900 tabular-nums">{stats.totalCount}</h3>
+            <h3 className="text-xl sm:text-2xl font-black text-slate-900 tabular-nums">
+              {stats.totalCount}
+            </h3>
           </div>
-        </div>
+        </button>
 
-        <div className="gov-card p-4 sm:p-5 rounded-2xl sm:rounded-3xl flex items-center gap-4">
+        <button
+          type="button"
+          onClick={() => {
+            setTypeFilter("detayli");
+            setSortBy("date_desc");
+            setPage(1);
+          }}
+          className={`gov-card p-4 sm:p-5 rounded-2xl sm:rounded-3xl flex items-center gap-4 text-left transition-all ${
+            typeFilter === "detayli" ? "ring-2 ring-indigo-600 bg-indigo-50/30" : "hover:bg-slate-50"
+          }`}
+        >
           <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-indigo-50 text-indigo-600 border border-indigo-100 flex items-center justify-center shrink-0">
             <FilePlus2 className="w-5 h-5 sm:w-6 sm:h-6" />
           </div>
@@ -1536,11 +2383,23 @@ export default function PetitionsPage() {
             <p className="text-[11px] sm:text-xs font-bold text-slate-400 uppercase tracking-wider">
               Detaylı Dilekçe
             </p>
-            <h3 className="text-xl sm:text-2xl font-black text-indigo-700 tabular-nums">{stats.detayliCount}</h3>
+            <h3 className="text-xl sm:text-2xl font-black text-indigo-700 tabular-nums">
+              {stats.detayliCount}
+            </h3>
           </div>
-        </div>
+        </button>
 
-        <div className="gov-card p-4 sm:p-5 rounded-2xl sm:rounded-3xl flex items-center gap-4">
+        <button
+          type="button"
+          onClick={() => {
+            setTypeFilter("matbu");
+            setSortBy("date_desc");
+            setPage(1);
+          }}
+          className={`gov-card p-4 sm:p-5 rounded-2xl sm:rounded-3xl flex items-center gap-4 text-left transition-all ${
+            typeFilter === "matbu" ? "ring-2 ring-emerald-600 bg-emerald-50/30" : "hover:bg-slate-50"
+          }`}
+        >
           <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-100 flex items-center justify-center shrink-0">
             <FileCheck2 className="w-5 h-5 sm:w-6 sm:h-6" />
           </div>
@@ -1548,10 +2407,278 @@ export default function PetitionsPage() {
             <p className="text-[11px] sm:text-xs font-bold text-slate-400 uppercase tracking-wider">
               Matbu Dilekçe
             </p>
-            <h3 className="text-xl sm:text-2xl font-black text-emerald-700 tabular-nums">{stats.matbuCount}</h3>
+            <h3 className="text-xl sm:text-2xl font-black text-emerald-700 tabular-nums">
+              {stats.matbuCount}
+            </h3>
           </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            setTypeFilter("komur");
+            setSortBy("per_capita_asc");
+            setPage(1);
+          }}
+          className={`gov-card p-4 sm:p-5 rounded-2xl sm:rounded-3xl flex items-center gap-4 text-left transition-all ${
+            typeFilter === "komur" ? "ring-2 ring-amber-600 bg-amber-50/40" : "hover:bg-amber-50/20"
+          }`}
+        >
+          <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-2xl bg-amber-50 text-amber-700 border border-amber-200/80 flex items-center justify-center shrink-0">
+            <Flame className="w-5 h-5 sm:w-6 sm:h-6" />
+          </div>
+          <div>
+            <p className="text-[11px] sm:text-xs font-bold text-amber-800/80 uppercase tracking-wider">
+              Kömür Yardımı Dilekçeleri
+            </p>
+            <h3 className="text-xl sm:text-2xl font-black text-amber-800 tabular-nums">
+              {stats.komurCount}
+            </h3>
+          </div>
+        </button>
+      </div>
+
+      {/* Ana Bölüm Seçici: Genel Dilekçeler vs Kömür Yardımı Dilekçeleri */}
+      <div className="bg-white p-2 rounded-2xl shadow-xs border border-slate-200/80 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 print:hidden">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full">
+          <button
+            type="button"
+            onClick={() => {
+              setTypeFilter("general");
+              if (
+                ![
+                  "date_desc",
+                  "date_asc",
+                  "name_asc",
+                  "name_desc",
+                ].includes(sortBy)
+              ) {
+                setSortBy("date_desc");
+              }
+              setPage(1);
+            }}
+            className={`px-4 py-3 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 transition-all ${
+              typeFilter === "general" || typeFilter === "detayli" || typeFilter === "matbu"
+                ? "bg-blue-600 text-white shadow-md shadow-blue-600/20"
+                : "bg-slate-50 text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            <FileText className="w-4 h-4 shrink-0" />
+            <span>Diğer Dilekçeler (Detaylı & Matbu)</span>
+            <span className="px-2 py-0.5 rounded-full text-[11px] bg-black/15 text-current tabular-nums">
+              {stats.detayliCount + stats.matbuCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setTypeFilter("komur");
+              setPage(1);
+            }}
+            className={`px-4 py-3 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 transition-all ${
+              typeFilter === "komur"
+                ? "bg-gradient-to-r from-stone-800 via-amber-700 to-orange-700 text-white shadow-md shadow-amber-900/25"
+                : "bg-amber-50/70 text-amber-900 hover:bg-amber-100/80 border border-amber-200/70"
+            }`}
+          >
+            <Flame className="w-4 h-4 shrink-0" />
+            <span>Kömür Yardımı Dilekçeleri (Özel Tablo)</span>
+            <span className="px-2 py-0.5 rounded-full text-[11px] bg-black/15 text-current tabular-nums">
+              {stats.komurCount}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setTypeFilter("all");
+              setPage(1);
+            }}
+            className={`px-4 py-3 rounded-xl text-xs sm:text-sm font-extrabold flex items-center justify-center gap-2 transition-all ${
+              typeFilter === "all"
+                ? "bg-slate-800 text-white shadow-md"
+                : "bg-slate-50 text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            <span>Tüm Dilekçeler Birlikte</span>
+            <span className="px-2 py-0.5 rounded-full text-[11px] bg-black/15 text-current tabular-nums">
+              {stats.totalCount}
+            </span>
+          </button>
         </div>
       </div>
+
+      {/* KÖMÜR YARDIMI SEKMESİ AKTİFKEN: GÜNCEL KİŞİ BAŞI MUHTAÇLIK SINIRI & ÖZET PANELİ */}
+      {typeFilter === "komur" && (
+        <div className="rounded-3xl p-4 sm:p-5 bg-gradient-to-br from-amber-50 via-orange-50/50 to-white border-2 border-amber-200/90 shadow-sm space-y-4 print:hidden">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="flex items-start sm:items-center gap-3">
+              <div className="p-3 rounded-2xl bg-amber-600 text-white shadow-md shadow-amber-600/20 shrink-0">
+                <Flame className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base sm:text-lg font-extrabold text-slate-900">
+                    Kömür Yardımı Başvuru & Muhtaçlık Analiz Tablosu
+                  </h2>
+                  <span className="px-2.5 py-0.5 rounded-full text-xs font-extrabold bg-amber-100 text-amber-900 border border-amber-300">
+                    Güncel Kişi Başı Muhtaçlık Sınırı: {formatCurrencyTR(povertyThreshold)} ₺
+                  </span>
+                </div>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Kişi başı muhtaçlık tutarı = <strong>Toplam Hane Geliri ÷ Hanedeki Kişi Sayısı</strong> (Borç ve kira tutarları muhtaçlık hesabına dahil edilmez). Sınırın altındakiler{" "}
+                  <strong className="text-emerald-700">YEŞİL</strong>, üstündekiler{" "}
+                  <strong className="text-red-700">KIRMIZI</strong> ile gösterilir.
+                </p>
+              </div>
+            </div>
+
+            {isOnlySuperAdmin && (
+              <div className="flex items-center gap-2 shrink-0">
+                {isEditingThreshold ? (
+                  <div className="flex items-center gap-1.5 bg-white p-1.5 rounded-2xl border border-amber-300 shadow-xs">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={thresholdDraft}
+                      onChange={(e) => setThresholdDraft(e.target.value)}
+                      placeholder="Örn: 7368"
+                      className="w-28 px-2.5 py-1.5 rounded-xl border border-slate-200 text-xs font-extrabold text-slate-900 focus:outline-none focus:border-amber-600 tabular-nums"
+                    />
+                    <span className="text-xs font-bold text-slate-500">₺</span>
+                    <button
+                      type="button"
+                      disabled={savingThreshold}
+                      onClick={handleSavePovertyThreshold}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition-colors disabled:opacity-50"
+                    >
+                      {savingThreshold ? "..." : "Kaydet"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsEditingThreshold(false);
+                        setThresholdDraft(String(povertyThreshold));
+                      }}
+                      className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setThresholdDraft(String(povertyThreshold));
+                      setIsEditingThreshold(true);
+                    }}
+                    className="px-3.5 py-2 rounded-xl bg-white hover:bg-amber-100/60 text-amber-900 border border-amber-300 text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs transition-colors"
+                  >
+                    <Settings className="w-3.5 h-3.5 text-amber-700" />
+                    Muhtaçlık Sınırını Güncelle ({formatCurrencyTR(povertyThreshold)} ₺)
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Kömür Tablosu Hızlı Filtre / Sıralama Butonları */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => {
+                setSortBy(sortBy === "per_capita_asc" ? "per_capita_desc" : "per_capita_asc");
+                setPage(1);
+              }}
+              className={`p-3 rounded-2xl border text-left transition-all flex items-center justify-between ${
+                sortBy === "per_capita_asc"
+                  ? "bg-emerald-600 text-white border-emerald-700 shadow-sm"
+                  : "bg-white border-emerald-200 text-slate-800 hover:bg-emerald-50/60"
+              }`}
+            >
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider opacity-80">
+                  Muhtaçlık Sınırı Altında (Yeşil)
+                </div>
+                <div className="text-base font-black tabular-nums mt-0.5">
+                  {coalListSummary.eligibleCount} Başvuru
+                </div>
+              </div>
+              <ArrowUpDown className="w-4 h-4 opacity-75 shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSortBy(sortBy === "per_capita_desc" ? "per_capita_asc" : "per_capita_desc");
+                setPage(1);
+              }}
+              className={`p-3 rounded-2xl border text-left transition-all flex items-center justify-between ${
+                sortBy === "per_capita_desc"
+                  ? "bg-red-600 text-white border-red-700 shadow-sm"
+                  : "bg-white border-red-200 text-slate-800 hover:bg-red-50/60"
+              }`}
+            >
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider opacity-80">
+                  Muhtaçlık Sınırı Üstünde (Kırmızı)
+                </div>
+                <div className="text-base font-black tabular-nums mt-0.5">
+                  {coalListSummary.overLimitCount} Başvuru
+                </div>
+              </div>
+              <ArrowUpDown className="w-4 h-4 opacity-75 shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSortBy(sortBy === "rent_desc" ? "rent_asc" : "rent_desc");
+                setPage(1);
+              }}
+              className={`p-3 rounded-2xl border text-left transition-all flex items-center justify-between ${
+                sortBy === "rent_desc" || sortBy === "rent_asc"
+                  ? "bg-amber-700 text-white border-amber-800 shadow-sm"
+                  : "bg-white border-amber-200 text-slate-800 hover:bg-amber-50/60"
+              }`}
+            >
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider opacity-80">
+                  Kira Durumuna Göre Sırala
+                </div>
+                <div className="text-base font-black tabular-nums mt-0.5">
+                  {coalListSummary.renterCount} Kiracı
+                </div>
+              </div>
+              <Home className="w-4 h-4 opacity-75 shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSortBy(sortBy === "debt_desc" ? "debt_asc" : "debt_desc");
+                setPage(1);
+              }}
+              className={`p-3 rounded-2xl border text-left transition-all flex items-center justify-between ${
+                sortBy === "debt_desc" || sortBy === "debt_asc"
+                  ? "bg-purple-700 text-white border-purple-800 shadow-sm"
+                  : "bg-white border-purple-200 text-slate-800 hover:bg-purple-50/60"
+              }`}
+            >
+              <div>
+                <div className="text-[10px] font-bold uppercase tracking-wider opacity-80">
+                  Borç Durumuna Göre Sırala
+                </div>
+                <div className="text-base font-black tabular-nums mt-0.5">
+                  {coalListSummary.debtorCount} Borçlu
+                </div>
+              </div>
+              <CreditCard className="w-4 h-4 opacity-75 shrink-0" />
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Dikkat Çekici Dilekçe Ara-Bul & Filtreleme Barı */}
       <search
@@ -1565,7 +2692,7 @@ export default function PetitionsPage() {
               DİLEKÇE ARA-BUL
             </span>
             <span className="text-xs sm:text-sm font-medium text-slate-600">
-              Ad soyad, T.C. kimlik numarası veya dilekçe konusu ile anında filtreleyin
+              Ad soyad, T.C. kimlik numarası, mahalle, telefon veya dilekçe konusu ile anında filtreleyin
             </span>
           </div>
           {debouncedSearch.trim() && (
@@ -1589,7 +2716,7 @@ export default function PetitionsPage() {
             name="petitionSearch"
             type="search"
             enterKeyHint="search"
-            placeholder="Dilekçe sahibinin adı soyadı, T.C. kimlik no veya konusu ile ara-bul..."
+            placeholder="Dilekçe sahibinin adı soyadı, T.C. kimlik no, mahalle veya konusu ile ara-bul..."
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
             className={`w-full h-12 sm:h-13 pl-12 ${
@@ -1621,7 +2748,7 @@ export default function PetitionsPage() {
                 setTypeFilter("all");
                 setPage(1);
               }}
-              className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all whitespace-nowrap ${
+              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all whitespace-nowrap ${
                 typeFilter === "all"
                   ? "bg-blue-600 text-white shadow-xs"
                   : "text-slate-600 hover:text-slate-900"
@@ -1632,10 +2759,24 @@ export default function PetitionsPage() {
             <button
               type="button"
               onClick={() => {
+                setTypeFilter("general");
+                setPage(1);
+              }}
+              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all whitespace-nowrap ${
+                typeFilter === "general"
+                  ? "bg-slate-800 text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              Detaylı + Matbu ({stats.detayliCount + stats.matbuCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
                 setTypeFilter("detayli");
                 setPage(1);
               }}
-              className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all whitespace-nowrap ${
+              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all whitespace-nowrap ${
                 typeFilter === "detayli"
                   ? "bg-indigo-600 text-white shadow-xs"
                   : "text-slate-600 hover:text-slate-900"
@@ -1649,13 +2790,28 @@ export default function PetitionsPage() {
                 setTypeFilter("matbu");
                 setPage(1);
               }}
-              className={`px-4 py-2 rounded-xl text-xs font-extrabold transition-all whitespace-nowrap ${
+              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all whitespace-nowrap ${
                 typeFilter === "matbu"
                   ? "bg-emerald-600 text-white shadow-xs"
                   : "text-slate-600 hover:text-slate-900"
               }`}
             >
               Matbu ({stats.matbuCount})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTypeFilter("komur");
+                setPage(1);
+              }}
+              className={`px-3.5 py-2 rounded-xl text-xs font-extrabold transition-all whitespace-nowrap inline-flex items-center gap-1 ${
+                typeFilter === "komur"
+                  ? "bg-amber-700 text-white shadow-xs"
+                  : "text-amber-900 hover:bg-amber-50"
+              }`}
+            >
+              <Flame className="w-3.5 h-3.5" />
+              Kömür Yardımı ({stats.komurCount})
             </button>
           </div>
 
@@ -1669,13 +2825,27 @@ export default function PetitionsPage() {
               id="petitions-sort-select"
               value={sortBy}
               onChange={(e) => {
-                setSortBy(e.target.value as any);
+                setSortBy(e.target.value as PetitionSortBy);
                 setPage(1);
               }}
               className="h-9.5 px-3.5 rounded-xl border border-slate-200/90 bg-white hover:border-blue-300 text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-500 shadow-2xs"
             >
-              <option value="date_desc">En Yeni Önce</option>
-              <option value="date_asc">En Eski Önce</option>
+              <option value="date_desc">Tarihe Göre (En Yeni Önce)</option>
+              <option value="date_asc">Tarihe Göre (En Eski Önce)</option>
+              <option value="per_capita_asc">
+                Kişi Başı Gelir / Muhtaçlık (En Düşük → En Yüksek)
+              </option>
+              <option value="per_capita_desc">
+                Kişi Başı Gelir / Muhtaçlık (En Yüksek → En Düşük)
+              </option>
+              <option value="income_asc">Toplam Hane Geliri (En Düşük → En Yüksek)</option>
+              <option value="income_desc">Toplam Hane Geliri (En Yüksek → En Düşük)</option>
+              <option value="household_desc">Hanedeki Kişi Sayısı (Çoktan Aza)</option>
+              <option value="household_asc">Hanedeki Kişi Sayısı (Azdan Çoğa)</option>
+              <option value="rent_desc">Kira Durumu (Kiracılar & Yüksek Kira Önce)</option>
+              <option value="rent_asc">Kira Durumu (Düşük Kira Önce)</option>
+              <option value="debt_desc">Borç Durumu (Borçlular & Yüksek Borç Önce)</option>
+              <option value="debt_asc">Borç Durumu (Düşük Borç Önce)</option>
               <option value="name_asc">Ad Soyad (A → Z)</option>
               <option value="name_desc">Ad Soyad (Z → A)</option>
             </select>
@@ -1683,21 +2853,38 @@ export default function PetitionsPage() {
         </div>
       </search>
 
-      {/* Dilekçeler Listesi (Yatay Kaydırma Olmadan %100 Ekrana Sığan Tablo & Mobil Kartlar) */}
+      {/* ================================================================= */}
+      {/* LİSTE GÖRÜNÜMÜ: KÖMÜR YARDIMI ÖZEL TABLOSU VEYA GENEL TABLO       */}
+      {/* ================================================================= */}
       <div className="gov-card rounded-3xl overflow-hidden print:hidden">
         <div className="px-5 py-3.5 border-b border-slate-100 bg-slate-50/60 flex items-center justify-between gap-2">
           <h2
             id="petitions-list-heading"
             className="text-sm sm:text-base font-extrabold text-slate-800 flex items-center gap-2"
           >
-            <FileText className="w-4 h-4 text-blue-600" aria-hidden="true" />
-            <span>Alınan Dilekçeler</span>
+            {typeFilter === "komur" ? (
+              <>
+                <Flame className="w-4 h-4 text-amber-700" aria-hidden="true" />
+                <span>Alınan Kömür Yardımı Dilekçeleri</span>
+              </>
+            ) : (
+              <>
+                <FileText className="w-4 h-4 text-blue-600" aria-hidden="true" />
+                <span>
+                  {typeFilter === "general"
+                    ? "Diğer Dilekçeler (Detaylı & Matbu)"
+                    : "Alınan Dilekçeler"}
+                </span>
+              </>
+            )}
             <span className="px-2 py-0.5 rounded-full bg-blue-50 text-blue-700 text-xs font-extrabold border border-blue-200/80 tabular-nums">
               {totalRecords}
             </span>
           </h2>
           <span className="text-[11px] font-medium text-slate-500 hidden sm:inline">
-            Görüntülemek veya yazdırmak için ilgili satıra tıklayabilirsiniz
+            {typeFilter === "komur"
+              ? "Sütun başlıklarına tıklayarak kişi başı gelir, kira, borç veya tarihe göre sıralayabilirsiniz"
+              : "Görüntülemek veya yazdırmak için ilgili satıra tıklayabilirsiniz"}
           </span>
         </div>
 
@@ -1718,6 +2905,8 @@ export default function PetitionsPage() {
                 isManager || String(rec.createdBy?._id || "") === String(userId || "");
               const canEdit = isPetitionEditable(rec);
               const isBusy = loadingContentId === rec._id;
+              const cd = rec.coalData;
+              const isBelowLimit = (cd?.perCapitaIncome ?? 0) <= povertyThreshold;
 
               return (
                 <div key={`mob-pet-${rec._id}`} className="p-4 space-y-2.5 bg-white">
@@ -1730,7 +2919,12 @@ export default function PetitionsPage() {
                         TC: {highlightMatch(rec.tcNo, debouncedSearch)}
                       </div>
                     </div>
-                    {rec.petitionType === "matbu" ? (
+                    {rec.petitionType === "komur" ? (
+                      <span className="shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300">
+                        <Flame className="w-3 h-3 shrink-0" />
+                        Kömür Matbu
+                      </span>
+                    ) : rec.petitionType === "matbu" ? (
                       <span className="shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
                         Matbu
                       </span>
@@ -1741,7 +2935,49 @@ export default function PetitionsPage() {
                     )}
                   </div>
 
-                  {rec.subject && (
+                  {rec.petitionType === "komur" && cd && (
+                    <div className="grid grid-cols-2 gap-2 pt-1">
+                      <div
+                        className={`p-2 rounded-xl border text-xs ${
+                          isBelowLimit
+                            ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                            : "bg-red-50 border-red-300 text-red-900"
+                        }`}
+                      >
+                        <div className="text-[10px] font-bold uppercase">Kişi Başı Muhtaçlık</div>
+                        <div className="font-black tabular-nums">
+                          {formatCurrencyTR(cd.perCapitaIncome)} ₺
+                        </div>
+                        <div className="text-[10px] font-extrabold">
+                          {isBelowLimit ? "Sınır Altında (Uygun)" : "Sınır Üstünde"}
+                        </div>
+                      </div>
+                      <div className="p-2 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-700 space-y-0.5">
+                        <div>
+                          Gelir: <strong>{formatCurrencyTR(cd.totalHouseholdIncome)} ₺</strong> (
+                          {cd.householdSize} Kişi)
+                        </div>
+                        <div>
+                          Kira:{" "}
+                          <strong>
+                            {cd.isRenter || cd.rentAmount > 0
+                              ? `${formatCurrencyTR(cd.rentAmount)} ₺`
+                              : "Ev Sahibi"}
+                          </strong>
+                        </div>
+                        <div>
+                          Borç:{" "}
+                          <strong>
+                            {cd.hasDebt || cd.debtAmount > 0
+                              ? `${formatCurrencyTR(cd.debtAmount)} ₺`
+                              : "Yok"}
+                          </strong>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {rec.subject && rec.petitionType !== "komur" && (
                     <div className="text-xs text-slate-600 line-clamp-2">
                       {highlightMatch(rec.subject, debouncedSearch)}
                     </div>
@@ -1810,185 +3046,509 @@ export default function PetitionsPage() {
           )}
         </div>
 
+        {/* Masaüstü Görünüm */}
         <div
           role="region"
           aria-labelledby="petitions-list-heading"
-          className="hidden md:block w-full overflow-hidden"
+          className="hidden md:block w-full overflow-x-auto"
         >
-          <table className="w-full table-fixed text-left border-collapse text-sm">
-            <thead>
-              <tr className="bg-slate-50/90 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                <th scope="col" className="py-3 px-3 w-[88px]">
-                  Tür
-                </th>
-                <th scope="col" className="py-3 px-3 w-[22%]">
-                  Dilekçe Sahibi / T.C.
-                </th>
-                <th scope="col" className="py-3 px-3">
-                  Konu / Not
-                </th>
-                <th scope="col" className="py-3 px-3 w-[14%]">
-                  Alan Personel
-                </th>
-                <th scope="col" className="py-3 px-3 w-[106px]">
-                  Tarih
-                </th>
-                <th
-                  scope="col"
-                  className={`py-3 px-3 text-right ${
-                    isSuperAdmin ? "w-[244px]" : "w-[208px]"
-                  }`}
-                >
-                  İşlemler
-                </th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {loading ? (
-                <tr>
-                  <td colSpan={6} className="py-12 text-center text-slate-500">
-                    <div className="flex items-center justify-center gap-2">
-                      <div className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
-                      Dilekçeler yükleniyor...
-                    </div>
-                  </td>
-                </tr>
-              ) : petitions.length === 0 ? (
-                <tr>
-                  <td colSpan={6} className="py-12 text-center text-slate-400">
-                    Kayıtlı dilekçe bulunamadı.
-                  </td>
-                </tr>
-              ) : (
-                petitions.map((rec) => {
-                  const canDelete =
-                    isManager || String(rec.createdBy?._id || "") === String(userId || "");
-                  const canEdit = isPetitionEditable(rec);
-                  const isBusy = loadingContentId === rec._id;
-
-                  return (
-                    <tr
-                      key={rec._id}
-                      onClick={() => handleOpenPetition(rec, "preview")}
-                      className="hover:bg-blue-50/40 transition-colors cursor-pointer group"
+          {typeFilter === "komur" ? (
+            /* ============================================================= */
+            /* KÖMÜR YARDIMI DİLEKÇELERİ ÖZEL TABLOSU                         */
+            /* ============================================================= */
+            <table className="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr className="bg-amber-50/70 border-b border-amber-200/80 text-[11px] font-extrabold text-slate-700 uppercase tracking-wider">
+                  <th scope="col" className="py-3 px-3">
+                    <button
+                      type="button"
+                      onClick={() => toggleCoalSort("name_asc", "name_desc")}
+                      className="inline-flex items-center gap-1 hover:text-amber-800"
                     >
-                      <td className="py-3 px-3 align-middle overflow-hidden">
-                        {rec.petitionType === "matbu" ? (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
-                            <FileCheck2 className="w-3 h-3 shrink-0" aria-hidden="true" />
-                            <span>Matbu</span>
+                      <span>Başvuru Sahibi / T.C.</span>
+                      <ArrowUpDown className="w-3 h-3" />
+                    </button>
+                  </th>
+                  <th scope="col" className="py-3 px-3">
+                    <button
+                      type="button"
+                      onClick={() => toggleCoalSort("income_asc", "income_desc")}
+                      className="inline-flex items-center gap-1 hover:text-amber-800"
+                    >
+                      <span>Hane Geliri & Kişi</span>
+                      <ArrowUpDown className="w-3 h-3" />
+                    </button>
+                  </th>
+                  <th scope="col" className="py-3 px-3">
+                    <button
+                      type="button"
+                      onClick={() => toggleCoalSort("per_capita_asc", "per_capita_desc")}
+                      className="inline-flex items-center gap-1 hover:text-amber-800"
+                    >
+                      <span>Kişi Başı Muhtaçlık</span>
+                      <ArrowUpDown className="w-3 h-3" />
+                    </button>
+                  </th>
+                  <th scope="col" className="py-3 px-3">
+                    <button
+                      type="button"
+                      onClick={() => toggleCoalSort("rent_desc", "rent_asc", "rent_desc")}
+                      className="inline-flex items-center gap-1 hover:text-amber-800"
+                    >
+                      <span>Kira Durumu</span>
+                      <ArrowUpDown className="w-3 h-3" />
+                    </button>
+                  </th>
+                  <th scope="col" className="py-3 px-3">
+                    <button
+                      type="button"
+                      onClick={() => toggleCoalSort("debt_desc", "debt_asc", "debt_desc")}
+                      className="inline-flex items-center gap-1 hover:text-amber-800"
+                    >
+                      <span>Borç Durumu</span>
+                      <ArrowUpDown className="w-3 h-3" />
+                    </button>
+                  </th>
+                  <th scope="col" className="py-3 px-3">
+                    <button
+                      type="button"
+                      onClick={() => toggleCoalSort("date_desc", "date_asc", "date_desc")}
+                      className="inline-flex items-center gap-1 hover:text-amber-800"
+                    >
+                      <span>Personel & Tarih</span>
+                      <ArrowUpDown className="w-3 h-3" />
+                    </button>
+                  </th>
+                  <th scope="col" className="py-3 px-3 text-right">
+                    İşlemler
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {loading ? (
+                  <tr>
+                    <td colSpan={7} className="py-12 text-center text-slate-500">
+                      <div className="flex items-center justify-center gap-2">
+                        <div className="w-5 h-5 border-2 border-amber-600 border-t-transparent rounded-full animate-spin" />
+                        Kömür yardımı dilekçeleri yükleniyor...
+                      </div>
+                    </td>
+                  </tr>
+                ) : petitions.length === 0 ? (
+                  <tr>
+                    <td colSpan={7} className="py-12 text-center text-slate-400">
+                      Kayıtlı kömür yardımı dilekçesi bulunamadı.
+                    </td>
+                  </tr>
+                ) : (
+                  petitions.map((rec) => {
+                    const canDelete =
+                      isManager || String(rec.createdBy?._id || "") === String(userId || "");
+                    const canEdit = isPetitionEditable(rec);
+                    const isBusy = loadingContentId === rec._id;
+                    const cd: CoalPetitionData = rec.coalData || {
+                      householdSize: 1,
+                      totalHouseholdIncome: 0,
+                      perCapitaIncome: 0,
+                      isRenter: false,
+                      housingStatus: "Ev Sahibi",
+                      rentAmount: 0,
+                      hasDebt: false,
+                      debtAmount: 0,
+                    };
+                    const isBelowLimit = cd.perCapitaIncome <= povertyThreshold;
+
+                    return (
+                      <tr
+                        key={rec._id}
+                        onClick={() => handleOpenPetition(rec, "preview")}
+                        className="hover:bg-amber-50/40 transition-colors cursor-pointer group"
+                      >
+                        <td className="py-3 px-3 align-middle">
+                          <div className="font-bold text-slate-900 group-hover:text-amber-800 transition-colors">
+                            {highlightMatch(rec.citizenName, debouncedSearch)}
+                          </div>
+                          <div className="font-mono text-xs font-semibold text-slate-500 mt-0.5">
+                            TC: {highlightMatch(rec.tcNo, debouncedSearch)}
+                          </div>
+                          {(cd.neighborhood || cd.phone) && (
+                            <div className="text-[11px] text-slate-500 mt-0.5 flex flex-wrap items-center gap-2">
+                              {cd.neighborhood && (
+                                <span className="inline-flex items-center gap-0.5">
+                                  <MapPin className="w-3 h-3 text-slate-400" />
+                                  {highlightMatch(cd.neighborhood, debouncedSearch)}
+                                </span>
+                              )}
+                              {cd.phone && (
+                                <span className="inline-flex items-center gap-0.5 font-mono">
+                                  <Phone className="w-3 h-3 text-slate-400" />
+                                  {highlightMatch(cd.phone, debouncedSearch)}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="py-3 px-3 align-middle">
+                          <div className="font-extrabold text-slate-900 tabular-nums">
+                            {formatCurrencyTR(cd.totalHouseholdIncome)} ₺
+                          </div>
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-100 text-slate-700 mt-0.5">
+                            <Users className="w-3 h-3 text-slate-500" />
+                            {cd.householdSize} Kişi
                           </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-indigo-100 text-indigo-800 border border-indigo-200">
-                            <FilePlus2 className="w-3 h-3 shrink-0" aria-hidden="true" />
-                            <span>Detaylı</span>
-                          </span>
-                        )}
-                      </td>
+                        </td>
 
-                      <td className="py-3 px-3 align-middle min-w-0 overflow-hidden">
-                        <div className="font-bold text-slate-900 group-hover:text-blue-700 truncate transition-colors">
-                          {highlightMatch(rec.citizenName, debouncedSearch)}
-                        </div>
-                        <div className="font-mono text-xs font-semibold text-slate-500 truncate mt-0.5">
-                          TC: {highlightMatch(rec.tcNo, debouncedSearch)}
-                        </div>
-                      </td>
+                        <td className="py-3 px-3 align-middle">
+                          <div
+                            className={`inline-flex flex-col px-3 py-1.5 rounded-xl border-2 ${
+                              isBelowLimit
+                                ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                                : "bg-red-50 border-red-300 text-red-900"
+                            }`}
+                          >
+                            <div className="text-sm font-black tabular-nums">
+                              {formatCurrencyTR(cd.perCapitaIncome)} ₺ / Kişi
+                            </div>
+                            <span
+                              className={`mt-0.5 inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider ${
+                                isBelowLimit ? "text-emerald-700" : "text-red-700"
+                              }`}
+                            >
+                              <span
+                                className={`w-2 h-2 rounded-full ${
+                                  isBelowLimit ? "bg-emerald-600" : "bg-red-600"
+                                }`}
+                              />
+                              {isBelowLimit ? "Muhtaçlık Sınırı Altında" : "Muhtaçlık Sınırı Üstünde"}
+                            </span>
+                          </div>
+                        </td>
 
-                      <td className="py-3 px-3 align-middle min-w-0 overflow-hidden">
-                        <div className="text-slate-600 text-xs sm:text-sm truncate">
-                          {rec.subject ? highlightMatch(rec.subject, debouncedSearch) : "-"}
-                        </div>
-                      </td>
+                        <td className="py-3 px-3 align-middle">
+                          {cd.isRenter || cd.rentAmount > 0 ? (
+                            <div>
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300">
+                                <Home className="w-3 h-3" />
+                                Kiracı
+                              </span>
+                              <div className="text-xs font-extrabold text-slate-800 tabular-nums mt-1">
+                                {cd.rentAmount > 0
+                                  ? `${formatCurrencyTR(cd.rentAmount)} ₺ / Ay`
+                                  : "Kira Tutarı Belirtilmedi"}
+                              </div>
+                            </div>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-semibold bg-slate-100 text-slate-600">
+                              {cd.housingStatus || "Ev Sahibi"}
+                            </span>
+                          )}
+                        </td>
 
-                      <td className="py-3 px-3 align-middle min-w-0 overflow-hidden">
-                        <div className="flex items-center gap-1.5 min-w-0 text-xs font-semibold text-slate-700">
-                          <UserIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-                          <span className="truncate">
+                        <td className="py-3 px-3 align-middle">
+                          {cd.hasDebt || cd.debtAmount > 0 ? (
+                            <div>
+                              <div className="text-xs font-extrabold text-purple-900 tabular-nums">
+                                {cd.debtAmount > 0
+                                  ? `${formatCurrencyTR(cd.debtAmount)} ₺`
+                                  : "Borcu Var"}
+                              </div>
+                              {cd.debtDescription && (
+                                <div className="text-[11px] text-slate-500 max-w-[170px] truncate">
+                                  {cd.debtDescription}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span className="text-xs text-slate-400 font-medium">Borç Yok</span>
+                          )}
+                        </td>
+
+                        <td className="py-3 px-3 align-middle">
+                          <div className="text-xs font-semibold text-slate-700 truncate">
                             {formatStaffDisplayName(
                               rec.createdBy?.name,
                               undefined,
                               rec.createdBy?.email,
                               "-"
                             )}
-                          </span>
-                        </div>
-                      </td>
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                            {new Date(rec.createdAt).toLocaleDateString("tr-TR")}
+                          </div>
+                        </td>
 
-                      <td className="py-3 px-3 align-middle overflow-hidden">
-                        <span className="block text-xs font-mono font-semibold text-slate-600 tabular-nums whitespace-nowrap">
-                          {new Date(rec.createdAt).toLocaleDateString("tr-TR")}
-                        </span>
-                      </td>
+                        <td
+                          className="py-3 px-3 align-middle text-right"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleOpenPetition(rec, "preview")}
+                              aria-label="Dilekçeyi görüntüle ve yazdır"
+                              className="w-7.5 h-7.5 rounded-lg bg-slate-100 hover:bg-blue-600 text-slate-700 hover:text-white inline-flex items-center justify-center transition-colors shrink-0"
+                              title="Görüntüle / Yazdır / Word İndir"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => handleOpenPetition(rec, "useAsTemplate")}
+                              className="h-7.5 px-2 rounded-lg text-[11px] font-extrabold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+                              title="Bu dilekçeyi şablon olarak kullanıp yeni dilekçe oluştur"
+                            >
+                              <CopyPlus className="w-3 h-3 shrink-0" />
+                              <span>Şablon</span>
+                            </button>
+                            {isSuperAdmin && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleSetAsDefaultTemplate(rec)}
+                                aria-label="Varsayılan şablon yap"
+                                className="w-7.5 h-7.5 rounded-lg text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors inline-flex items-center justify-center shrink-0"
+                                title="Bu dilekçeyi tüm özellikleri ile varsayılan şablon yap"
+                              >
+                                <Sparkles className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {canEdit && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleOpenPetition(rec, "edit")}
+                                aria-label="Dilekçeyi düzenle"
+                                className="w-7.5 h-7.5 rounded-lg text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 transition-colors inline-flex items-center justify-center shrink-0"
+                                title="Düzenle"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeletePetition(rec)}
+                                aria-label="Dilekçeyi sil"
+                                className="w-7.5 h-7.5 rounded-lg text-red-600 bg-red-50 hover:bg-red-100 border border-red-200/80 transition-colors inline-flex items-center justify-center shrink-0"
+                                title="Sil"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          ) : (
+            /* ============================================================= */
+            /* GENEL DİLEKÇELER TABLOSU                                      */
+            /* ============================================================= */
+            <table className="w-full table-fixed text-left border-collapse text-sm">
+              <thead>
+                <tr className="bg-slate-50/90 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                  <th scope="col" className="py-3 px-3 w-[124px]">
+                    Tür
+                  </th>
+                  <th scope="col" className="py-3 px-3 w-[23%]">
+                    Dilekçe Sahibi / T.C.
+                  </th>
+                  <th scope="col" className="py-3 px-3">
+                    Konu / Not / Muhtaçlık Özeti
+                  </th>
+                  <th scope="col" className="py-3 px-3 w-[14%]">
+                    Alan Personel
+                  </th>
+                  <th scope="col" className="py-3 px-3 w-[106px]">
+                    Tarih
+                  </th>
+                  <th
+                    scope="col"
+                    className={`py-3 px-3 text-right ${
+                      isSuperAdmin ? "w-[244px]" : "w-[208px]"
+                    }`}
+                  >
+                    İşlemler
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {loading ? (
+                  <tr>
+                    <td colSpan={6} className="py-12 text-center text-slate-500">
+                      <div className="flex items-center justify-center gap-2">
+                        <div className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                        Dilekçeler yükleniyor...
+                      </div>
+                    </td>
+                  </tr>
+                ) : petitions.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-12 text-center text-slate-400">
+                      Kayıtlı dilekçe bulunamadı.
+                    </td>
+                  </tr>
+                ) : (
+                  petitions.map((rec) => {
+                    const canDelete =
+                      isManager || String(rec.createdBy?._id || "") === String(userId || "");
+                    const canEdit = isPetitionEditable(rec);
+                    const isBusy = loadingContentId === rec._id;
+                    const cd = rec.coalData;
+                    const isBelowLimit = (cd?.perCapitaIncome ?? 0) <= povertyThreshold;
 
-                      <td
-                        className="py-3 px-3 align-middle text-right overflow-hidden"
-                        onClick={(e) => e.stopPropagation()}
+                    return (
+                      <tr
+                        key={rec._id}
+                        onClick={() => handleOpenPetition(rec, "preview")}
+                        className="hover:bg-blue-50/40 transition-colors cursor-pointer group"
                       >
-                        <div className="inline-flex items-center justify-end gap-1 max-w-full">
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleOpenPetition(rec, "preview")}
-                            aria-label="Dilekçeyi görüntüle ve yazdır"
-                            className="w-7.5 h-7.5 rounded-lg bg-slate-100 hover:bg-blue-600 text-slate-700 hover:text-white inline-flex items-center justify-center transition-colors shrink-0"
-                            title="Görüntüle / Yazdır / Word İndir"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            onClick={() => handleOpenPetition(rec, "useAsTemplate")}
-                            className="h-7.5 px-2 rounded-lg text-[11px] font-extrabold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
-                            title="Bu dilekçeyi şablon olarak kullanıp yeni dilekçe oluştur"
-                          >
-                            <CopyPlus className="w-3 h-3 shrink-0" />
-                            <span>Şablon</span>
-                          </button>
-                          {isSuperAdmin && (
+                        <td className="py-3 px-3 align-middle overflow-hidden">
+                          {rec.petitionType === "komur" ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-100 text-amber-900 border border-amber-300">
+                              <Flame className="w-3 h-3 shrink-0" aria-hidden="true" />
+                              <span>Kömür Matbu</span>
+                            </span>
+                          ) : rec.petitionType === "matbu" ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800 border border-emerald-200">
+                              <FileCheck2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                              <span>Matbu</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-indigo-100 text-indigo-800 border border-indigo-200">
+                              <FilePlus2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                              <span>Detaylı</span>
+                            </span>
+                          )}
+                        </td>
+
+                        <td className="py-3 px-3 align-middle min-w-0 overflow-hidden">
+                          <div className="font-bold text-slate-900 group-hover:text-blue-700 truncate transition-colors">
+                            {highlightMatch(rec.citizenName, debouncedSearch)}
+                          </div>
+                          <div className="font-mono text-xs font-semibold text-slate-500 truncate mt-0.5">
+                            TC: {highlightMatch(rec.tcNo, debouncedSearch)}
+                          </div>
+                        </td>
+
+                        <td className="py-3 px-3 align-middle min-w-0 overflow-hidden">
+                          {rec.petitionType === "komur" && cd ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-extrabold border ${
+                                  isBelowLimit
+                                    ? "bg-emerald-50 border-emerald-300 text-emerald-800"
+                                    : "bg-red-50 border-red-300 text-red-800"
+                                }`}
+                              >
+                                Kişi Başı: {formatCurrencyTR(cd.perCapitaIncome)} ₺
+                              </span>
+                              <span className="text-xs text-slate-500">
+                                ({formatCurrencyTR(cd.totalHouseholdIncome)} ₺ / {cd.householdSize} Kişi)
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="text-slate-600 text-xs sm:text-sm truncate">
+                              {rec.subject ? highlightMatch(rec.subject, debouncedSearch) : "-"}
+                            </div>
+                          )}
+                        </td>
+
+                        <td className="py-3 px-3 align-middle min-w-0 overflow-hidden">
+                          <div className="flex items-center gap-1.5 min-w-0 text-xs font-semibold text-slate-700">
+                            <UserIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+                            <span className="truncate">
+                              {formatStaffDisplayName(
+                                rec.createdBy?.name,
+                                undefined,
+                                rec.createdBy?.email,
+                                "-"
+                              )}
+                            </span>
+                          </div>
+                        </td>
+
+                        <td className="py-3 px-3 align-middle overflow-hidden">
+                          <span className="block text-xs font-mono font-semibold text-slate-600 tabular-nums whitespace-nowrap">
+                            {new Date(rec.createdAt).toLocaleDateString("tr-TR")}
+                          </span>
+                        </td>
+
+                        <td
+                          className="py-3 px-3 align-middle text-right overflow-hidden"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <div className="inline-flex items-center justify-end gap-1 max-w-full">
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => handleSetAsDefaultTemplate(rec)}
-                              aria-label="Varsayılan şablon yap"
-                              className="w-7.5 h-7.5 rounded-lg text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors inline-flex items-center justify-center shrink-0"
-                              title="Bu dilekçeyi tüm özellikleri ile varsayılan şablon yap"
+                              onClick={() => handleOpenPetition(rec, "preview")}
+                              aria-label="Dilekçeyi görüntüle ve yazdır"
+                              className="w-7.5 h-7.5 rounded-lg bg-slate-100 hover:bg-blue-600 text-slate-700 hover:text-white inline-flex items-center justify-center transition-colors shrink-0"
+                              title="Görüntüle / Yazdır / Word İndir"
                             >
-                              <Sparkles className="w-3.5 h-3.5" />
+                              <Eye className="w-3.5 h-3.5" />
                             </button>
-                          )}
-                          {canEdit && (
                             <button
                               type="button"
                               disabled={isBusy}
-                              onClick={() => handleOpenPetition(rec, "edit")}
-                              aria-label="Dilekçeyi düzenle"
-                              className="w-7.5 h-7.5 rounded-lg text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 transition-colors inline-flex items-center justify-center shrink-0"
-                              title="Düzenle"
+                              onClick={() => handleOpenPetition(rec, "useAsTemplate")}
+                              className="h-7.5 px-2 rounded-lg text-[11px] font-extrabold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+                              title="Bu dilekçeyi şablon olarak kullanıp yeni dilekçe oluştur"
                             >
-                              <Edit3 className="w-3.5 h-3.5" />
+                              <CopyPlus className="w-3 h-3 shrink-0" />
+                              <span>Şablon</span>
                             </button>
-                          )}
-                          {canDelete && (
-                            <button
-                              type="button"
-                              onClick={() => handleDeletePetition(rec)}
-                              aria-label="Dilekçeyi sil"
-                              className="w-7.5 h-7.5 rounded-lg text-red-600 bg-red-50 hover:bg-red-100 border border-red-200/80 transition-colors inline-flex items-center justify-center shrink-0"
-                              title="Sil"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
-            </tbody>
-          </table>
+                            {isSuperAdmin && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleSetAsDefaultTemplate(rec)}
+                                aria-label="Varsayılan şablon yap"
+                                className="w-7.5 h-7.5 rounded-lg text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors inline-flex items-center justify-center shrink-0"
+                                title="Bu dilekçeyi tüm özellikleri ile varsayılan şablon yap"
+                              >
+                                <Sparkles className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {canEdit && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleOpenPetition(rec, "edit")}
+                                aria-label="Dilekçeyi düzenle"
+                                className="w-7.5 h-7.5 rounded-lg text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 transition-colors inline-flex items-center justify-center shrink-0"
+                                title="Düzenle"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                            {canDelete && (
+                              <button
+                                type="button"
+                                onClick={() => handleDeletePetition(rec)}
+                                aria-label="Dilekçeyi sil"
+                                className="w-7.5 h-7.5 rounded-lg text-red-600 bg-red-50 hover:bg-red-100 border border-red-200/80 transition-colors inline-flex items-center justify-center shrink-0"
+                                title="Sil"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          )}
         </div>
 
         {/* Sayfalama */}
@@ -2021,7 +3581,7 @@ export default function PetitionsPage() {
       </div>
 
       {/* ================================================================= */}
-      {/* SÜPER ADMİN ŞABLON YÖNETİM MODALI                                  */}
+      {/* ŞABLON YÖNETİM MODALI                                             */}
       {/* ================================================================= */}
       {isTemplateModalOpen && isSuperAdmin && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 print:hidden">
@@ -2029,7 +3589,7 @@ export default function PetitionsPage() {
             className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm"
             onClick={() => setIsTemplateModalOpen(false)}
           />
-          <div className="relative w-full max-w-2xl bg-white rounded-3xl shadow-2xl border border-slate-100 p-6 z-10 space-y-5">
+          <div className="relative w-full max-w-4xl bg-white rounded-3xl shadow-2xl border border-slate-100 p-6 z-10 space-y-5">
             <div className="flex items-center justify-between pb-4 border-b border-slate-100">
               <div className="flex items-center gap-3">
                 <div className="p-2.5 bg-blue-100 text-blue-600 rounded-2xl">
@@ -2040,7 +3600,7 @@ export default function PetitionsPage() {
                     Word (.docx) Dilekçe Şablonlarını Yönet
                   </h3>
                   <p className="text-xs text-slate-500">
-                    Detaylı ve Matbu dilekçe şablonlarını (.docx) buradan yükleyip güncelleyebilirsiniz.
+                    Detaylı, Matbu ve Kömür Yardımı dilekçe şablonlarını (.docx) buradan yükleyip güncelleyebilirsiniz.
                   </p>
                 </div>
               </div>
@@ -2053,30 +3613,32 @@ export default function PetitionsPage() {
               </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               {/* Detaylı Dilekçe Şablonu */}
-              <div className="p-4 rounded-2xl border-2 border-indigo-100 bg-indigo-50/40 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="px-2.5 py-1 rounded-full text-xs font-extrabold bg-indigo-100 text-indigo-800">
-                    Detaylı Dilekçe Şablonu
-                  </span>
+              <div className="p-4 rounded-2xl border-2 border-indigo-100 bg-indigo-50/40 space-y-3 flex flex-col justify-between">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="px-2.5 py-1 rounded-full text-xs font-extrabold bg-indigo-100 text-indigo-800">
+                      Detaylı Dilekçe Şablonu
+                    </span>
+                    {templates.detayli ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
+                    )}
+                  </div>
                   {templates.detayli ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <div className="text-xs text-slate-600 space-y-1">
+                      <p className="font-bold text-slate-800 truncate">{templates.detayli.fileName}</p>
+                      <p>
+                        Güncelleme:{" "}
+                        {new Date(templates.detayli.updatedAt).toLocaleDateString("tr-TR")}
+                      </p>
+                    </div>
                   ) : (
-                    <AlertCircle className="w-4 h-4 text-amber-500" />
+                    <p className="text-xs text-slate-500">Henüz şablon yüklenmemiş.</p>
                   )}
                 </div>
-                {templates.detayli ? (
-                  <div className="text-xs text-slate-600 space-y-1">
-                    <p className="font-bold text-slate-800 truncate">{templates.detayli.fileName}</p>
-                    <p>
-                      Güncelleme:{" "}
-                      {new Date(templates.detayli.updatedAt).toLocaleDateString("tr-TR")}
-                    </p>
-                  </div>
-                ) : (
-                  <p className="text-xs text-slate-500">Henüz şablon yüklenmemiş.</p>
-                )}
                 <button
                   type="button"
                   disabled={uploadingType === "detayli"}
@@ -2093,27 +3655,29 @@ export default function PetitionsPage() {
               </div>
 
               {/* Matbu Dilekçe Şablonu */}
-              <div className="p-4 rounded-2xl border-2 border-emerald-100 bg-emerald-50/40 space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="px-2.5 py-1 rounded-full text-xs font-extrabold bg-emerald-100 text-emerald-800">
-                    Matbu Dilekçe Şablonu
-                  </span>
+              <div className="p-4 rounded-2xl border-2 border-emerald-100 bg-emerald-50/40 space-y-3 flex flex-col justify-between">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="px-2.5 py-1 rounded-full text-xs font-extrabold bg-emerald-100 text-emerald-800">
+                      Matbu Dilekçe Şablonu
+                    </span>
+                    {templates.matbu ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
+                    )}
+                  </div>
                   {templates.matbu ? (
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    <div className="text-xs text-slate-600 space-y-1">
+                      <p className="font-bold text-slate-800 truncate">{templates.matbu.fileName}</p>
+                      <p>
+                        Güncelleme: {new Date(templates.matbu.updatedAt).toLocaleDateString("tr-TR")}
+                      </p>
+                    </div>
                   ) : (
-                    <AlertCircle className="w-4 h-4 text-amber-500" />
+                    <p className="text-xs text-slate-500">Henüz şablon yüklenmemiş.</p>
                   )}
                 </div>
-                {templates.matbu ? (
-                  <div className="text-xs text-slate-600 space-y-1">
-                    <p className="font-bold text-slate-800 truncate">{templates.matbu.fileName}</p>
-                    <p>
-                      Güncelleme: {new Date(templates.matbu.updatedAt).toLocaleDateString("tr-TR")}
-                    </p>
-                  </div>
-                ) : (
-                  <p className="text-xs text-slate-500">Henüz şablon yüklenmemiş.</p>
-                )}
                 <button
                   type="button"
                   disabled={uploadingType === "matbu"}
@@ -2124,6 +3688,46 @@ export default function PetitionsPage() {
                   {uploadingType === "matbu"
                     ? "Yükleniyor..."
                     : templates.matbu
+                      ? "Şablonu Değiştir (.docx)"
+                      : "Şablon Yükle (.docx)"}
+                </button>
+              </div>
+
+              {/* Kömür Yardımı Dilekçe Şablonu */}
+              <div className="p-4 rounded-2xl border-2 border-amber-200 bg-amber-50/50 space-y-3 flex flex-col justify-between">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="px-2.5 py-1 rounded-full text-xs font-extrabold bg-amber-100 text-amber-900 inline-flex items-center gap-1">
+                      <Flame className="w-3.5 h-3.5 text-amber-700" />
+                      Kömür Yardımı Şablonu
+                    </span>
+                    {templates.komur ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
+                    )}
+                  </div>
+                  {templates.komur ? (
+                    <div className="text-xs text-slate-600 space-y-1">
+                      <p className="font-bold text-slate-800 truncate">{templates.komur.fileName}</p>
+                      <p>
+                        Güncelleme: {new Date(templates.komur.updatedAt).toLocaleDateString("tr-TR")}
+                      </p>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-slate-500">Henüz kömür yardımı şablonu yüklenmemiş.</p>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  disabled={uploadingType === "komur"}
+                  onClick={() => komurInputRef.current?.click()}
+                  className="w-full py-2.5 rounded-xl bg-amber-700 hover:bg-amber-800 text-white text-xs font-bold flex items-center justify-center gap-2 transition-all disabled:opacity-50"
+                >
+                  <UploadCloud className="w-4 h-4" />
+                  {uploadingType === "komur"
+                    ? "Yükleniyor..."
+                    : templates.komur
                       ? "Şablonu Değiştir (.docx)"
                       : "Şablon Yükle (.docx)"}
                 </button>
@@ -2150,12 +3754,15 @@ export default function PetitionsPage() {
                     {previewPetition.citizenName}
                   </h3>
                   <span
-                    className={`px-2.5 py-0.5 rounded-full text-xs font-extrabold ${previewPetition.petitionType === "matbu"
-                        ? "bg-emerald-100 text-emerald-800"
-                        : "bg-indigo-100 text-indigo-800"
-                      }`}
+                    className={`px-2.5 py-0.5 rounded-full text-xs font-extrabold ${
+                      previewPetition.petitionType === "komur"
+                        ? "bg-amber-100 text-amber-900"
+                        : previewPetition.petitionType === "matbu"
+                          ? "bg-emerald-100 text-emerald-800"
+                          : "bg-indigo-100 text-indigo-800"
+                    }`}
                   >
-                    {previewPetition.petitionType === "matbu" ? "Matbu" : "Detaylı"}
+                    {getPetitionTypeLabel(previewPetition.petitionType)}
                   </span>
                 </div>
                 <p className="text-xs text-slate-500 font-mono">
@@ -2180,7 +3787,8 @@ export default function PetitionsPage() {
                     setEditorType(rec.petitionType);
                     setCitizenName("");
                     setTcNo("");
-                    setSubject(rec.subject || "");
+                    setSubject(rec.subject || (rec.petitionType === "komur" ? "Kömür Yardımı" : ""));
+                    setCoalForm(DEFAULT_COAL_FORM);
                     const resolvedName = formatStaffDisplayName(
                       session?.user?.name,
                       userRole,
@@ -2265,6 +3873,48 @@ export default function PetitionsPage() {
               </div>
             </div>
 
+            {/* Kömür Yardımı Dilekçesi Kayıtlı Veri Özeti (Yazdırmada Gizli) */}
+            {previewPetition.petitionType === "komur" && previewPetition.coalData && (
+              <div className="mt-3 p-3.5 rounded-2xl bg-amber-50/70 border border-amber-200/90 flex flex-wrap items-center justify-between gap-3 text-xs print:hidden">
+                <div className="flex flex-wrap items-center gap-3">
+                  <span
+                    className={`px-3 py-1 rounded-xl font-extrabold border ${
+                      previewPetition.coalData.perCapitaIncome <= povertyThreshold
+                        ? "bg-emerald-100 border-emerald-400 text-emerald-900"
+                        : "bg-red-100 border-red-400 text-red-900"
+                    }`}
+                  >
+                    Kişi Başı Muhtaçlık: {formatCurrencyTR(previewPetition.coalData.perCapitaIncome)} ₺ (
+                    {previewPetition.coalData.perCapitaIncome <= povertyThreshold
+                      ? "Sınır Altında / Uygun"
+                      : "Sınır Üstünde"}
+                    )
+                  </span>
+                  <span className="text-slate-700">
+                    <strong>Hane Geliri:</strong>{" "}
+                    {formatCurrencyTR(previewPetition.coalData.totalHouseholdIncome)} ₺ (
+                    {previewPetition.coalData.householdSize} Kişi)
+                  </span>
+                  <span className="text-slate-700">
+                    <strong>Konut:</strong>{" "}
+                    {previewPetition.coalData.isRenter || previewPetition.coalData.rentAmount > 0
+                      ? `Kiracı (${formatCurrencyTR(previewPetition.coalData.rentAmount)} ₺)`
+                      : previewPetition.coalData.housingStatus || "Ev Sahibi"}
+                  </span>
+                  <span className="text-slate-700">
+                    <strong>Borç:</strong>{" "}
+                    {previewPetition.coalData.hasDebt || previewPetition.coalData.debtAmount > 0
+                      ? `${formatCurrencyTR(previewPetition.coalData.debtAmount)} ₺ ${
+                          previewPetition.coalData.debtDescription
+                            ? `(${previewPetition.coalData.debtDescription})`
+                            : ""
+                        }`
+                      : "Yok"}
+                  </span>
+                </div>
+              </div>
+            )}
+
             <div className="flex-1 overflow-y-auto overflow-x-auto bg-slate-100 p-2 sm:p-8 rounded-2xl mt-4 print:bg-white print:p-0 print:mt-0 print:overflow-visible">
               <style>{`@media print {
                 @page { size: A4 portrait; margin: 0; }
@@ -2326,10 +3976,13 @@ export default function PetitionsPage() {
                     />
                   </div>
                   <div
-                    className={`text-slate-900 text-[13px] leading-[1.32] [&_h1]:text-xl [&_h1]:font-bold [&_h1]:mb-2 [&_h2]:text-lg [&_h2]:font-bold [&_h2]:mb-2 [&_p]:m-0 [&_p]:leading-[1.32] [&_table]:w-full [&_table]:border-collapse [&_tr]:!h-auto [&_td]:!py-1 [&_td]:!px-2.5 [&_td]:!align-middle [&_td_p]:!m-0 [&_td_p]:!leading-[1.3] [&_th]:!py-1 [&_th]:!px-2.5 [&_th]:!align-middle [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 ${previewPetition.petitionType === "matbu"
+                    className={`text-slate-900 text-[13px] leading-[1.32] [&_h1]:text-xl [&_h1]:font-bold [&_h1]:mb-2 [&_h2]:text-lg [&_h2]:font-bold [&_h2]:mb-2 [&_p]:m-0 [&_p]:leading-[1.32] [&_table]:w-full [&_table]:border-collapse [&_tr]:!h-auto [&_td]:!py-1 [&_td]:!px-2.5 [&_td]:!align-middle [&_td_p]:!m-0 [&_td_p]:!leading-[1.3] [&_th]:!py-1 [&_th]:!px-2.5 [&_th]:!align-middle [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 ${
+                      previewPetition.petitionType === "matbu"
                         ? "[&_td]:!border-0 [&_th]:!border-0"
-                        : "[&_td]:border [&_td]:border-black [&_th]:border [&_th]:border-black"
-                      }`}
+                        : previewPetition.petitionType === "komur"
+                          ? "[&_table[data-borderless='true']_td]:!border-0 [&_table[data-borderless='true']_th]:!border-0 [&_table:not([data-borderless='true'])_td]:border [&_table:not([data-borderless='true'])_td]:border-black [&_table:not([data-borderless='true'])_th]:border [&_table:not([data-borderless='true'])_th]:border-black"
+                          : "[&_td]:border [&_td]:border-black [&_th]:border [&_th]:border-black"
+                    }`}
                     dangerouslySetInnerHTML={{ __html: previewPetition.htmlContent }}
                   />
                 </div>

@@ -39,6 +39,7 @@ export default function SettingsPage() {
 
   const [loading, setLoading] = useState(false);
   const [googleLoginEnabled, setGoogleLoginEnabled] = useState(false);
+  const [povertyThreshold, setPovertyThreshold] = useState<string>("7368");
   const [savingSystem, setSavingSystem] = useState(false);
 
   const [userList, setUserList] = useState<UserPermission[]>([]);
@@ -84,6 +85,9 @@ export default function SettingsPage() {
         .then((data) => {
           if (data && typeof data.googleLoginEnabled === "boolean") {
             setGoogleLoginEnabled(data.googleLoginEnabled);
+          }
+          if (data && typeof data.povertyThreshold === "number") {
+            setPovertyThreshold(String(data.povertyThreshold));
           }
         })
         .catch(() => {});
@@ -177,11 +181,18 @@ export default function SettingsPage() {
       const res = await fetch("/api/settings/system", {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ googleLoginEnabled }),
+        body: JSON.stringify({
+          googleLoginEnabled,
+          povertyThreshold,
+        }),
       });
 
       if (res.ok) {
-        toast.success("Sistem ayarları güncellendi!");
+        const data = await res.json();
+        if (typeof data.povertyThreshold === "number") {
+          setPovertyThreshold(String(data.povertyThreshold));
+        }
+        toast.success("Sistem ayarları ve güncel muhtaçlık tutarı kaydedildi!");
       } else {
         const data = await res.json();
         toast.error(data.error || "Güncelleme başarısız");
@@ -329,6 +340,30 @@ export default function SettingsPage() {
                     />
                     <div className="w-11 h-6 bg-slate-300 peer-focus:outline-none peer-focus:ring-4 peer-focus:ring-blue-300 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-blue-600"></div>
                   </label>
+                </div>
+
+                <div className="p-4 border border-amber-200/90 rounded-2xl bg-amber-50/50 space-y-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-800">
+                      Güncel Kişi Başı Muhtaçlık Tutarı (₺)
+                    </h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      Kömür yardımı dilekçelerinde kişi başı muhtaçlık sınırı (Toplam Hane Geliri / Hanedeki Kişi Sayısı) bu tutara göre yeşil veya kırmızı olarak sınıflandırılır.
+                    </p>
+                  </div>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      inputMode="decimal"
+                      value={povertyThreshold}
+                      onChange={(e) => setPovertyThreshold(e.target.value)}
+                      placeholder="Örn: 7368"
+                      className="w-full px-3.5 py-2.5 pr-12 rounded-xl border border-amber-300 bg-white focus:border-amber-600 focus:ring-2 focus:ring-amber-500/20 outline-none text-sm font-extrabold text-slate-900 tabular-nums"
+                    />
+                    <span className="absolute right-3.5 top-1/2 -translate-y-1/2 text-xs font-extrabold text-amber-800">
+                      ₺ / Kişi
+                    </span>
+                  </div>
                 </div>
               </form>
             </div>

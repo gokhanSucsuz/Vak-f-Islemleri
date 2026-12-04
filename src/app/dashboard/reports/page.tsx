@@ -504,12 +504,16 @@ export default function ReportsPage() {
   }, [presentationRecords, presentationFilters]);
 
   const petitionStaffStats = useMemo(() => {
-    const map: Record<string, { name: string; total: number; detayli: number; matbu: number }> = {};
+    const map: Record<
+      string,
+      { name: string; total: number; detayli: number; matbu: number; komur: number }
+    > = {};
     filteredPetitions.forEach((p) => {
       const name = formatStaffDisplayName(p.createdBy?.name, undefined, undefined, "Bilinmiyor");
-      if (!map[name]) map[name] = { name, total: 0, detayli: 0, matbu: 0 };
+      if (!map[name]) map[name] = { name, total: 0, detayli: 0, matbu: 0, komur: 0 };
       map[name].total++;
-      if (p.petitionType === "matbu") map[name].matbu++;
+      if (p.petitionType === "komur") map[name].komur++;
+      else if (p.petitionType === "matbu") map[name].matbu++;
       else map[name].detayli++;
     });
     return Object.values(map).sort((a, b) => b.total - a.total);
@@ -624,7 +628,12 @@ export default function ReportsPage() {
     const exportData = filteredPetitions.map((p, idx) => ({
       "Sıra": idx + 1,
       "Tarih": format(new Date(p.createdAt), "dd.MM.yyyy HH:mm"),
-      "Tür": p.petitionType === "matbu" ? "Matbu Dilekçe" : "Detaylı Dilekçe",
+      "Tür":
+        p.petitionType === "komur"
+          ? "Kömür Matbu Dilekçe"
+          : p.petitionType === "matbu"
+            ? "Matbu Dilekçe"
+            : "Detaylı Dilekçe",
       "Vatandaş Adı Soyadı": p.citizenName,
       "T.C. Kimlik No": p.tcNo || "-",
       "Konu": p.subject || "-",
@@ -699,7 +708,11 @@ export default function ReportsPage() {
         body = filteredPetitions.map((p, i) => [
           i + 1,
           format(new Date(p.createdAt), "dd.MM.yyyy HH:mm"),
-          p.petitionType === "matbu" ? "Matbu" : "Detaylı",
+          p.petitionType === "komur"
+            ? "Kömür Matbu"
+            : p.petitionType === "matbu"
+              ? "Matbu"
+              : "Detaylı",
           p.citizenName || "-",
           p.tcNo || "-",
           p.subject || "-",
@@ -1171,6 +1184,7 @@ export default function ReportsPage() {
                   <option value="all">Tümü</option>
                   <option value="detayli">Detaylı Dilekçe</option>
                   <option value="matbu">Matbu Dilekçe</option>
+                  <option value="komur">Kömür Matbu Dilekçe</option>
                 </select>
               </div>
               <div>
@@ -1214,7 +1228,7 @@ export default function ReportsPage() {
           </div>
 
           {/* Özet Kartlar */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
             <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
               <p className="text-xs font-semibold text-slate-500 uppercase">Toplam Dilekçe</p>
               <p className="text-3xl font-extrabold text-slate-900 mt-1">{filteredPetitions.length}</p>
@@ -1222,13 +1236,19 @@ export default function ReportsPage() {
             <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
               <p className="text-xs font-semibold text-indigo-600 uppercase">Detaylı Dilekçe</p>
               <p className="text-3xl font-extrabold text-indigo-700 mt-1">
-                {filteredPetitions.filter((p) => p.petitionType !== "matbu").length}
+                {filteredPetitions.filter((p) => p.petitionType === "detayli" || (!p.petitionType)).length}
               </p>
             </div>
             <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
               <p className="text-xs font-semibold text-emerald-600 uppercase">Matbu Dilekçe</p>
               <p className="text-3xl font-extrabold text-emerald-700 mt-1">
                 {filteredPetitions.filter((p) => p.petitionType === "matbu").length}
+              </p>
+            </div>
+            <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
+              <p className="text-xs font-semibold text-amber-700 uppercase">Kömür Matbu</p>
+              <p className="text-3xl font-extrabold text-amber-800 mt-1">
+                {filteredPetitions.filter((p) => p.petitionType === "komur").length}
               </p>
             </div>
             <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs">
@@ -1253,6 +1273,7 @@ export default function ReportsPage() {
                     <Tooltip />
                     <Bar dataKey="detayli" name="Detaylı" fill="#4f46e5" radius={[4, 4, 0, 0]} />
                     <Bar dataKey="matbu" name="Matbu" fill="#10b981" radius={[4, 4, 0, 0]} />
+                    <Bar dataKey="komur" name="Kömür Matbu" fill="#b45309" radius={[4, 4, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -1293,12 +1314,18 @@ export default function ReportsPage() {
                         <td className="py-3 px-4">
                           <span
                             className={`px-2 py-0.5 rounded-full text-xs font-bold ${
-                              p.petitionType === "matbu"
-                                ? "bg-emerald-100 text-emerald-800"
-                                : "bg-indigo-100 text-indigo-800"
+                              p.petitionType === "komur"
+                                ? "bg-amber-100 text-amber-900"
+                                : p.petitionType === "matbu"
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : "bg-indigo-100 text-indigo-800"
                             }`}
                           >
-                            {p.petitionType === "matbu" ? "Matbu" : "Detaylı"}
+                            {p.petitionType === "komur"
+                              ? "Kömür Matbu"
+                              : p.petitionType === "matbu"
+                                ? "Matbu"
+                                : "Detaylı"}
                           </span>
                         </td>
                         <td className="py-3 px-4 font-semibold text-slate-800">{p.citizenName}</td>
