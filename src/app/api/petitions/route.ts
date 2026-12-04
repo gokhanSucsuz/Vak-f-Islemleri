@@ -33,20 +33,30 @@ export function sanitizeCoalData(raw: any): ICoalPetitionData {
   const totalHouseholdIncome = parseAmount(unwrapped.totalHouseholdIncome);
   // Kişi başı muhtaçlık hesabı = Toplam Hane Geliri / Hanedeki Kişi Sayısı (Borç ve kira dahil edilmez)
   const perCapitaIncome = Number((totalHouseholdIncome / householdSize).toFixed(2));
-  const rentAmount = parseAmount(unwrapped.rentAmount);
   const housingStatusRaw = String(unwrapped.housingStatus || "").trim();
-  const isRenter = Boolean(
-    unwrapped.isRenter ||
-      rentAmount > 0 ||
-      /kirac[ıi]|kirada/i.test(housingStatusRaw)
-  );
+  const isExplicitNonRenter = /ev\s*sahibi|akraba/i.test(housingStatusRaw);
+  const rawRentAmount = isExplicitNonRenter ? 0 : parseAmount(unwrapped.rentAmount);
+  const isRenter = isExplicitNonRenter
+    ? false
+    : Boolean(
+        unwrapped.isRenter ||
+          rawRentAmount > 0 ||
+          /kirac[ıi]|kirada/i.test(housingStatusRaw)
+      );
+  const rentAmount = isRenter ? rawRentAmount : 0;
   const housingStatus = housingStatusRaw || (isRenter ? "Kiracı" : "Ev Sahibi");
 
   const debtAmount = parseAmount(unwrapped.debtAmount);
-  const debtDescription = String(unwrapped.debtDescription || "").trim();
+  const debtDescription = String(unwrapped.debtDescription || "")
+    .trim()
+    .toLocaleUpperCase("tr-TR");
   const hasDebt = Boolean(
     unwrapped.hasDebt || debtAmount > 0 || debtDescription.length > 0
   );
+
+  const householdNotes = String(unwrapped.householdNotes || "")
+    .trim()
+    .toLocaleUpperCase("tr-TR");
 
   const extractedFields = Array.isArray(unwrapped.extractedFields)
     ? unwrapped.extractedFields
@@ -77,9 +87,10 @@ export function sanitizeCoalData(raw: any): ICoalPetitionData {
     hasDebt,
     debtAmount,
     debtDescription,
-    phone: String(unwrapped.phone || "").trim(),
-    address: String(unwrapped.address || "").trim(),
-    neighborhood: String(unwrapped.neighborhood || "").trim(),
+    phone: String(unwrapped.phone || "").replace(/\D/g, "").slice(0, 11),
+    address: String(unwrapped.address || "").trim().toLocaleUpperCase("tr-TR"),
+    neighborhood: String(unwrapped.neighborhood || "").trim().toLocaleUpperCase("tr-TR"),
+    householdNotes,
     extractedFields,
     extraValues,
   };
@@ -106,6 +117,7 @@ function computePetitionRelevance(
           cd.neighborhood,
           cd.housingStatus,
           cd.debtDescription,
+          cd.householdNotes,
           ...(cd.extractedFields || []).map((f) => `${f.label} ${f.value}`),
         ]
           .filter(Boolean)
@@ -201,7 +213,7 @@ export async function GET(req: Request) {
     const type = searchParams.get("type") || "all"; // "all" | "general" | "detayli" | "matbu" | "komur"
     const sortBy = searchParams.get("sortBy") || "date_desc";
     const page = Math.max(parseInt(searchParams.get("page") || "1", 10), 1);
-    const limit = Math.max(parseInt(searchParams.get("limit") || "30", 10), 1);
+    const limit = Math.max(parseInt(searchParams.get("limit") || "50", 10), 1);
 
     const query: any = {};
     if (type === "detayli" || type === "matbu" || type === "komur") {
@@ -281,6 +293,7 @@ export async function GET(req: Request) {
                 cd.neighborhood,
                 cd.housingStatus,
                 cd.debtDescription,
+                cd.householdNotes,
                 ...(cd.extractedFields || []).map((f: any) => `${f.label} ${f.value}`),
               ]
                 .filter(Boolean)
@@ -399,9 +412,13 @@ export async function POST(req: Request) {
         : body.petitionType === "komur"
           ? "komur"
           : "detayli";
-    const citizenName = String(body.citizenName || "").trim();
-    const tcNo = String(body.tcNo || "").trim();
-    const subject = String(body.subject || "").trim();
+    const citizenName = String(body.citizenName || "")
+      .trim()
+      .toLocaleUpperCase("tr-TR");
+    const tcNo = String(body.tcNo || "").replace(/\D/g, "").slice(0, 11);
+    const subject = String(body.subject || "")
+      .trim()
+      .toLocaleUpperCase("tr-TR");
     const htmlContent = String(body.htmlContent || "").trim();
     const coalData =
       petitionType === "komur" || body.coalData

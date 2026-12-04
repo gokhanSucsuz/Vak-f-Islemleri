@@ -20,6 +20,7 @@ export interface ICoalPetitionData {
   phone?: string;
   address?: string;
   neighborhood?: string;
+  householdNotes?: string;
   extractedFields?: ICoalExtractedField[];
   extraValues?: Record<string, string>;
 }

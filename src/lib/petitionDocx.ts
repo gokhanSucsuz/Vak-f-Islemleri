@@ -132,15 +132,31 @@ function htmlToDocxChildren(html: string): Array<Paragraph | Table> {
     const tag = el.tagName.toLowerCase();
 
     if (tag === "table") {
+      // Tablo üstten 1 satır boşluk
+      blocks.push(
+        new Paragraph({
+          spacing: { before: 120, after: 120 },
+          children: [new TextRun({ text: "", size: 22 })],
+        })
+      );
+      const isCoalTable = el.getAttribute("data-coal-table") === "true";
       const tableBorderless =
-        el.getAttribute("data-borderless") === "true" ||
-        el.style.borderStyle === "none" ||
-        el.style.border === "none" ||
-        el.style.borderWidth === "0px";
+        !isCoalTable &&
+        (el.getAttribute("data-borderless") === "true" ||
+          el.style.borderStyle === "none" ||
+          el.style.border === "none" ||
+          el.style.borderWidth === "0px");
       const rows = Array.from(el.querySelectorAll("tr")).map((tr) => {
         const rowUpper = (tr.textContent || "").trim().toLocaleUpperCase("tr-TR");
-        const minCellLines = !tableBorderless ? (/\b[İI]MZA\b/.test(rowUpper) ? 3 : 2) : 1;
-        const cells = Array.from(tr.querySelectorAll("th, td")).map((td) => {
+        const minCellLines = isCoalTable
+          ? 3
+          : !tableBorderless
+            ? /\b[İI]MZA\b/.test(rowUpper)
+              ? 3
+              : 2
+            : 1;
+        const rowCells = Array.from(tr.querySelectorAll("th, td"));
+        const cells = rowCells.map((td, cellIdx) => {
           const tdEl = td as HTMLElement;
           const cellBorderless =
             tableBorderless ||
@@ -148,11 +164,17 @@ function htmlToDocxChildren(html: string): Array<Paragraph | Table> {
             tdEl.style.border === "none" ||
             tdEl.style.borderWidth === "0px";
           const isHeaderCell = td.tagName.toLowerCase() === "th";
+          const isValueCell = cellIdx > 0 || rowCells.length === 1;
+          const forceNonBold =
+            tdEl.getAttribute("data-value-cell") === "true" ||
+            (isCoalTable && isValueCell);
           const cellParagraphs = Array.from(td.querySelectorAll("p"));
           const childrenParagraphs =
             cellParagraphs.length > 0
               ? cellParagraphs.map((pEl) => {
-                  const pRuns = collectTextRuns(pEl, { bold: isHeaderCell });
+                  const pRuns = collectTextRuns(pEl, {
+                    bold: forceNonBold ? false : isHeaderCell,
+                  }).map((r) => r);
                   return new Paragraph({
                     alignment: getAlignment(pEl as HTMLElement),
                     children: pRuns.length ? pRuns : [new TextRun("")],
@@ -160,7 +182,9 @@ function htmlToDocxChildren(html: string): Array<Paragraph | Table> {
                 })
               : [
                   (() => {
-                    const runs = collectTextRuns(td, { bold: isHeaderCell });
+                    const runs = collectTextRuns(td, {
+                      bold: forceNonBold ? false : isHeaderCell,
+                    });
                     return new Paragraph({
                       children: runs.length ? runs : [new TextRun("")],
                     });
@@ -171,7 +195,7 @@ function htmlToDocxChildren(html: string): Array<Paragraph | Table> {
           }
           const borderDef = cellBorderless
             ? { style: BorderStyle.NONE, size: 0, color: "FFFFFF" }
-            : { style: BorderStyle.SINGLE, size: 4, color: "94A3B8" };
+            : { style: BorderStyle.SINGLE, size: 4, color: "000000" };
           return new TableCell({
             children: childrenParagraphs,
             borders: {

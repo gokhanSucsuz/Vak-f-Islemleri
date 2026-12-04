@@ -29,6 +29,21 @@ export async function GET(
       return NextResponse.json({ error: "Dilekçe bulunamadı" }, { status: 404 });
     }
 
+    const userRole = (session.user as any)?.role;
+    const currentUserId = String((session.user as any)?.id || "");
+    const ownerId = String(doc.createdBy?._id || doc.createdBy || "");
+    const isAdminOrManager = userRole === "superadmin" || userRole === "manager";
+
+    if (!isAdminOrManager && ownerId !== currentUserId) {
+      return NextResponse.json(
+        {
+          error:
+            "Diğer personellerin aldığı dilekçeleri görüntüleme veya müdahale etme yetkiniz bulunmamaktadır.",
+        },
+        { status: 403 }
+      );
+    }
+
     let htmlContent = "";
     if (doc.contentCompressed) {
       const buf = Buffer.isBuffer(doc.contentCompressed)
@@ -68,9 +83,13 @@ export async function PUT(
 
     const { id } = await params;
     const body = await req.json();
-    const citizenName = String(body.citizenName || "").trim();
-    const tcNo = String(body.tcNo || "").trim();
-    const subject = String(body.subject || "").trim();
+    const citizenName = String(body.citizenName || "")
+      .trim()
+      .toLocaleUpperCase("tr-TR");
+    const tcNo = String(body.tcNo || "").replace(/\D/g, "").slice(0, 11);
+    const subject = String(body.subject || "")
+      .trim()
+      .toLocaleUpperCase("tr-TR");
     const petitionType =
       body.petitionType === "matbu"
         ? "matbu"
@@ -97,20 +116,25 @@ export async function PUT(
       return NextResponse.json({ error: "Dilekçe bulunamadı" }, { status: 404 });
     }
 
-    const ONE_DAY_MS = 24 * 60 * 60 * 1000;
-    if (Date.now() - new Date(existing.createdAt).getTime() >= ONE_DAY_MS) {
+    const userRole = (session.user as any)?.role;
+    const currentUserId = String((session.user as any)?.id || "");
+    const isOwner = String(existing.createdBy) === currentUserId;
+    const isAdminOrManager = userRole === "superadmin" || userRole === "manager";
+
+    if (!isAdminOrManager && !isOwner) {
       return NextResponse.json(
-        { error: "Sisteme kaydedildikten 1 gün geçen dilekçeler düzenlenemez. Sadece görüntüleyebilir veya şablon olarak kullanabilirsiniz." },
+        {
+          error:
+            "Başka bir personelin dilekçesini düzenleyemez ve müdahale edemezsiniz.",
+        },
         { status: 403 }
       );
     }
 
-    const { getEffectivePermissions } = await import("@/lib/permissions");
-    const perms = await getEffectivePermissions(session);
-    const isOwner = String(existing.createdBy) === String(perms.userId);
-    if (!perms.canManagePetitions && !isOwner) {
+    const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+    if (!isAdminOrManager && Date.now() - new Date(existing.createdAt).getTime() >= ONE_DAY_MS) {
       return NextResponse.json(
-        { error: "Başka bir personelin dilekçesini düzenleyemezsiniz. Sadece görüntüleyebilir veya şablon olarak kullanabilirsiniz." },
+        { error: "Sisteme kaydedildikten 1 gün geçen dilekçeler düzenlenemez." },
         { status: 403 }
       );
     }
@@ -182,14 +206,14 @@ export async function DELETE(
       return NextResponse.json({ error: "Dilekçe bulunamadı" }, { status: 404 });
     }
 
-    const { getEffectivePermissions } = await import("@/lib/permissions");
-    const perms = await getEffectivePermissions(session);
-    const userId = perms.userId;
-    const isOwner = String(existing.createdBy) === String(userId);
+    const userRole = (session.user as any)?.role;
+    const userId = String((session.user as any)?.id || "");
+    const isOwner = String(existing.createdBy) === userId;
+    const isAdminOrManager = userRole === "superadmin" || userRole === "manager";
 
-    if (!perms.canManagePetitions && !isOwner) {
+    if (!isAdminOrManager && !isOwner) {
       return NextResponse.json(
-        { error: "Bu dilekçeyi silme yetkiniz bulunmamaktadır." },
+        { error: "Başka bir personelin dilekçesini silme yetkiniz bulunmamaktadır." },
         { status: 403 }
       );
     }
