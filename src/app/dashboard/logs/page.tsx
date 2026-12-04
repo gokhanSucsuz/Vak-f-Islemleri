@@ -7,6 +7,7 @@ import { format } from "date-fns";
 import { toLocalDateInputValue, toLocalDayStartISO, toLocalDayEndISO } from "@/lib/date";
 import { tr } from "date-fns/locale";
 import PaginationControls from "@/components/PaginationControls";
+import { formatStaffDisplayName, replaceSuperAdminLabel } from "@/lib/staffIdentity";
 
 export default function LogsPage() {
   const { data: session } = useSession();
@@ -140,7 +141,10 @@ export default function LogsPage() {
               >
                 <option value="">Tümü</option>
                 {users.map((u: any) => (
-                  <option key={u._id} value={u._id}>{u.name} ({u.role === 'manager' ? 'Müdür' : 'Personel'})</option>
+                  <option key={u._id} value={u._id}>
+                    {formatStaffDisplayName(u.name, u.role, u.email)} (
+                    {u.role === "manager" ? "Müdür" : "Personel"})
+                  </option>
                 ))}
               </select>
             </div>
@@ -212,7 +216,12 @@ export default function LogsPage() {
               <div key={`mob-${log._id}`} className="p-4 space-y-2 bg-white">
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <span className="text-xs font-bold text-slate-800">
-                    {log.userId?.name || "Bilinmiyor"}
+                    {formatStaffDisplayName(
+                      log.userId?.name,
+                      log.userId?.role,
+                      log.userId?.email,
+                      "Bilinmiyor"
+                    )}
                   </span>
                   <span className="text-[11px] font-mono text-slate-500">
                     {format(new Date(log.createdAt), "dd.MM.yyyy HH:mm:ss")}
@@ -233,7 +242,9 @@ export default function LogsPage() {
                     {log.action}
                   </span>
                 </div>
-                <p className="text-xs text-slate-600 leading-relaxed">{log.details}</p>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  {replaceSuperAdminLabel(log.details)}
+                </p>
               </div>
             ))
           )}
@@ -265,7 +276,12 @@ export default function LogsPage() {
                       {format(new Date(log.createdAt), "dd.MM.yyyy HH:mm:ss")}
                     </td>
                     <td className="py-3 px-6 text-sm font-medium text-slate-800 border-t border-slate-100">
-                      {log.userId?.name || "Bilinmiyor"}
+                      {formatStaffDisplayName(
+                        log.userId?.name,
+                        log.userId?.role,
+                        log.userId?.email,
+                        "Bilinmiyor"
+                      )}
                     </td>
                     <td className="py-3 px-6 text-sm border-t border-slate-100">
                       <span className={`inline-flex items-center px-2 py-1 rounded text-xs font-medium ${
@@ -278,7 +294,7 @@ export default function LogsPage() {
                       </span>
                     </td>
                     <td className="py-3 px-6 text-sm text-slate-600 border-t border-slate-100">
-                      {log.details}
+                      {replaceSuperAdminLabel(log.details)}
                     </td>
                   </tr>
                 ))

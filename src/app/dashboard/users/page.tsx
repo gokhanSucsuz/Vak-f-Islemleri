@@ -341,7 +341,7 @@ export default function UsersPage() {
                   Mevcut Personeller ({filteredUsers.length})
                 </h2>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  Aktif şifreler veritabanında AES-256-GCM ile şifreli saklanır ve yalnızca Süper Admin&apos;e gösterilir.
+                  Aktif şifreler veritabanında AES-256-GCM ile şifreli saklanır ve yalnızca Gökhan SUÇSUZ&apos;a gösterilir.
                 </p>
               </div>
 

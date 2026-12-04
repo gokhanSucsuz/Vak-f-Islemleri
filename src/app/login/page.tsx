@@ -381,7 +381,7 @@ export default function LoginPage() {
                 </div>
                 <div>
                   <h4 className="text-xs font-bold uppercase tracking-wider text-white">
-                    Süper Admin Yönetim Paneli
+                    Gökhan SUÇSUZ Yönetim Paneli
                   </h4>
                   <p className="text-[11px] text-slate-400">
                     Personel hesapları, sayfa yetki tanımları ve sistem güvenlik yapılandırması

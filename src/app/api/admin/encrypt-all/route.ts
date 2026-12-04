@@ -21,7 +21,7 @@ export async function POST() {
     const session = await getServerSession(authOptions);
     const role = (session?.user as any)?.role;
     if (!session?.user || role !== "superadmin") {
-      return NextResponse.json({ error: "Bu işlem yalnızca Süper Admin yetkisiyle yapılabilir." }, { status: 403 });
+      return NextResponse.json({ error: "Bu işlem yalnızca Gökhan SUÇSUZ yetkisiyle yapılabilir." }, { status: 403 });
     }
 
     if (!isEncryptionEnabled()) {

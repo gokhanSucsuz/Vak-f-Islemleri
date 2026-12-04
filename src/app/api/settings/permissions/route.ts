@@ -15,7 +15,7 @@ export async function GET() {
     const session = await getServerSession(authOptions);
     if (!session || session.user.role !== "superadmin") {
       return NextResponse.json(
-        { error: "Bu işlemi sadece Süper Admin görüntüleyebilir." },
+        { error: "Bu işlemi sadece Gökhan SUÇSUZ görüntüleyebilir." },
         { status: 403 }
       );
     }
@@ -51,7 +51,7 @@ export async function POST(req: Request) {
     const session = await getServerSession(authOptions);
     if (!session || session.user.role !== "superadmin") {
       return NextResponse.json(
-        { error: "Bu işlemi sadece Süper Admin yapabilir." },
+        { error: "Bu işlemi sadece Gökhan SUÇSUZ yapabilir." },
         { status: 403 }
       );
     }

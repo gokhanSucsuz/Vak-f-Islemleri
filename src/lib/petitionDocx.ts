@@ -13,6 +13,11 @@ import {
   BorderStyle,
   Footer,
 } from "docx";
+import {
+  formatStaffDisplayName,
+  formatStaffDisplayTitle,
+  replaceSuperAdminLabel,
+} from "@/lib/staffIdentity";
 
 type RunStyle = {
   bold?: boolean;
@@ -372,12 +377,21 @@ function htmlToDocxChildren(html: string): Array<Paragraph | Table> {
 export async function downloadPetitionAsDocx(
   htmlContent: string,
   fileBaseName: string,
-  staffInfo?: { name?: string; title?: string }
+  staffInfo?: { name?: string; title?: string; role?: string; email?: string }
 ) {
-  const children = htmlToDocxChildren(htmlContent);
+  const children = htmlToDocxChildren(replaceSuperAdminLabel(htmlContent));
 
-  const staffName = staffInfo?.name?.trim() || "Personel";
-  const staffTitle = staffInfo?.title?.trim() || "Personel";
+  const staffName = formatStaffDisplayName(
+    staffInfo?.name,
+    staffInfo?.role,
+    staffInfo?.email
+  );
+  const staffTitle = formatStaffDisplayTitle(
+    staffInfo?.title,
+    staffInfo?.role,
+    staffName,
+    staffInfo?.email
+  );
   const noBorder = { style: BorderStyle.NONE, size: 0, color: "FFFFFF" };
   const footerCells = [
     new TableCell({

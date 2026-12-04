@@ -47,7 +47,7 @@ export async function POST(req: Request) {
     const session = await getServerSession(authOptions);
     if (!session || session.user.role !== "superadmin") {
       return NextResponse.json(
-        { error: "Sadece Süper Admin kullanıcı oluşturabilir" },
+        { error: "Sadece Gökhan SUÇSUZ kullanıcı oluşturabilir" },
         { status: 403 }
       );
     }
@@ -109,7 +109,7 @@ export async function PATCH(req: Request) {
     const session = await getServerSession(authOptions);
     if (!session || session.user.role !== "superadmin") {
       return NextResponse.json(
-        { error: "Bu işlemi yalnızca Süper Admin yapabilir." },
+        { error: "Bu işlemi yalnızca Gökhan SUÇSUZ yapabilir." },
         { status: 403 }
       );
     }
@@ -153,7 +153,7 @@ export async function PATCH(req: Request) {
         Log.create({
           userId: session.user.id,
           action: "Personel Bilgisi/Şifresi Güncellendi",
-          details: `${targetUser.name} (${targetUser.email}) bilgileri Süper Admin tarafından güncellendi.`,
+          details: `${targetUser.name} (${targetUser.email}) bilgileri Gökhan SUÇSUZ tarafından güncellendi.`,
         })
       )
       .catch(() => {});

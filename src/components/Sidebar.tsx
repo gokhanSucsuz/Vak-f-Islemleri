@@ -23,6 +23,10 @@ import {
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import clsx from "clsx";
+import {
+  formatStaffDisplayName,
+  formatStaffDisplayTitle,
+} from "@/lib/staffIdentity";
 
 interface NavItem {
   name: string;
@@ -97,7 +101,14 @@ export default function Sidebar() {
     { key: "admin", label: "Raporlama & Yönetim" },
   ];
 
-  const initials = (session?.user?.name || "Vİ")
+  const displayName = formatStaffDisplayName(
+    session?.user?.name,
+    userRole,
+    session?.user?.email,
+    "Kullanıcı"
+  );
+
+  const initials = (displayName || "Vİ")
     .split(/\s+/)
     .filter(Boolean)
     .slice(0, 2)
@@ -151,15 +162,20 @@ export default function Sidebar() {
             </div>
             <div className="min-w-0 flex-1">
               <p className="text-sm font-semibold text-slate-100 truncate">
-                {session?.user?.name || "Kullanıcı"}
+                {displayName}
               </p>
               <div className="mt-1 flex flex-wrap items-center gap-1">
                 <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold bg-blue-500/20 text-blue-200 border border-blue-400/25">
                   {userRole === "superadmin"
-                    ? "Süper Admin"
+                    ? formatStaffDisplayTitle(
+                        (session?.user as any)?.title,
+                        userRole,
+                        displayName,
+                        session?.user?.email
+                      )
                     : userRole === "manager"
                     ? "Müdür"
-                    : "Personel"}
+                    : (session?.user as any)?.title || "Personel"}
                 </span>
                 {session?.user?.isAuthorized &&
                   userRole !== "superadmin" &&

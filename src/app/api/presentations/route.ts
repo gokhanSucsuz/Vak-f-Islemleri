@@ -15,6 +15,7 @@ import {
   sanitizeSlideHtmlServer,
 } from "@/lib/presentationUtils";
 import { parseShieldedRequestJson, respondShieldedJson } from "@/lib/payloadShield";
+import { formatStaffDisplayName } from "@/lib/staffIdentity";
 
 function sanitizeIncomingSlides(rawSlides: ISlideData[]): ISlideData[] {
   const sanitized: ISlideData[] = rawSlides.slice(0, 60).map((s): ISlideData => {
@@ -128,7 +129,7 @@ export async function GET(req: NextRequest) {
 
       const matchedAll = lightAll.filter((r: any) => {
         const mTitle = (r.meetingId as any)?.title || "";
-        const cName = (r.createdBy as any)?.name || "";
+        const cName = formatStaffDisplayName((r.createdBy as any)?.name, undefined, undefined, "");
         return (
           turkishIncludes(r.summaryTitle || "", search) ||
           (r.searchCorpus ? turkishIncludes(r.searchCorpus, search) : false) ||
@@ -174,8 +175,19 @@ export async function GET(req: NextRequest) {
           photoBytes: r.photoBytes ?? 0,
           presentationBytes: r.presentationBytes ?? 0,
           firstPhoto: photoMap.get(String(r._id)) || "",
-          createdBy: r.createdBy,
-          lockedBy: isLockActive ? r.lockedBy : null,
+          createdBy: r.createdBy
+            ? {
+                ...(r.createdBy as any),
+                name: formatStaffDisplayName((r.createdBy as any)?.name),
+              }
+            : r.createdBy,
+          lockedBy:
+            isLockActive && r.lockedBy
+              ? {
+                  ...(r.lockedBy as any),
+                  name: formatStaffDisplayName((r.lockedBy as any)?.name),
+                }
+              : null,
           createdAt: r.createdAt,
           updatedAt: r.updatedAt,
         };
@@ -323,8 +335,19 @@ export async function GET(req: NextRequest) {
         photoBytes: legacy ? legacy.photoBytes : r.photoBytes ?? 0,
         presentationBytes: legacy ? legacy.presentationBytes : r.presentationBytes ?? 0,
         firstPhoto: legacy ? legacy.firstPhoto : r.firstPhoto || "",
-        createdBy: r.createdBy,
-        lockedBy: isLockActive ? r.lockedBy : null,
+        createdBy: r.createdBy
+          ? {
+              ...(r.createdBy as any),
+              name: formatStaffDisplayName((r.createdBy as any)?.name),
+            }
+          : r.createdBy,
+        lockedBy:
+          isLockActive && r.lockedBy
+            ? {
+                ...(r.lockedBy as any),
+                name: formatStaffDisplayName((r.lockedBy as any)?.name),
+              }
+            : null,
         createdAt: r.createdAt,
         updatedAt: r.updatedAt,
       };
@@ -531,7 +554,11 @@ export async function POST(req: NextRequest) {
         firstPhoto: stats.firstPhoto,
         createdBy: {
           _id: userId,
-          name: session.user.name || "Personel",
+          name: formatStaffDisplayName(
+            session.user.name,
+            (session.user as any)?.role,
+            session.user.email
+          ),
         },
         lockedBy: null,
         createdAt: createdCopy.createdAt,
@@ -648,7 +675,11 @@ export async function POST(req: NextRequest) {
       firstPhoto: stats.firstPhoto,
       createdBy: {
         _id: userId,
-        name: session.user.name || "Personel",
+        name: formatStaffDisplayName(
+          session.user.name,
+          (session.user as any)?.role,
+          session.user.email
+        ),
       },
       lockedBy: null,
       createdAt: created.createdAt,

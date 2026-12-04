@@ -19,10 +19,11 @@ export async function GET() {
     const hashedPassword = await bcrypt.hash("Admin123!", 10);
 
     const superadmin = new User({
-      name: "Süper Admin",
+      name: "Gökhan SUÇSUZ",
       email,
       password: hashedPassword,
       role: "superadmin",
+      title: "Sosyal Yardım ve İnceleme Görevlisi",
     });
 
     await superadmin.save();

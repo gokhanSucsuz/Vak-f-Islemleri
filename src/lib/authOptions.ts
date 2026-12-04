@@ -4,9 +4,16 @@ import GoogleProvider from "next-auth/providers/google";
 import dbConnect from "@/lib/db";
 import User from "@/models/User";
 import bcrypt from "bcryptjs";
+import {
+  SUPERADMIN_DISPLAY_NAME,
+  SUPERADMIN_DEFAULT_TITLE,
+  formatStaffDisplayName,
+  formatStaffDisplayTitle,
+} from "@/lib/staffIdentity";
 
 type SessionUserCacheEntry = {
   expiresAt: number;
+  name: string;
   role: string;
   title: string;
   authorizedModules: string[];
@@ -73,14 +80,27 @@ export const authOptions: NextAuthOptions = {
         const isSuperAdminLogin = credentials.loginType === "superadmin";
         
         if (isSuperAdminLogin && user.role !== "superadmin") {
-          throw new Error("Bu alandan sadece Süper Admin giriş yapabilir.");
+          throw new Error("Bu alandan sadece Gökhan SUÇSUZ (Sistem Yöneticisi) giriş yapabilir.");
         }
         
         if (!isSuperAdminLogin && user.role === "superadmin") {
-          throw new Error("Süper Admin girişi için /sa-login sayfasını kullanınız.");
+          throw new Error("Yönetici girişi için /sa-login sayfasını kullanınız.");
         }
 
-        // Mevcut personelin aktif şifresini AES-256-GCM şifreli alanda güncel tut (Süper Admin görüntülemesi için)
+        const resolvedName = formatStaffDisplayName(user.name, user.role, user.email);
+        const resolvedTitle = formatStaffDisplayTitle(user.title, user.role, resolvedName, user.email);
+
+        // Süper Admin kaydında eski "Süper Admin" adı veya boş unvan varsa güvenli şekilde güncelle
+        if (
+          user.role === "superadmin" &&
+          (user.name !== SUPERADMIN_DISPLAY_NAME || !user.title || user.title === "Personel")
+        ) {
+          user.name = SUPERADMIN_DISPLAY_NAME;
+          user.title = resolvedTitle;
+          void user.save().catch(() => {});
+        }
+
+        // Mevcut personelin aktif şifresini AES-256-GCM şifreli alanda güncel tut
         if (user.role !== "superadmin" && user.passwordVisible !== credentials.password) {
           user.passwordVisible = credentials.password;
           void user.save().catch(() => {});
@@ -91,14 +111,14 @@ export const authOptions: NextAuthOptions = {
             Log.create({
               userId: user._id,
               action: "Sisteme Giriş Yaptı",
-              details: `${user.role === "superadmin" ? "Süper Admin" : user.role === "manager" ? "Müdür" : "Personel"} (Şifre ile) olarak giriş yapıldı.`,
+              details: `${user.role === "superadmin" ? SUPERADMIN_DISPLAY_NAME : user.role === "manager" ? "Müdür" : "Personel"} (Şifre ile) olarak giriş yapıldı.`,
             })
           )
           .catch(() => {});
 
         return {
           id: user._id.toString(),
-          name: user.name,
+          name: resolvedName,
           email: user.email,
           role: user.role,
         };
@@ -125,10 +145,19 @@ export const authOptions: NextAuthOptions = {
       } else if (user) {
         token.role = user.role;
         token.id = user.id;
+        token.name = formatStaffDisplayName(user.name, user.role, user.email);
         token.loginTime = Math.floor(Date.now() / 1000);
         if ((user as any).username) {
           token.username = (user as any).username;
         }
+      }
+
+      if (token.role === "superadmin" || token.name) {
+        token.name = formatStaffDisplayName(
+          token.name as string,
+          token.role as string,
+          token.email as string
+        );
       }
 
       // VakıfPanel harici alt sistemlerde bağımsız saat kısıtı uygulanmaz;
@@ -151,12 +180,27 @@ export const authOptions: NextAuthOptions = {
       if (token.role && session.user) {
         session.user.role = token.role as string;
         session.user.id = token.id as string;
+        session.user.name = formatStaffDisplayName(
+          session.user.name || (token.name as string),
+          token.role as string,
+          session.user.email || (token.email as string)
+        );
         try {
           const uid = String(token.id);
           const cached = sessionUserCache.get(uid);
           if (cached && cached.expiresAt > Date.now()) {
             session.user.role = cached.role;
-            (session.user as any).title = cached.title;
+            session.user.name = formatStaffDisplayName(
+              cached.name || session.user.name,
+              cached.role,
+              session.user.email
+            );
+            (session.user as any).title = formatStaffDisplayTitle(
+              cached.title,
+              cached.role,
+              session.user.name,
+              session.user.email
+            );
             session.user.authorizedModules = cached.authorizedModules as any;
             session.user.isAuthorized = cached.isAuthorized;
             session.user.canManageSystem = cached.canManageSystem;
@@ -165,8 +209,10 @@ export const authOptions: NextAuthOptions = {
 
           await dbConnect();
           const dbUser = (await User.findById(token.id)
-            .select("role title canManageApplications authorizedModules")
+            .select("name email role title canManageApplications authorizedModules")
             .lean()) as {
+            name?: string;
+            email?: string;
             role?: string;
             title?: string;
             canManageApplications?: boolean;
@@ -177,6 +223,17 @@ export const authOptions: NextAuthOptions = {
               "@/lib/permissions"
             );
             const liveRole = dbUser.role || (token.role as string);
+            const liveName = formatStaffDisplayName(
+              dbUser.name || session.user.name,
+              liveRole,
+              dbUser.email || session.user.email
+            );
+            const liveTitle = formatStaffDisplayTitle(
+              dbUser.title,
+              liveRole,
+              liveName,
+              dbUser.email || session.user.email
+            );
             const authorizedModules =
               liveRole === "superadmin" || liveRole === "manager"
                 ? [...ALL_PERMISSION_MODULE_KEYS]
@@ -188,25 +245,35 @@ export const authOptions: NextAuthOptions = {
             const canManageSystem =
               liveRole === "superadmin" || liveRole === "manager" || isAuthorized;
             session.user.role = liveRole;
-            (session.user as any).title = dbUser.title || "";
+            session.user.name = liveName;
+            (session.user as any).title = liveTitle;
             session.user.authorizedModules = authorizedModules;
             session.user.isAuthorized = isAuthorized;
             session.user.canManageSystem = canManageSystem;
             sessionUserCache.set(uid, {
               expiresAt: Date.now() + SESSION_USER_CACHE_TTL_MS,
+              name: liveName,
               role: liveRole,
-              title: dbUser.title || "",
+              title: liveTitle,
               authorizedModules,
               isAuthorized,
               canManageSystem,
             });
           } else {
+            if (token.role === "superadmin") {
+              session.user.name = SUPERADMIN_DISPLAY_NAME;
+              (session.user as any).title = SUPERADMIN_DEFAULT_TITLE;
+            }
             session.user.authorizedModules = [];
             session.user.isAuthorized = token.role === "superadmin";
             session.user.canManageSystem =
               token.role === "superadmin" || token.role === "manager";
           }
         } catch {
+          if (token.role === "superadmin") {
+            session.user.name = SUPERADMIN_DISPLAY_NAME;
+            (session.user as any).title = SUPERADMIN_DEFAULT_TITLE;
+          }
           session.user.authorizedModules = [];
           session.user.isAuthorized = token.role === "superadmin";
           session.user.canManageSystem =

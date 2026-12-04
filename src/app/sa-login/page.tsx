@@ -51,7 +51,7 @@ export default function SuperAdminLoginPage() {
       if (res?.error) {
         toast.error(res.error);
       } else {
-        toast.success("Süper Admin girişi başarılı, yönlendiriliyorsunuz...");
+        toast.success("Gökhan SUÇSUZ girişi başarılı, yönlendiriliyorsunuz...");
         router.push("/dashboard");
         router.refresh();
       }
@@ -99,7 +99,7 @@ export default function SuperAdminLoginPage() {
               <div className="pt-4 border-t border-slate-800/90 space-y-2.5">
                 <div className="inline-flex items-center gap-1.5 bg-amber-400/10 border border-amber-400/30 text-amber-300 text-[10px] font-bold uppercase px-2.5 py-1 rounded-md tracking-wider">
                   <Landmark className="w-3.5 h-3.5 text-amber-400" />
-                  <span>Vakıf İşlemleri • Süper Admin Portalı</span>
+                  <span>Vakıf İşlemleri • Gökhan SUÇSUZ Yönetim Portalı</span>
                 </div>
                 <p className="text-xs text-slate-300 leading-relaxed font-medium">
                   Personel hesaplarının tanımlanması, modül bazlı erişim yetkilerinin yönetimi, sistem denetim kayıtları ve şablon yapılandırması için yüksek yetkili yönetim alanı.
@@ -144,7 +144,7 @@ export default function SuperAdminLoginPage() {
               <div className="flex items-center justify-between border-b border-slate-200 pb-4 mb-5">
                 <div>
                   <h2 className="text-base sm:text-lg font-bold text-slate-900 uppercase tracking-tight">
-                    Süper Admin Girişi
+                    Gökhan SUÇSUZ • Yönetici Girişi
                   </h2>
                   <p className="text-xs text-slate-500 font-medium mt-0.5">
                     Yüksek yetkili sistem yönetimi için yönetici bilgilerinizi doğrulayın.
@@ -167,7 +167,7 @@ export default function SuperAdminLoginPage() {
                         Sistem Yöneticisi Doğrulaması
                       </h3>
                       <span className="text-[10px] font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded uppercase">
-                        Süper Admin
+                        Gökhan SUÇSUZ
                       </span>
                     </div>
                     <p className="text-xs text-slate-600 leading-relaxed">
@@ -182,7 +182,7 @@ export default function SuperAdminLoginPage() {
                       className="block text-[11px] font-bold uppercase tracking-wider text-slate-700 mb-1.5"
                       htmlFor="sa-email"
                     >
-                      Süper Admin E-posta
+                      Yönetici E-posta
                     </label>
                     <div className="relative">
                       <Mail
@@ -258,7 +258,7 @@ export default function SuperAdminLoginPage() {
                     ) : (
                       <>
                         <ShieldCheck className="w-4 h-4" />
-                        <span>Süper Admin Olarak Giriş Yap</span>
+                        <span>Gökhan SUÇSUZ Olarak Giriş Yap</span>
                         <ArrowRight className="w-4 h-4 ml-auto" />
                       </>
                     )}

@@ -14,6 +14,7 @@ import {
   User,
   Layers,
 } from "lucide-react";
+import { formatStaffDisplayName } from "@/lib/staffIdentity";
 
 export interface ClosedMeetingOption {
   _id: string;
@@ -274,7 +275,7 @@ export default function ImportFromClosedMeetingModal({
                         <div className="flex items-center gap-2 mt-1.5 flex-wrap text-[11px] text-slate-500">
                           <span className="font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded-md flex items-center gap-1">
                             <User className="w-3 h-3" />
-                            {item.createdBy?.name || "Personel"}
+                            {formatStaffDisplayName(item.createdBy?.name)}
                           </span>
                           <span className="flex items-center gap-1 text-slate-400">
                             <Calendar className="w-3 h-3" />

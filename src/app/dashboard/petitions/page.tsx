@@ -39,6 +39,11 @@ import {
   AlertCircle,
 } from "lucide-react";
 import ModernConfirmDialog, { DialogType } from "@/components/ModernConfirmDialog";
+import {
+  formatStaffDisplayName,
+  formatStaffDisplayTitle,
+  replaceSuperAdminLabel,
+} from "@/lib/staffIdentity";
 
 interface TemplateInfo {
   _id: string;
@@ -518,7 +523,7 @@ export default function PetitionsPage() {
     ).padStart(2, "0")}.${d.getFullYear()}`;
     const dateSpan = `<span data-petition-date="true">${dateStr}</span>`;
 
-    let html = rawHtml
+    let html = replaceSuperAdminLabel(rawHtml)
       .replace(
         /\(\s*(?:<[^>]+>\s*)*tar[iİıI]h(?:\s*<[^>]+>)*\s*\)|\[\s*(?:<[^>]+>\s*)*tar[iİıI]h(?:\s*<[^>]+>)*\s*\]|\{\{\s*(?:<[^>]+>\s*)*tar[iİıI]h(?:\s*<[^>]+>)*\s*\}\}/gi,
         dateSpan
@@ -639,9 +644,19 @@ export default function PetitionsPage() {
     setCitizenName("");
     setTcNo("");
     setSubject("");
+    const currentStaffName = formatStaffDisplayName(
+      session?.user?.name,
+      userRole,
+      session?.user?.email
+    );
     setEditorStaffInfo({
-      name: session?.user?.name || "Personel",
-      title: (session?.user as any)?.title || "Personel",
+      name: currentStaffName,
+      title: formatStaffDisplayTitle(
+        (session?.user as any)?.title,
+        userRole,
+        currentStaffName,
+        session?.user?.email
+      ),
     });
     setEditorInitialHtml(filledHtml);
     setEditorMode(true);
@@ -690,9 +705,19 @@ export default function PetitionsPage() {
         setCitizenName(full.citizenName);
         setTcNo(full.tcNo);
         setSubject(full.subject || "");
+        const resolvedEditName = formatStaffDisplayName(
+          full.createdBy?.name || session?.user?.name,
+          full.createdBy ? undefined : userRole,
+          full.createdBy?.email || session?.user?.email
+        );
         setEditorStaffInfo({
-          name: full.createdBy?.name || session?.user?.name || "Personel",
-          title: full.createdBy?.title || "Personel",
+          name: resolvedEditName,
+          title: formatStaffDisplayTitle(
+            full.createdBy?.title || (session?.user as any)?.title,
+            full.createdBy ? undefined : userRole,
+            resolvedEditName,
+            full.createdBy?.email || session?.user?.email
+          ),
         });
         setEditorInitialHtml(
           applyPetitionDateToHtml(full.htmlContent || "<p></p>", savedDate, false)
@@ -705,9 +730,19 @@ export default function PetitionsPage() {
         setCitizenName("");
         setTcNo("");
         setSubject(full.subject || "");
+        const resolvedTplName = formatStaffDisplayName(
+          session?.user?.name,
+          userRole,
+          session?.user?.email
+        );
         setEditorStaffInfo({
-          name: session?.user?.name || "Personel",
-          title: (session?.user as any)?.title || "Personel",
+          name: resolvedTplName,
+          title: formatStaffDisplayTitle(
+            (session?.user as any)?.title,
+            userRole,
+            resolvedTplName,
+            session?.user?.email
+          ),
         });
         setEditorInitialHtml(
           normalizePetitionTableHtml(
@@ -1323,8 +1358,22 @@ export default function PetitionsPage() {
                 <p>e-Posta: edirnesydv@gmail.com</p>
               </div>
               <div className="space-y-0.5 text-left min-w-[200px]">
-                <p>Bilgi için: {editorStaffInfo.name || session?.user?.name || "Personel"}</p>
-                <p>{editorStaffInfo.title || (session?.user as any)?.title || "Personel"}</p>
+                <p>
+                  Bilgi için:{" "}
+                  {formatStaffDisplayName(
+                    editorStaffInfo.name || session?.user?.name,
+                    userRole,
+                    session?.user?.email
+                  )}
+                </p>
+                <p>
+                  {formatStaffDisplayTitle(
+                    editorStaffInfo.title || (session?.user as any)?.title,
+                    userRole,
+                    editorStaffInfo.name || session?.user?.name,
+                    session?.user?.email
+                  )}
+                </p>
                 <p>Telefon No: 0 (284) 2120957</p>
               </div>
             </div>
@@ -1646,7 +1695,14 @@ export default function PetitionsPage() {
                   )}
 
                   <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500">
-                    <span>{rec.createdBy?.name || "-"}</span>
+                    <span>
+                      {formatStaffDisplayName(
+                        rec.createdBy?.name,
+                        undefined,
+                        rec.createdBy?.email,
+                        "-"
+                      )}
+                    </span>
                     <span className="font-mono">
                       {new Date(rec.createdAt).toLocaleDateString("tr-TR")}
                     </span>
@@ -1795,7 +1851,14 @@ export default function PetitionsPage() {
                       <td className="py-3 px-3 align-middle min-w-0 overflow-hidden">
                         <div className="flex items-center gap-1.5 min-w-0 text-xs font-semibold text-slate-700">
                           <UserIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-                          <span className="truncate">{rec.createdBy?.name || "-"}</span>
+                          <span className="truncate">
+                            {formatStaffDisplayName(
+                              rec.createdBy?.name,
+                              undefined,
+                              rec.createdBy?.email,
+                              "-"
+                            )}
+                          </span>
                         </div>
                       </td>
 
@@ -2043,8 +2106,14 @@ export default function PetitionsPage() {
                   </span>
                 </div>
                 <p className="text-xs text-slate-500 font-mono">
-                  TC: {previewPetition.tcNo} • Alan: {previewPetition.createdBy?.name || "-"} •{" "}
-                  {new Date(previewPetition.createdAt).toLocaleDateString("tr-TR")}
+                  TC: {previewPetition.tcNo} • Alan:{" "}
+                  {formatStaffDisplayName(
+                    previewPetition.createdBy?.name,
+                    undefined,
+                    previewPetition.createdBy?.email,
+                    "-"
+                  )}{" "}
+                  • {new Date(previewPetition.createdAt).toLocaleDateString("tr-TR")}
                 </p>
               </div>
 
@@ -2059,9 +2128,19 @@ export default function PetitionsPage() {
                     setCitizenName("");
                     setTcNo("");
                     setSubject(rec.subject || "");
+                    const resolvedName = formatStaffDisplayName(
+                      session?.user?.name,
+                      userRole,
+                      session?.user?.email
+                    );
                     setEditorStaffInfo({
-                      name: session?.user?.name || "Personel",
-                      title: (session?.user as any)?.title || "Personel",
+                      name: resolvedName,
+                      title: formatStaffDisplayTitle(
+                        (session?.user as any)?.title,
+                        userRole,
+                        resolvedName,
+                        session?.user?.email
+                      ),
                     });
                     setEditorInitialHtml(
                       normalizePetitionTableHtml(
@@ -2098,12 +2177,22 @@ export default function PetitionsPage() {
                   type="button"
                   onClick={async () => {
                     const { downloadPetitionAsDocx } = await import("@/lib/petitionDocx");
+                    const staffName = formatStaffDisplayName(
+                      previewPetition.createdBy?.name,
+                      undefined,
+                      previewPetition.createdBy?.email
+                    );
                     await downloadPetitionAsDocx(
                       previewPetition.htmlContent,
                       `${previewPetition.citizenName}_${previewPetition.petitionType}_Dilekce`,
                       {
-                        name: previewPetition.createdBy?.name || "Personel",
-                        title: previewPetition.createdBy?.title || "Personel",
+                        name: staffName,
+                        title: formatStaffDisplayTitle(
+                          previewPetition.createdBy?.title,
+                          undefined,
+                          staffName,
+                          previewPetition.createdBy?.email
+                        ),
                       }
                     );
                     toast.success("Word (.docx) dosyası indirildi.");
@@ -2182,8 +2271,22 @@ export default function PetitionsPage() {
                     <p>e-Posta: edirnesydv@gmail.com</p>
                   </div>
                   <div className="space-y-0.5 text-left min-w-[200px]">
-                    <p>Bilgi için: {previewPetition.createdBy?.name || "Personel"}</p>
-                    <p>{previewPetition.createdBy?.title || "Personel"}</p>
+                    <p>
+                      Bilgi için:{" "}
+                      {formatStaffDisplayName(
+                        previewPetition.createdBy?.name,
+                        undefined,
+                        previewPetition.createdBy?.email
+                      )}
+                    </p>
+                    <p>
+                      {formatStaffDisplayTitle(
+                        previewPetition.createdBy?.title,
+                        undefined,
+                        previewPetition.createdBy?.name,
+                        previewPetition.createdBy?.email
+                      )}
+                    </p>
                     <p>Telefon No: 0 (284) 2120957</p>
                   </div>
                 </div>

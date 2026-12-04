@@ -36,6 +36,7 @@ import { turkishIncludes, extractTC, exportToExcel } from "@/lib/turkish";
 import { toLocalDateInputValue, toLocalDayStartISO, toLocalDayEndISO } from "@/lib/date";
 import { registerTurkishFont } from "@/lib/pdfFont";
 import PaginationControls from "@/components/PaginationControls";
+import { formatStaffDisplayName } from "@/lib/staffIdentity";
 
 type ReportTab = "transactions" | "petitions" | "presentations" | "babyFood" | "inKindAid";
 
@@ -505,7 +506,7 @@ export default function ReportsPage() {
   const petitionStaffStats = useMemo(() => {
     const map: Record<string, { name: string; total: number; detayli: number; matbu: number }> = {};
     filteredPetitions.forEach((p) => {
-      const name = p.createdBy?.name || "Bilinmiyor";
+      const name = formatStaffDisplayName(p.createdBy?.name, undefined, undefined, "Bilinmiyor");
       if (!map[name]) map[name] = { name, total: 0, detayli: 0, matbu: 0 };
       map[name].total++;
       if (p.petitionType === "matbu") map[name].matbu++;
@@ -517,7 +518,7 @@ export default function ReportsPage() {
   const presentationStaffStats = useMemo(() => {
     const map: Record<string, { name: string; count: number; slides: number; photos: number }> = {};
     filteredPresentations.forEach((p) => {
-      const name = p.createdBy?.name || "Bilinmiyor";
+      const name = formatStaffDisplayName(p.createdBy?.name, undefined, undefined, "Bilinmiyor");
       if (!map[name]) map[name] = { name, count: 0, slides: 0, photos: 0 };
       map[name].count++;
       map[name].slides += p.slideCount || 0;
@@ -561,7 +562,7 @@ export default function ReportsPage() {
     const exportData = filteredTransactions.map((t, idx) => ({
       "Sıra": idx + 1,
       "Tarih": format(new Date(t.createdAt), "dd.MM.yyyy HH:mm"),
-      "Personel": t.userId?.name || "-",
+      "Personel": formatStaffDisplayName(t.userId?.name, undefined, undefined, "-"),
       "Vatandaş Bilgisi": t.citizenInfo,
       "Yardım Türü": t.helpType?.name || "Belirtilmemiş",
     }));
@@ -586,7 +587,7 @@ export default function ReportsPage() {
         "Bebek Adı": r.babyName,
         "Teslim Edilen Mamalar": itemsDetail,
         "Toplam Adet": totalQty,
-        "Personel": r.createdBy?.name || "Bilinmiyor",
+        "Personel": formatStaffDisplayName(r.createdBy?.name, undefined, undefined, "Bilinmiyor"),
       };
     });
     exportToExcel(exportData, `Bebek_Mamasi_Raporu_${toLocalDateInputValue()}`, "Bebek Maması");
@@ -612,7 +613,7 @@ export default function ReportsPage() {
         "Ayni Yardımlar": itemsDetail,
         "Toplam Miktar": totalQty,
         "Not": r.notes || "-",
-        "Personel": r.createdBy?.name || "Bilinmiyor",
+        "Personel": formatStaffDisplayName(r.createdBy?.name, undefined, undefined, "Bilinmiyor"),
       };
     });
     exportToExcel(exportData, `Ayni_Yardim_Raporu_${toLocalDateInputValue()}`, "Ayni Yardım");
@@ -627,7 +628,7 @@ export default function ReportsPage() {
       "Vatandaş Adı Soyadı": p.citizenName,
       "T.C. Kimlik No": p.tcNo || "-",
       "Konu": p.subject || "-",
-      "Hazırlayan Personel": p.createdBy?.name || "Bilinmiyor",
+      "Hazırlayan Personel": formatStaffDisplayName(p.createdBy?.name, undefined, undefined, "Bilinmiyor"),
     }));
     exportToExcel(exportData, `Dilekce_Istatistik_Raporu_${toLocalDateInputValue()}`, "Dilekçeler");
     toast.success("Dilekçe İstatistik raporu Türkçe karakter uyumlu Excel olarak indirildi.");
@@ -641,7 +642,7 @@ export default function ReportsPage() {
       "Sunu Başlığı": p.summaryTitle || "-",
       "Slayt Sayısı": p.slideCount || 0,
       "Fotoğraf Sayısı": p.totalPhotos || 0,
-      "Hazırlayan Personel": p.createdBy?.name || "Bilinmiyor",
+      "Hazırlayan Personel": formatStaffDisplayName(p.createdBy?.name, undefined, undefined, "Bilinmiyor"),
     }));
     exportToExcel(exportData, `Sunu_Istatistik_Raporu_${toLocalDateInputValue()}`, "Sunular");
     toast.success("Sunu İstatistik raporu Türkçe karakter uyumlu Excel olarak indirildi.");
@@ -672,9 +673,11 @@ export default function ReportsPage() {
       doc.text(titleMap[activeTab], 148.5, 21, { align: "center" });
       doc.setFontSize(9);
       doc.text(
-        `Rapor Tarihi: ${format(new Date(), "dd.MM.yyyy HH:mm")}   |   Düzenleyen: ${
-          session?.user?.name || "Personel"
-        }`,
+        `Rapor Tarihi: ${format(new Date(), "dd.MM.yyyy HH:mm")}   |   Düzenleyen: ${formatStaffDisplayName(
+          session?.user?.name,
+          userRole,
+          session?.user?.email
+        )}`,
         14,
         28
       );
@@ -687,7 +690,7 @@ export default function ReportsPage() {
         body = filteredTransactions.map((t, i) => [
           i + 1,
           format(new Date(t.createdAt), "dd.MM.yyyy HH:mm"),
-          t.userId?.name || "-",
+          formatStaffDisplayName(t.userId?.name, undefined, undefined, "-"),
           t.citizenInfo || "-",
           t.helpType?.name || "-",
         ]);
@@ -700,7 +703,7 @@ export default function ReportsPage() {
           p.citizenName || "-",
           p.tcNo || "-",
           p.subject || "-",
-          p.createdBy?.name || "-",
+          formatStaffDisplayName(p.createdBy?.name, undefined, undefined, "-"),
         ]);
       } else if (activeTab === "presentations") {
         head = [["Sıra", "Tarih", "Toplantı", "Sunu Başlığı", "Slayt", "Fotoğraf", "Personel"]];
@@ -711,7 +714,7 @@ export default function ReportsPage() {
           p.summaryTitle || "-",
           p.slideCount || 0,
           p.totalPhotos || 0,
-          p.createdBy?.name || "-",
+          formatStaffDisplayName(p.createdBy?.name, undefined, undefined, "-"),
         ]);
       } else if (activeTab === "babyFood") {
         head = [["Sıra", "Tarih", "Anne / T.C.", "Teslim Alan", "Bebek Adı", "Mamalar", "Personel"]];
@@ -722,7 +725,7 @@ export default function ReportsPage() {
           r.receiver || "Kendisi",
           r.babyName || "-",
           (r.items || []).map((it: any) => `${it.quantity}x ${it.brand} ${it.foodName}`).join(", "),
-          r.createdBy?.name || "-",
+          formatStaffDisplayName(r.createdBy?.name, undefined, undefined, "-"),
         ]);
       } else {
         head = [["Sıra", "Tarih", "Vatandaş / T.C.", "Teslim Alan", "Yardımlar", "Not", "Personel"]];
@@ -733,7 +736,7 @@ export default function ReportsPage() {
           r.receiver || "Kendisi",
           (r.items || []).map((it: any) => `${it.quantity} ${it.unit} ${it.aidType}`).join(", "),
           r.notes || "-",
-          r.createdBy?.name || "-",
+          formatStaffDisplayName(r.createdBy?.name, undefined, undefined, "-"),
         ]);
       }
 
@@ -776,7 +779,7 @@ export default function ReportsPage() {
     return (
       <div className="flex items-center justify-center h-[60vh]">
         <div className="text-center text-slate-500 text-sm">
-          Bu bölüme yalnızca Süper Admin veya Yetkili Personel erişebilir.
+          Bu bölüme yalnızca Gökhan SUÇSUZ veya Yetkili Personel erişebilir.
         </div>
       </div>
     );
@@ -1091,7 +1094,9 @@ export default function ReportsPage() {
                           {format(new Date(t.createdAt), "dd/MM/yyyy HH:mm")}
                         </td>
                         {session?.user?.role !== "personnel" && (
-                          <td className="py-3 px-4 font-medium text-slate-800">{t.userId?.name}</td>
+                          <td className="py-3 px-4 font-medium text-slate-800">
+                            {formatStaffDisplayName(t.userId?.name, undefined, undefined, "-")}
+                          </td>
                         )}
                         <td className="py-3 px-4 text-slate-800 font-medium">{t.citizenInfo}</td>
                         <td className="py-3 px-4">
@@ -1300,7 +1305,7 @@ export default function ReportsPage() {
                         <td className="py-3 px-4 font-mono text-xs text-slate-600">{p.tcNo || "-"}</td>
                         <td className="py-3 px-4 text-slate-600">{p.subject || "-"}</td>
                         <td className="py-3 px-4 font-medium text-slate-700">
-                          {p.createdBy?.name || "Bilinmiyor"}
+                          {formatStaffDisplayName(p.createdBy?.name, undefined, undefined, "Bilinmiyor")}
                         </td>
                       </tr>
                     ))}
@@ -1488,7 +1493,7 @@ export default function ReportsPage() {
                           {p.totalPhotos || 0}
                         </td>
                         <td className="py-3 px-4 font-medium text-slate-700">
-                          {p.createdBy?.name || "Bilinmiyor"}
+                          {formatStaffDisplayName(p.createdBy?.name, undefined, undefined, "Bilinmiyor")}
                         </td>
                       </tr>
                     ))}
@@ -1756,7 +1761,7 @@ export default function ReportsPage() {
                           </td>
                           <td className="py-3 px-4 text-slate-700">
                             <span className="inline-block px-2 py-0.5 text-xs bg-slate-100 rounded-full font-medium">
-                              {r.createdBy?.name || "Bilinmiyor"}
+                              {formatStaffDisplayName(r.createdBy?.name, undefined, undefined, "Bilinmiyor")}
                             </span>
                           </td>
                         </tr>
@@ -2032,7 +2037,7 @@ export default function ReportsPage() {
                           <td className="py-3 px-4 text-xs text-slate-500 italic">{r.notes || "-"}</td>
                           <td className="py-3 px-4 text-slate-700">
                             <span className="inline-block px-2 py-0.5 text-xs bg-slate-100 rounded-full font-medium">
-                              {r.createdBy?.name || "Bilinmiyor"}
+                              {formatStaffDisplayName(r.createdBy?.name, undefined, undefined, "Bilinmiyor")}
                             </span>
                           </td>
                         </tr>

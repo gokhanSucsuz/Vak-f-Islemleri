@@ -14,6 +14,7 @@ import {
   pruneOldMeetingArchives,
 } from "@/lib/presentationUtils";
 import { respondShieldedJson } from "@/lib/payloadShield";
+import { formatStaffDisplayName } from "@/lib/staffIdentity";
 
 export async function GET(
   req: NextRequest,
@@ -160,7 +161,9 @@ export async function GET(
     // Hangi kayıtların tam slayt verisi hemen açılacak?
     const matchingForFast = filterAuthor
       ? orderedMetaDocs.filter(
-          (d) => ((d.createdBy as any)?.name || "Personel") === filterAuthor
+          (d) =>
+            formatStaffDisplayName((d.createdBy as any)?.name) ===
+            formatStaffDisplayName(filterAuthor)
         )
       : orderedMetaDocs;
 
@@ -204,7 +207,7 @@ export async function GET(
 
     const orderedPresentations: RecordGroup[] = orderedMetaDocs.map((pres) => {
       const pid = String(pres._id);
-      const authorName = (pres.createdBy as any)?.name || "Personel";
+      const authorName = formatStaffDisplayName((pres.createdBy as any)?.name);
       const loadedSlides = slidesById.get(pid);
 
       if (loadedSlides) {
@@ -419,7 +422,7 @@ export async function PATCH(
         return NextResponse.json(
           {
             error:
-              "Tam ekran sunum slayt geçiş efektini değiştirme yetkisi yalnızca Süper Admin ve Müdür'e aittir.",
+              "Tam ekran sunum slayt geçiş efektini değiştirme yetkisi yalnızca Gökhan SUÇSUZ ve Müdür'e aittir.",
           },
           { status: 403 }
         );
@@ -457,7 +460,7 @@ export async function PATCH(
     if (action === "setAuthorizedUser") {
       if (!perms.isManager) {
         return NextResponse.json(
-          { error: "Yetkili personel belirleme işlemi yalnızca Süper Admin ve Müdür'e aittir." },
+          { error: "Yetkili personel belirleme işlemi yalnızca Gökhan SUÇSUZ ve Müdür'e aittir." },
           { status: 403 }
         );
       }
@@ -513,7 +516,7 @@ export async function PATCH(
         return NextResponse.json(
           {
             error:
-              "Fotoğraflara toplu çerçeve ekleme ve değiştirme yetkisi yalnızca Süper Admin ve Müdür'e aittir.",
+              "Fotoğraflara toplu çerçeve ekleme ve değiştirme yetkisi yalnızca Gökhan SUÇSUZ ve Müdür'e aittir.",
           },
           { status: 403 }
         );

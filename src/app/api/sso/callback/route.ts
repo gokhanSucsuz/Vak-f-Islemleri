@@ -6,6 +6,12 @@ import dbConnect from "@/lib/db";
 import User from "@/models/User";
 import { invalidateUserSessionCache } from "@/lib/authOptions";
 import { verifyPanelJwt, signGateCookie } from "@/lib/ssoGate";
+import {
+  SUPERADMIN_DISPLAY_NAME,
+  SUPERADMIN_DEFAULT_TITLE,
+  formatStaffDisplayName,
+  formatStaffDisplayTitle,
+} from "@/lib/staffIdentity";
 
 function getPublicOrigin(req: Request, url: URL): string {
   if (process.env.NEXTAUTH_URL) {
@@ -54,7 +60,8 @@ export async function GET(req: Request) {
 
   const email = (payload.email || payload.sub || "edirnesydv@gmail.com").toLowerCase();
   const mappedRole = mapPanelRoleToVakifRole(payload.userRole, payload.role);
-  const fullName = (payload.name || username).trim();
+  const rawFullName = (payload.name || username).trim();
+  const fullName = formatStaffDisplayName(rawFullName, mappedRole, email);
 
   const { cookieValue, maxAge } = await signGateCookie(
     {
@@ -110,12 +117,28 @@ export async function GET(req: Request) {
       email: username,
       password: hashedPassword,
       role: mappedRole,
+      title: mappedRole === "superadmin" ? SUPERADMIN_DEFAULT_TITLE : "",
     });
-  } else if (user.role !== mappedRole) {
-    user.role = mappedRole;
-    await user.save();
-    invalidateUserSessionCache(user._id.toString());
   } else {
+    let changed = false;
+    if (user.role !== mappedRole) {
+      user.role = mappedRole;
+      changed = true;
+    }
+    if (mappedRole === "superadmin") {
+      if (user.name !== SUPERADMIN_DISPLAY_NAME) {
+        user.name = SUPERADMIN_DISPLAY_NAME;
+        changed = true;
+      }
+      const normalizedTitle = formatStaffDisplayTitle(user.title, mappedRole, user.name, user.email);
+      if (user.title !== normalizedTitle) {
+        user.title = normalizedTitle;
+        changed = true;
+      }
+    }
+    if (changed) {
+      await user.save();
+    }
     invalidateUserSessionCache(user._id.toString());
   }
 
@@ -124,7 +147,7 @@ export async function GET(req: Request) {
       Log.create({
         userId: user._id,
         action: "VakıfPanel SSO Girişi",
-        details: `${fullName} (@${username}) VakıfPanel üzerinden "${mappedRole === "superadmin" ? "Süper Admin" : mappedRole === "manager" ? "Müdür" : "Personel"}" yetkisiyle doğrudan bağlandı.`,
+        details: `${fullName} (@${username}) VakıfPanel üzerinden "${mappedRole === "superadmin" ? SUPERADMIN_DISPLAY_NAME : mappedRole === "manager" ? "Müdür" : "Personel"}" yetkisiyle doğrudan bağlandı.`,
       })
     )
     .catch(() => {});
@@ -135,7 +158,7 @@ export async function GET(req: Request) {
     token: {
       id: user._id.toString(),
       sub: user._id.toString(),
-      name: user.name || fullName,
+      name: formatStaffDisplayName(user.name || fullName, mappedRole, user.email),
       email: user.email,
       role: mappedRole,
       username,

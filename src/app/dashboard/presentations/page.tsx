@@ -54,6 +54,7 @@ import PaginationControls from "@/components/PaginationControls";
 import PhotoCropModal from "@/components/PhotoCropModal";
 import ImportFromClosedMeetingModal from "@/components/ImportFromClosedMeetingModal";
 import ProtectedCanvasImage from "@/components/ProtectedCanvasImage";
+import { formatStaffDisplayName } from "@/lib/staffIdentity";
 import {
   SlideItem,
   PresentationTemplateClient,
@@ -1650,7 +1651,7 @@ const SlideMiniThumbnail = memo(
           </div>
           {authorName && (
             <div className="text-[10px] text-slate-500 truncate leading-tight mt-0.5">
-              {authorName}
+              {formatStaffDisplayName(authorName)}
             </div>
           )}
         </div>
@@ -2976,7 +2977,7 @@ export default function PresentationsPage() {
         setPreviewRecord({
           item,
           title: item.summaryTitle,
-          authorName: item.createdBy?.name || "Personel",
+          authorName: formatStaffDisplayName(item.createdBy?.name),
           canModify: finalMeetingStatus === "open" ? Boolean(canModifyItem) : false,
           meetingTitle: finalMeetingTitle,
           meetingStatus: finalMeetingStatus,
@@ -5163,7 +5164,7 @@ export default function PresentationsPage() {
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] font-extrabold text-indigo-900 flex items-center gap-1.5">
                           <Frame className="w-3.5 h-3.5 text-indigo-600" />
-                          Toplu Fotoğraf Çerçevesi (Süper Admin • Tüm Toplantı Sunularına Uygulanır)
+                          Toplu Fotoğraf Çerçevesi (Gökhan SUÇSUZ • Tüm Toplantı Sunularına Uygulanır)
                         </span>
                       </div>
                       <select
@@ -5499,7 +5500,7 @@ export default function PresentationsPage() {
                   <button
                     type="button"
                     onClick={() => setIsCoverModalOpen(true)}
-                    title="Süper Admin: Tüm toplantı slaytlarının en başında (1. sayfa) görünecek Kapak Şablonunu yükle ve yönet"
+                    title="Tüm toplantı slaytlarının en başında (1. sayfa) görünecek Kapak Şablonunu yükle ve yönet"
                     className={`flex-1 sm:flex-none h-9.5 px-3.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap active:scale-95 ${
                       activeCoverTemplate
                         ? "bg-amber-400/20 hover:bg-amber-400/30 text-amber-100 border border-amber-300/35"
@@ -5743,7 +5744,7 @@ export default function PresentationsPage() {
                                 {item.summaryTitle}
                               </div>
                               <div className="inline-flex items-center gap-1.5 mt-1 px-2 py-0.5 rounded-md bg-blue-50/80 text-[11px] font-bold text-blue-700">
-                                <span>{item.createdBy?.name || "Personel"}</span>
+                                <span>{formatStaffDisplayName(item.createdBy?.name)}</span>
                               </div>
                               <div className="text-[11px] text-slate-400 mt-1">
                                 {new Date(item.createdAt).toLocaleDateString("tr-TR")}
@@ -5911,7 +5912,7 @@ export default function PresentationsPage() {
                         <div className="flex items-center justify-between gap-2 mt-3 pt-2.5 border-t border-slate-100 text-[11px]">
                           <span className="text-slate-500 font-medium truncate">
                             {isSuperAdmin && m.authorizedUserId?.name
-                              ? `Yetkili: ${m.authorizedUserId.name}`
+                              ? `Yetkili: ${formatStaffDisplayName(m.authorizedUserId.name)}`
                               : m.status === "open"
                                 ? "Slayt ekleme ve düzenlemeye açık"
                                 : "Görüntüleme ve kopyalamaya açık"}
@@ -6024,7 +6025,7 @@ export default function PresentationsPage() {
                       <>
                         <span className="text-slate-300">•</span>
                         <span className="text-blue-700 font-semibold">
-                          Yetkili: {selectedMeeting.authorizedUserId.name}
+                          Yetkili: {formatStaffDisplayName(selectedMeeting.authorizedUserId.name)}
                         </span>
                       </>
                     )}
@@ -6169,7 +6170,7 @@ export default function PresentationsPage() {
                       </label>
                       <select
                         id="meeting-transition-select"
-                        title="Süper Admin: Tam ekran slayt sunumunda slaytlar arası geçiş efektini seç"
+                        title="Tam ekran slayt sunumunda slaytlar arası geçiş efektini seç"
                         value={selectedMeeting.transitionPreset || "kurumsal_kaydir"}
                         onChange={(e) =>
                           handleSetMeetingTransition(selectedMeeting._id, e.target.value)
@@ -6203,12 +6204,12 @@ export default function PresentationsPage() {
                           handleAssignAuthorizedUser(selectedMeeting._id, e.target.value)
                         }
                         className="w-full bg-transparent text-xs font-bold text-slate-800 outline-none truncate"
-                        title="Süper Admin: Toplantı için yetkili kullanıcı ata veya değiştir"
+                        title="Toplantı için yetkili kullanıcı ata veya değiştir"
                       >
                         <option value="">Atanmadı (Seçin)</option>
                         {staffUsers.map((u) => (
                           <option key={u._id} value={u._id}>
-                            {u.name}
+                            {formatStaffDisplayName(u.name)}
                           </option>
                         ))}
                       </select>
@@ -6258,7 +6259,7 @@ export default function PresentationsPage() {
                       setIsFramePickerOpen((p) => !p);
                       setIsBgPickerOpen(false);
                     }}
-                    title="Süper Admin: Aktif toplantıdaki tüm sunu fotoğraflarına toplu kurumsal çerçeve uygula veya değiştir"
+                    title="Aktif toplantıdaki tüm sunu fotoğraflarına toplu kurumsal çerçeve uygula veya değiştir"
                     className={`flex items-center gap-2.5 px-3 h-11 rounded-xl border text-left transition-all min-w-0 ${
                       isFramePickerOpen
                         ? "bg-blue-600 text-white border-blue-600 shadow-sm"
@@ -6349,7 +6350,7 @@ export default function PresentationsPage() {
                     <div>
                       <span className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
                         <Frame className="w-4 h-4 text-indigo-600" />
-                        Toplu Kurumsal Fotoğraf Çerçevesi Seçimi (Sadece Süper Admin)
+                        Toplu Kurumsal Fotoğraf Çerçevesi Seçimi
                       </span>
                       <p className="text-[11px] text-slate-500 mt-0.5">
                         Seçtiğiniz veya değiştirdiğiniz çerçeve, aktif toplantı dosyasındaki tüm sunu fotoğraflarına ve indirilecek PowerPoint (.pptx) dosyasına toplu olarak uygulanır.
@@ -6429,7 +6430,7 @@ export default function PresentationsPage() {
               <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2.5 flex items-center gap-2">
                 <Lock className="w-4 h-4 text-amber-600 shrink-0" />
                 <span>
-                  Toplantı slaytları sıralama ve sonlandırma işlemi için <strong>kilitlenmiştir</strong>. Sadece Süper Admin, Müdür ve Yetkili Kullanıcı işlem yapabilir.
+                  Toplantı slaytları sıralama ve sonlandırma işlemi için <strong>kilitlenmiştir</strong>. Sadece Gökhan SUÇSUZ, Müdür ve Yetkili Kullanıcı işlem yapabilir.
                 </span>
               </div>
             )}
@@ -6448,7 +6449,10 @@ export default function PresentationsPage() {
               new Map(
                 presentations
                   .filter((p) => p.createdBy?._id && p.createdBy?.name)
-                  .map((p) => [String(p.createdBy!._id), p.createdBy!.name])
+                  .map((p) => [
+                    String(p.createdBy!._id),
+                    formatStaffDisplayName(p.createdBy!.name),
+                  ])
               ).entries()
             ).map(([id, name]) => ({ id, name }));
 
@@ -6817,7 +6821,7 @@ export default function PresentationsPage() {
                                     )}
                                   </div>
                                   <div className="inline-flex items-center gap-1.5 mt-1.5 px-2 py-0.5 rounded-md bg-blue-50/80 text-[11px] font-bold text-blue-700">
-                                    <span>{item.createdBy?.name || "Personel"}</span>
+                                    <span>{formatStaffDisplayName(item.createdBy?.name)}</span>
                                   </div>
                                   <div className="text-[11px] text-slate-400 mt-1">
                                     {new Date(item.createdAt).toLocaleDateString("tr-TR")}
@@ -6847,7 +6851,7 @@ export default function PresentationsPage() {
                                 )}
                                 {item.lockedBy && String(item.lockedBy._id) !== String(userId) && (
                                   <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                                    Düzenleniyor: {item.lockedBy.name}
+                                    Düzenleniyor: {formatStaffDisplayName(item.lockedBy.name)}
                                   </span>
                                 )}
                               </div>
@@ -6969,7 +6973,7 @@ export default function PresentationsPage() {
                                     </div>
                                     <div className="text-[11px] text-slate-500 flex items-center gap-1.5 flex-wrap mt-0.5">
                                       <span className="font-bold text-blue-700">
-                                        {item.createdBy?.name || "Personel"}
+                                        {formatStaffDisplayName(item.createdBy?.name)}
                                       </span>
                                       <span>•</span>
                                       <span>{item.slideCount} Sayfa</span>
@@ -7195,7 +7199,7 @@ export default function PresentationsPage() {
                                           {item.lockedBy &&
                                             String(item.lockedBy._id) !== String(userId) && (
                                               <span className="inline-block mt-0.5 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200 truncate max-w-full">
-                                                Düzenleniyor: {item.lockedBy.name}
+                                                Düzenleniyor: {formatStaffDisplayName(item.lockedBy.name)}
                                               </span>
                                             )}
                                         </div>
@@ -7203,10 +7207,10 @@ export default function PresentationsPage() {
                                     </td>
                                     <td className="py-3 px-2.5 min-w-0 border-b border-slate-100">
                                       <span
-                                        title={item.createdBy?.name || "Personel"}
+                                        title={formatStaffDisplayName(item.createdBy?.name)}
                                         className="inline-block max-w-full truncate px-2.5 py-1 rounded-lg bg-blue-50/80 text-xs font-bold text-blue-700 align-middle"
                                       >
-                                        {item.createdBy?.name || "Personel"}
+                                        {formatStaffDisplayName(item.createdBy?.name)}
                                       </span>
                                     </td>
                                     <td className="py-3 px-2.5 whitespace-nowrap border-b border-slate-100">
@@ -7423,7 +7427,7 @@ export default function PresentationsPage() {
               <div>
                 <h3 className="text-lg font-extrabold text-slate-900 flex items-center gap-2">
                   <Sparkles className="w-5 h-5 text-amber-500" />
-                  Sunum Kapak Şablonu (Sadece Süper Admin)
+                  Sunum Kapak Şablonu
                 </h3>
                 <p className="text-xs text-slate-500 mt-0.5">
                   Yüklediğiniz ve aktif ettiğiniz kapak şablonu; toplu önizlemede, tam ekran projeksiyon sunumunda ve indirilen birleştirilmiş PowerPoint (.pptx) dosyasında slaytların en başında (1. sayfa) görünür.
@@ -7655,7 +7659,7 @@ export default function PresentationsPage() {
             {isSuperAdmin && (
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                  Yetkili Kullanıcı (Opsiyonel — Sadece Süper Admin)
+                  Yetkili Kullanıcı (Opsiyonel)
                 </label>
                 <select
                   value={newMeetingAuthorizedId}
@@ -7665,7 +7669,7 @@ export default function PresentationsPage() {
                   <option value="">Seçilmedi (Sonradan atanabilir)</option>
                   {staffUsers.map((u) => (
                     <option key={u._id} value={u._id}>
-                      {u.name}
+                      {formatStaffDisplayName(u.name)}
                     </option>
                   ))}
                 </select>
@@ -7720,7 +7724,10 @@ export default function PresentationsPage() {
                       {previewRecord.title}
                     </h3>
                     <p className="text-[11px] text-blue-200/90 truncate">
-                      Hazırlayan: <strong className="text-white">{previewRecord.authorName}</strong>
+                      Hazırlayan:{" "}
+                      <strong className="text-white">
+                        {formatStaffDisplayName(previewRecord.authorName)}
+                      </strong>
                       {previewRecord.meetingTitle ? ` • ${previewRecord.meetingTitle}` : ""}
                     </p>
                   </div>
@@ -8283,7 +8290,11 @@ export default function PresentationsPage() {
                             {grp.summaryTitle}
                           </div>
                           <div className="text-xs text-slate-500">
-                            Hazırlayan: <strong className="text-slate-700">{grp.authorName}</strong> •{" "}
+                            Hazırlayan:{" "}
+                            <strong className="text-slate-700">
+                              {formatStaffDisplayName(grp.authorName)}
+                            </strong>{" "}
+                            •{" "}
                             <span className="text-indigo-700 font-semibold">
                               {grp.slideCount} Sayfa (Birlikte Sıralanır)
                             </span>
@@ -8469,18 +8480,18 @@ export default function PresentationsPage() {
                       </strong>{" "}
                       • Hazırlayan:{" "}
                       <strong className="text-sky-200">
-                        {bulkPreviewModal.flatSlides[bulkIdx]?.authorName}
+                        {formatStaffDisplayName(bulkPreviewModal.flatSlides[bulkIdx]?.authorName)}
                       </strong>
                     </p>
                   </div>
                 </div>
 
-                {/* Sağ: Süper Admin Toplu Çerçeve Seçici + Sıralama Kaydet + Geçiş Kontrolleri & Kapat */}
+                {/* Sağ: Toplu Çerçeve Seçici + Sıralama Kaydet + Geçiş Kontrolleri & Kapat */}
                 <div className="flex items-center gap-2 shrink-0 flex-wrap">
                   {isSuperAdmin && (
                     <select
                       aria-label="Tam ekran sunum slayt geçiş efekti"
-                      title="Süper Admin: Tam ekran slayt sunumunda slaytlar arası geçiş efektini seç"
+                      title="Tam ekran slayt sunumunda slaytlar arası geçiş efektini seç"
                       value={bulkPreviewModal.meeting.transitionPreset || "kurumsal_kaydir"}
                       onChange={(e) =>
                         handleSetMeetingTransition(
@@ -8501,7 +8512,7 @@ export default function PresentationsPage() {
                   {isSuperAdmin && bulkPreviewModal.meeting.status === "open" && (
                     <select
                       aria-label="Aktif toplantı toplu fotoğraf çerçevesi"
-                      title="Süper Admin: Aktif toplantıdaki tüm sunu fotoğraflarına toplu çerçeve uygula"
+                      title="Aktif toplantıdaki tüm sunu fotoğraflarına toplu çerçeve uygula"
                       value={bulkPreviewModal.meeting.photoFramePreset || "none"}
                       onChange={(e) =>
                         handleSetMeetingPhotoFrame(
@@ -9134,8 +9145,8 @@ export default function PresentationsPage() {
 
               {isSuperAdmin && (
                 <select
-                  aria-label="Slayt geçiş efekti (Süper Admin)"
-                  title="Süper Admin: Slayt geçiş efektini canlı değiştir"
+                  aria-label="Slayt geçiş efekti"
+                  title="Slayt geçiş efektini canlı değiştir"
                   value={bulkPreviewModal.meeting.transitionPreset || "kurumsal_kaydir"}
                   onChange={(e) =>
                     handleSetMeetingTransition(

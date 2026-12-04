@@ -53,7 +53,7 @@ export async function POST(req: Request) {
 
     if (!perms.isManager) {
       return NextResponse.json(
-        { error: "Şablon yükleme ve düzenleme yetkisi yalnızca Süper Admin ve Müdür'e aittir." },
+        { error: "Şablon yükleme ve düzenleme yetkisi yalnızca Gökhan SUÇSUZ ve Müdür'e aittir." },
         { status: 403 }
       );
     }

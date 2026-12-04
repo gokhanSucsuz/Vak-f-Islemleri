@@ -276,7 +276,7 @@ export default function SettingsPage() {
     return (
       <div className="flex items-center justify-center h-[60vh]">
         <div className="text-center text-slate-500 text-sm">
-          Bu bölüme yalnızca Süper Admin veya Yetkili Personel erişebilir.
+          Bu bölüme yalnızca Gökhan SUÇSUZ veya Yetkili Personel erişebilir.
         </div>
       </div>
     );
@@ -309,7 +309,7 @@ export default function SettingsPage() {
                 Sistem Ayarları
               </h2>
               <p className="text-xs text-slate-500 mb-5 pb-4 border-b border-slate-100">
-                Yalnızca Süper Admin tarafından değiştirilebilen genel güvenlik tercihleri.
+                Yalnızca Gökhan SUÇSUZ tarafından değiştirilebilen genel güvenlik tercihleri.
               </p>
 
               <form id="system-settings-form" onSubmit={handleSystemSubmit} className="space-y-4">
