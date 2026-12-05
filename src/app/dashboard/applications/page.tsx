@@ -43,6 +43,7 @@ import {
   Archive,
   Clock,
   Copy,
+  BarChart3,
 } from "lucide-react";
 import {
   turkishIncludes,
@@ -94,6 +95,37 @@ interface ImportBatchInfo {
   count: number;
   firstCreatedAt: string;
   lastCreatedAt: string;
+}
+
+/**
+ * Başvuru numarasındaki sabit kurum ön ekini (#102201-) ve asıl önemli sıra numarasını ayrıştırır
+ */
+function parseApplicationNoParts(rawVal: string): {
+  prefix: string;
+  mainNo: string;
+  fullNo: string;
+} {
+  const clean = String(rawVal || "").replace(/^#/, "").trim();
+  const match =
+    clean.match(/^(102201\s*[-/]\s*)(.+)$/i) ||
+    clean.match(/^(102201)(.+)$/i) ||
+    clean.match(/^(\d{5,}\s*[-/]\s*)(.+)$/);
+  if (match && match[2] && match[2].trim()) {
+    const rawPrefix = match[1].replace(/\s+/g, "");
+    const normalizedPrefix =
+      rawPrefix === "102201" && !rawPrefix.endsWith("-") ? "102201-" : rawPrefix;
+    const rawMain = match[2].replace(/^[-/\s]+/, "").trim();
+    return {
+      prefix: normalizedPrefix,
+      mainNo: rawMain || clean,
+      fullNo: clean,
+    };
+  }
+  return {
+    prefix: "",
+    mainNo: clean,
+    fullNo: clean,
+  };
 }
 
 /**
@@ -214,6 +246,7 @@ export default function ApplicationsPage() {
   // Sekmeli Görünüm (Sheet Tabs) Durumları - Her sekme ayrı listelenir
   const [sheets, setSheets] = useState<SheetTabInfo[]>([]);
   const [selectedSheet, setSelectedSheet] = useState<string>("YENİ BAŞVURU KAYIT");
+  const [activeView, setActiveView] = useState<"list" | "istatistik">("list");
   const [activeTableColumns, setActiveTableColumns] = useState<string[]>([]);
 
   // Çoklu Excel Sekme Yükleme Durumları
@@ -522,6 +555,7 @@ export default function ApplicationsPage() {
 
   // Sekme Seçimi Değiştiğinde (Her sekme tamamen bağımsız gösterilir)
   const handleSelectSheet = (sName: string) => {
+    setActiveView("list");
     setSelectedSheet(sName);
     setCurrentPage(1);
     const sObj = sheets.find((item) => item.name === sName);
@@ -1254,7 +1288,7 @@ export default function ApplicationsPage() {
     return col;
   };
 
-  // Tüm sütunların yatay kaydırma olmadan %100 ekrana sığması için dengeli sütun genişlikleri
+  // Tüm sütunların yatay kaydırma olmadan %100 ekrana sığması ve Başvuru No'daki #102201 sonrası numaranın kesintisiz görünmesi için dengeli sütun genişlikleri
   const getTableColumnWidthClass = (col: string): string => {
     const cleanCol = cleanHeaderKey(col);
     if (
@@ -1264,21 +1298,21 @@ export default function ApplicationsPage() {
       cleanCol === "no" ||
       cleanCol === "sirano"
     ) {
-      return "w-[144px]";
+      return "w-[180px] lg:w-[200px]";
     }
     if (
       cleanCol.includes("yardim") ||
       cleanCol.includes("tarih") ||
       cleanCol.includes("dosyaacilis")
     ) {
-      return "w-[14%]";
+      return "w-[13%]";
     }
     if (
       cleanCol.includes("mahalle") ||
       cleanCol.includes("koy") ||
       cleanCol.includes("yerlesim")
     ) {
-      return "w-[16%]";
+      return "w-[15%]";
     }
     if (cleanCol.includes("tc") || cleanCol.includes("kimlik") || cleanCol.includes("tel")) {
       return "w-[13%]";
@@ -1370,7 +1404,7 @@ export default function ApplicationsPage() {
       ) {
         return (
           <div className="flex items-center gap-1.5">
-            <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200/60">
+            <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200/70">
               Boş Dosya
             </span>
             {canManage && (
@@ -1391,7 +1425,7 @@ export default function ApplicationsPage() {
     const formattedDate = formatTurkishDate(val);
     if (formattedDate) {
       return (
-        <span className="text-slate-700 font-mono text-xs font-semibold">
+        <span className="text-slate-700 font-mono text-xs font-semibold tabular-nums">
           {formattedDate}
         </span>
       );
@@ -1399,13 +1433,13 @@ export default function ApplicationsPage() {
 
     if (val === "Boş Dosya") {
       return (
-        <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200/60">
+        <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200/70">
           Boş Dosya
         </span>
       );
     } else if (val === "Aktif") {
       return (
-        <span className="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-100 text-emerald-800 border border-emerald-200/60">
+        <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-200/70">
           Aktif
         </span>
       );
@@ -1421,21 +1455,36 @@ export default function ApplicationsPage() {
       cleanColName === "dosyano" ||
       cleanColName === "haneno"
     ) {
-      const displayNo = String(val).replace(/^#/, "");
+      const { prefix, mainNo, fullNo } = parseApplicationNoParts(String(val));
       const isCopied = copiedId === record._id;
       return (
         <button
           type="button"
-          onClick={() => handleCopyFileNo(record._id, displayNo)}
-          title={`Dosya Numarasını Kopyala: ${displayNo}`}
-          className="group max-w-full inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-700 hover:to-indigo-700 text-white font-mono font-black text-xs shadow-xs tracking-tight transition-all active:scale-95 overflow-hidden"
+          onClick={() => handleCopyFileNo(record._id, fullNo)}
+          title={`Tam Dosya Numarasını Kopyala: #${fullNo}`}
+          className="group inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-700 hover:from-blue-700 hover:to-indigo-800 text-white font-mono shadow-xs transition-all active:scale-95 whitespace-nowrap"
         >
-          <Hash className="w-3 h-3 text-blue-200 shrink-0" />
-          <span className="truncate">{highlightText(displayNo, debouncedSearch)}</span>
-          {isCopied ? (
-            <Check className="w-3 h-3 text-emerald-300 shrink-0" />
+          {prefix ? (
+            <>
+              <span className="text-[10px] font-semibold text-blue-200/90 tracking-tighter shrink-0">
+                #{prefix}
+              </span>
+              <span className="text-xs sm:text-[13px] font-black text-white tracking-tight tabular-nums shrink-0">
+                {highlightText(mainNo, debouncedSearch)}
+              </span>
+            </>
           ) : (
-            <Copy className="w-2.5 h-2.5 text-blue-200 opacity-0 group-hover:opacity-100 transition-opacity shrink-0" />
+            <>
+              <span className="text-[11px] font-bold text-blue-200 shrink-0">#</span>
+              <span className="text-xs sm:text-[13px] font-black text-white tracking-tight tabular-nums shrink-0">
+                {highlightText(mainNo, debouncedSearch)}
+              </span>
+            </>
+          )}
+          {isCopied ? (
+            <Check className="w-3 h-3 text-emerald-300 shrink-0 ml-0.5" />
+          ) : (
+            <Copy className="w-2.5 h-2.5 text-blue-200 opacity-0 group-hover:opacity-100 transition-opacity shrink-0 ml-0.5" />
           )}
         </button>
       );
@@ -1452,9 +1501,19 @@ export default function ApplicationsPage() {
   };
 
   const isMobileSearchActive = isMobileSearchFocused || searchTerm.trim().length > 0;
+  const activeSheetList: SheetTabInfo[] =
+    sheets.length > 0
+      ? sheets
+      : [
+          {
+            name: selectedSheet || "YENİ BAŞVURU KAYIT",
+            count: stats.totalCount,
+            columnHeaders: activeTableColumns,
+          },
+        ];
 
   return (
-    <div className="flex flex-col gap-4 sm:gap-6">
+    <div className="space-y-3.5">
       {/* Gizli Excel File Input */}
       <input
         ref={fileInputRef}
@@ -1464,41 +1523,48 @@ export default function ApplicationsPage() {
         onChange={handleFileSelect}
       />
 
-      {/* Kurumsal Koyu Lacivert Üst Başlık & Uyumlu Aksiyon Barı (Sunular Tasarımıyla Birebir Uyumlu) */}
-      <div
-        className={`order-4 md:order-1 ${
-          isMobileSearchActive ? "hidden md:flex" : "flex"
-        } flex-col xl:flex-row justify-between items-start xl:items-center rounded-3xl p-5 sm:p-6 bg-gradient-to-r from-[#0b192c] via-[#132c52] to-[#1e3a8a] text-white shadow-xl shadow-slate-900/15 border border-slate-800/60 gap-4`}
-      >
-        <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-          <div className="p-3.5 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white shadow-lg shadow-blue-950/50 ring-1 ring-white/20 shrink-0">
-            <FolderOpen className="w-6 h-6 sm:w-7 sm:h-7" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2 mb-1">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-[11px] font-bold text-blue-200">
-                <Sparkles className="w-3 h-3 text-amber-300" />
-                Merkezi Hane & Arşiv Sistemi
-              </span>
-              {isSuperAdminSyncing && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-[11px] font-bold text-emerald-200">
-                  <RefreshCw className="w-3 h-3 animate-spin" />
-                  Arşiv arka planda senkronize ediliyor...
-                </span>
-              )}
+      {/* ================================================================= */}
+      {/* KOMPAKT RESMİ KURUM BAŞLIĞI + СЕКMEYE DUYARLI AKSİYON + SEKMELER   */}
+      {/* (Dilekçeler Sayfası Tasarımıyla Birebir Uyumlu ve Alan Tasarruflu) */}
+      {/* ================================================================= */}
+      <div className="rounded-2xl bg-gradient-to-r from-[#0b192c] via-[#132c52] to-[#1e3a8a] text-white shadow-md border border-slate-800/70 px-4 py-3.5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          {/* Sol: Başlık ve Tek Satırda Kompakt Özet */}
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white shadow-sm ring-1 ring-white/20 flex items-center justify-center shrink-0">
+              <FolderOpen className="w-5 h-5" />
             </div>
-            <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight">
-              Hane ve Başvuru Dosyaları
-            </h1>
-            <p className="text-xs sm:text-sm text-blue-100/85 mt-0.5 max-w-2xl">
-              Başvuru ve hane kayıtlarını yönetin, gelişmiş arama ve hızlı sayfalama yapın, kurumsal Excel raporu alın.
-            </p>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-base sm:text-lg font-extrabold text-white tracking-tight">
+                  Hane ve Başvuru Dosyaları
+                </h1>
+                <span className="px-2 py-0.5 rounded-md bg-white/10 border border-white/15 text-[11px] font-bold text-blue-200 tabular-nums">
+                  Toplam: {stats.totalCount} Dosya
+                </span>
+                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/30 text-[11px] font-bold text-emerald-200 tabular-nums">
+                  Dolu: {stats.activeCount}
+                </span>
+                {stats.emptyCount > 0 && (
+                  <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/35 text-[11px] font-bold text-amber-200 tabular-nums">
+                    Boş Dosya: {stats.emptyCount}
+                  </span>
+                )}
+                {isSuperAdminSyncing && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/20 border border-sky-400/30 text-[11px] font-bold text-sky-200">
+                    <RefreshCw className="w-3 h-3 animate-spin" />
+                    Senkronize ediliyor
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-blue-100/80 truncate mt-0.5">
+                Sabit kurum kodu (#102201-) sonrası dosya sıra numaraları, hane arşiv kayıtları ve kurumsal Excel raporlama sistemi
+              </p>
+            </div>
           </div>
-        </div>
 
-        {/* Aksiyon Butonları (Tek Hizada, Derli Toplu ve Kurumsal Uyumlu) */}
-        <div className="flex flex-wrap sm:flex-nowrap items-center justify-end gap-2.5 w-full xl:w-auto shrink-0">
-          <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 p-1.5 rounded-2xl bg-white/[0.07] border border-white/15 backdrop-blur-xs w-full sm:w-auto">
+          {/* Sağ: Kompakt Aksiyon Butonları + Vurgulu Ana Buton */}
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             {canManage && (
               <button
                 type="button"
@@ -1506,7 +1572,7 @@ export default function ApplicationsPage() {
                   fetchImportBatches();
                   setIsBatchManageModalOpen(true);
                 }}
-                className="flex-1 sm:flex-none h-9.5 px-3.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 border border-rose-400/30 text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all active:scale-95"
+                className="h-9 px-3 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-100 border border-rose-400/30 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
                 title="Yüklenen Excel Dosyalarını veya Paketleri Sil"
               >
                 <Trash2 className="w-3.5 h-3.5 text-rose-300 shrink-0" />
@@ -1518,7 +1584,7 @@ export default function ApplicationsPage() {
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="flex-1 sm:flex-none h-9.5 px-3.5 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs font-bold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all active:scale-95"
+                className="h-9 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-white border border-white/15 text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
                 title="Excel Dosyası Yükle (.xlsx, .xls)"
               >
                 <UploadCloud className="w-3.5 h-3.5 text-blue-200 shrink-0" />
@@ -1529,978 +1595,974 @@ export default function ApplicationsPage() {
             <button
               type="button"
               onClick={() => setIsExportModalOpen(true)}
-              className="flex-1 sm:flex-none h-9.5 px-3.5 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/35 text-emerald-100 border border-emerald-400/35 text-xs font-extrabold inline-flex items-center justify-center gap-1.5 whitespace-nowrap transition-all active:scale-95"
-              title="Güzel ve Modern Standartlarda Excel Raporu İndir"
+              className="h-9 px-3 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/35 text-emerald-100 border border-emerald-400/35 text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap transition-colors"
+              title="Kurumsal Standartta Excel Raporu İndir"
             >
               <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
               <span>Excel Çıktısı Al</span>
             </button>
-          </div>
 
-          {canManage ? (
-            <button
-              type="button"
-              onClick={handleStartManualCreate}
-              className="w-full sm:w-auto h-11 px-5 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 hover:from-amber-400 hover:via-orange-500 hover:to-rose-400 text-white text-xs sm:text-sm font-extrabold shadow-lg shadow-orange-950/35 ring-1 ring-white/25 inline-flex items-center justify-center gap-2 whitespace-nowrap transition-all hover:-translate-y-0.5 active:scale-95"
-            >
-              <Plus className="w-4 h-4 stroke-[2.6]" />
-              <span>Manuel Kayıt Ekle</span>
-            </button>
-          ) : (
-            <div className="inline-flex items-center gap-1.5 h-10 px-3.5 bg-white/10 border border-white/15 rounded-xl text-xs font-semibold text-blue-100">
-              <ShieldCheck className="w-4 h-4 text-emerald-300 shrink-0" />
-              <span>Görüntüleme Modu</span>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* İstatistik Kartları */}
-      <div
-        className={`order-5 md:order-2 ${
-          isMobileSearchActive ? "hidden md:grid" : "grid"
-        } grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4`}
-      >
-        <div className="gov-card p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl flex items-center gap-3 sm:gap-4">
-          <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center shrink-0">
-            <Layers className="w-5 h-5 sm:w-6 sm:h-6" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-[10px] sm:text-xs font-bold text-slate-400 uppercase tracking-wider truncate">Toplam Dosya</p>
-            <h3 className="text-lg sm:text-2xl font-black text-slate-900 tabular-nums">{stats.totalCount}</h3>
-          </div>
-        </div>
-
-        <div className="gov-card p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl flex items-center gap-3 sm:gap-4">
-          <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-emerald-50 text-emerald-600 border border-emerald-100 flex items-center justify-center shrink-0">
-            <CheckCircle2 className="w-5 h-5 sm:w-6 sm:h-6" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-[10px] sm:text-xs font-bold text-slate-400 uppercase tracking-wider truncate">Dolu / Aktif</p>
-            <h3 className="text-lg sm:text-2xl font-black text-emerald-700 tabular-nums">{stats.activeCount}</h3>
-          </div>
-        </div>
-
-        <div className="gov-card p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl flex items-center gap-3 sm:gap-4">
-          <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-amber-50 text-amber-600 border border-amber-100 flex items-center justify-center shrink-0">
-            <AlertCircle className="w-5 h-5 sm:w-6 sm:h-6" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-[10px] sm:text-xs font-bold text-slate-400 uppercase tracking-wider truncate">Boş Dosyalar</p>
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <h3 className="text-lg sm:text-2xl font-black text-amber-700 tabular-nums">{stats.emptyCount}</h3>
-              {stats.emptyCount > 0 && (
-                <span className="hidden sm:inline-block text-[11px] font-bold px-2 py-0.5 rounded-full bg-amber-100 text-amber-800">
-                  Doldurulabilir
-                </span>
-              )}
-            </div>
-          </div>
-        </div>
-
-        <div className="gov-card p-3.5 sm:p-5 rounded-2xl sm:rounded-3xl flex items-center gap-3 sm:gap-4">
-          <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl sm:rounded-2xl bg-indigo-50 text-indigo-600 border border-indigo-100 flex items-center justify-center shrink-0">
-            <Database className="w-5 h-5 sm:w-6 sm:h-6" />
-          </div>
-          <div className="min-w-0">
-            <p className="text-[10px] sm:text-xs font-bold text-slate-400 uppercase tracking-wider truncate">Aktif Sekme</p>
-            <h3 className="text-lg sm:text-2xl font-black text-indigo-700 tabular-nums">{totalRecords}</h3>
-          </div>
-        </div>
-      </div>
-
-      {/* ========================================================= */}
-      {/* ARŞİV / DOSYA NO ARA-BUL (DİKKAT ÇEKİCİ ARAMA MERKEZİ)     */}
-      {/* ========================================================= */}
-      <search
-        aria-label="Hane ve başvuru dosyalarında ara"
-        ref={searchSectionRef as any}
-        className={`order-1 md:order-3 bg-gradient-to-br from-blue-50/90 via-indigo-50/40 to-white p-4 sm:p-6 rounded-3xl shadow-md shadow-blue-900/5 border-2 transition-all space-y-3.5 sm:space-y-4 scroll-mt-3 ${
-          isMobileSearchActive
-            ? "border-blue-600 ring-4 ring-blue-500/15"
-            : "border-blue-200/95 focus-within:border-blue-600 focus-within:ring-4 focus-within:ring-blue-500/15"
-        }`}
-      >
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-          <div className="flex flex-col sm:flex-row sm:items-center gap-1.5 sm:gap-2.5 min-w-0">
-            <div className="flex items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-600 text-white text-[11px] sm:text-xs font-extrabold tracking-wide shadow-sm shadow-blue-600/20 shrink-0">
-                <Archive className="w-3.5 h-3.5 shrink-0" />
-                ARŞİV / DOSYA NO ARA-BUL
-              </span>
-
-              {isMobileSearchActive && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIsMobileSearchFocused(false);
-                    searchInputRef.current?.blur();
-                  }}
-                  className="md:hidden px-3 py-1 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-extrabold transition-colors"
-                >
-                  Odaktan Çık
-                </button>
-              )}
-            </div>
-            <span className="text-xs sm:text-sm font-medium text-slate-500 leading-snug">
-              Fiziki dosya numarasını bulmak için ad soyad, T.C., eş adı veya dosya no yazın
-            </span>
-          </div>
-          {debouncedSearch.trim() && (
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-bold self-start sm:self-auto">
-              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-              {loading ? "Aranıyor..." : `${totalRecords} eşleşen dosya`}
-            </div>
-          )}
-        </div>
-
-        {/* Büyük, Belirgin Mobil & Masaüstü Uyumlu Arama Kutusu */}
-        <div className="relative">
-          <label htmlFor="applications-search-input" className="sr-only">
-            Ad soyad, T.C. kimlik no, eş adı veya dosya numarası ara
-          </label>
-          {loading || (searchTerm && searchTerm !== debouncedSearch) ? (
-            <div className="absolute left-3.5 sm:left-4 top-1/2 -translate-y-1/2 pointer-events-none">
-              <div className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
-            </div>
-          ) : (
-            <Search aria-hidden="true" className="absolute left-3.5 sm:left-4 top-1/2 -translate-y-1/2 text-blue-600 w-5 h-5 pointer-events-none" />
-          )}
-          <input
-            id="applications-search-input"
-            name="applicationSearch"
-            ref={searchInputRef}
-            type="search"
-            enterKeyHint="search"
-            placeholder="Ad soyad, T.C., eş adı veya dosya no yazarak anında bulun..."
-            value={searchTerm}
-            onFocus={() => {
-              setIsMobileSearchFocused(true);
-              if (typeof window !== "undefined" && window.innerWidth < 768) {
-                setTimeout(() => {
-                  searchSectionRef.current?.scrollIntoView({
-                    behavior: "smooth",
-                    block: "start",
-                  });
-                }, 80);
-              }
-            }}
-            onBlur={() => {
-              if (!searchTerm.trim()) {
-                setTimeout(() => setIsMobileSearchFocused(false), 150);
-              }
-            }}
-            onChange={(e) => handleSearchChange(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                if (searchTerm) {
-                  setSearchTerm("");
-                  setDebouncedSearch("");
-                  setCurrentPage(1);
-                } else {
-                  setIsMobileSearchFocused(false);
-                  searchInputRef.current?.blur();
-                }
-              }
-            }}
-            className={`w-full h-13 sm:h-14 pl-11 sm:pl-12 ${
-              searchTerm ? "pr-24 sm:pr-28" : "pr-4 sm:pr-14"
-            } rounded-2xl text-base sm:text-lg focus:outline-none transition-all font-semibold text-slate-900 placeholder:text-slate-400 placeholder:font-normal ${
-              searchTerm.trim().length > 0
-                ? "bg-white border-2 border-blue-600 ring-4 ring-blue-500/20 shadow-lg"
-                : "bg-white hover:border-blue-400 focus:bg-white border-2 border-blue-300/90 focus:border-blue-600 focus:ring-4 focus:ring-blue-500/15 shadow-sm"
-            }`}
-          />
-          <div className="absolute right-2.5 sm:right-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
-            {searchTerm ? (
+            {canManage ? (
               <button
                 type="button"
-                onClick={() => {
-                  setSearchTerm("");
-                  setDebouncedSearch("");
-                  setCurrentPage(1);
-                  searchInputRef.current?.focus();
-                }}
-                className="inline-flex items-center gap-1 px-2.5 sm:px-3 py-1.5 rounded-xl bg-slate-200/80 hover:bg-red-100 text-slate-700 hover:text-red-700 text-xs font-bold transition-colors"
-                title="Aramayı Temizle (Esc)"
+                onClick={handleStartManualCreate}
+                className="h-10 px-4 sm:px-5 rounded-xl bg-gradient-to-r from-amber-500 via-orange-600 to-rose-600 hover:from-amber-400 hover:via-orange-500 hover:to-rose-500 text-white text-xs sm:text-sm font-extrabold inline-flex items-center gap-2 whitespace-nowrap shadow-lg shadow-orange-950/50 ring-2 ring-amber-300/80 transition-all hover:scale-[1.01] active:scale-95"
               >
-                <X className="w-3.5 h-3.5" />
-                <span>Temizle</span>
+                <Plus className="w-4 h-4 stroke-[2.6] shrink-0" />
+                <span>+ Manuel Kayıt Ekle</span>
               </button>
             ) : (
-              <kbd className="hidden sm:inline-flex items-center px-2.5 py-1 rounded-lg bg-white border border-slate-200 text-slate-400 text-xs font-mono font-bold shadow-xs">
-                /
-              </kbd>
+              <div className="inline-flex items-center gap-1.5 h-9 px-3 bg-white/10 border border-white/15 rounded-xl text-xs font-semibold text-blue-100">
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                <span>Görüntüleme Modu</span>
+              </div>
             )}
           </div>
         </div>
 
-        {/* Alt Satır: Yatay Kaydırma Çubuğu Olmayan %100 Mobil Uyumlu 3'lü Filtre Sekmeleri */}
-        <div className="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-2.5 sm:gap-3 pt-0.5">
-          <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 p-1 bg-white border border-slate-200/90 rounded-2xl shadow-2xs w-full sm:w-auto">
-            <button
-              type="button"
-              onClick={() => {
-                setFilterTab("all");
-                setCurrentPage(1);
-              }}
-              className={`px-2 sm:px-4 py-2 rounded-xl text-[11px] sm:text-xs font-extrabold transition-all text-center truncate ${
-                filterTab === "all"
-                  ? "bg-blue-600 text-white shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
+        {/* Alt Satır: Sekmeli Görünüm (Excel Sekmeleri + Dosya İstatistikleri Sekmesi) */}
+        <div className="mt-3 pt-2.5 border-t border-white/10 flex flex-wrap items-center gap-1.5">
+          {activeSheetList.map((s) => {
+            const isSheetActive = activeView === "list" && selectedSheet === s.name;
+            return (
+              <button
+                key={s.name}
+                type="button"
+                onClick={() => handleSelectSheet(s.name)}
+                className={`h-9 px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-2 transition-all whitespace-nowrap ${
+                  isSheetActive
+                    ? "bg-white text-indigo-950 shadow-sm ring-2 ring-indigo-400"
+                    : "bg-white/10 text-blue-100 hover:bg-white/15"
+                }`}
+              >
+                <FileText
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    isSheetActive ? "text-indigo-600" : "text-indigo-300"
+                  }`}
+                />
+                <span>{s.name}</span>
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[11px] font-black tabular-nums ${
+                    isSheetActive
+                      ? "bg-indigo-100 text-indigo-800"
+                      : "bg-black/25 text-white"
+                  }`}
+                >
+                  {s.count}
+                </span>
+              </button>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={() => setActiveView("istatistik")}
+            className={`h-9 px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-2 transition-all whitespace-nowrap ml-auto ${
+              activeView === "istatistik"
+                ? "bg-white text-slate-900 shadow-sm ring-2 ring-sky-400"
+                : "bg-white/10 text-blue-100 hover:bg-white/15"
+            }`}
+          >
+            <BarChart3
+              className={`w-3.5 h-3.5 shrink-0 ${
+                activeView === "istatistik" ? "text-blue-600" : "text-sky-300"
+              }`}
+            />
+            <span>Dosya İstatistikleri</span>
+            <span
+              className={`px-2 py-0.5 rounded-md text-[11px] font-black tabular-nums ${
+                activeView === "istatistik"
+                  ? "bg-blue-100 text-blue-800"
+                  : "bg-black/25 text-white"
               }`}
             >
-              <span className="sm:hidden">Tümü ({stats.totalCount})</span>
-              <span className="hidden sm:inline">Tüm Dosyalar ({stats.totalCount})</span>
-            </button>
+              {stats.totalCount}
+            </span>
+          </button>
+        </div>
+      </div>
+
+      {/* ================================================================= */}
+      {/* SEKME: DOSYA İSTATİSTİKLERİ VE ARŞİV DAĞILIMI                      */}
+      {/* ================================================================= */}
+      {activeView === "istatistik" ? (
+        <div className="space-y-4">
+          {/* 4 Ana İstatistik Kartı */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="gov-card p-4 rounded-2xl border border-slate-200/80 flex items-center justify-between">
+              <div>
+                <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                  Toplam Hane & Başvuru Dosyası
+                </p>
+                <div className="text-2xl font-black text-slate-900 tabular-nums mt-0.5">
+                  {stats.totalCount}
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Seçili sekmedeki tüm kayıtlar
+                </p>
+              </div>
+              <div className="w-11 h-11 rounded-xl bg-blue-50 text-blue-600 border border-blue-100 flex items-center justify-center shrink-0">
+                <Layers className="w-5 h-5" />
+              </div>
+            </div>
+
             <button
               type="button"
               onClick={() => {
                 setFilterTab("active");
                 setCurrentPage(1);
+                setActiveView("list");
               }}
-              className={`px-2 sm:px-4 py-2 rounded-xl text-[11px] sm:text-xs font-extrabold transition-all text-center truncate ${
-                filterTab === "active"
-                  ? "bg-emerald-600 text-white shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
+              className="gov-card p-4 rounded-2xl border border-emerald-200/80 hover:border-emerald-400 flex items-center justify-between text-left transition-colors"
             >
-              <span className="sm:hidden">Dolu ({stats.activeCount})</span>
-              <span className="hidden sm:inline">Dolu Dosyalar ({stats.activeCount})</span>
+              <div>
+                <p className="text-[11px] font-bold text-emerald-700 uppercase tracking-wider">
+                  Dolu / Aktif Dosyalar
+                </p>
+                <div className="text-2xl font-black text-emerald-900 tabular-nums mt-0.5">
+                  {stats.activeCount}
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                  Toplamın %
+                  {stats.totalCount > 0
+                    ? Math.round((stats.activeCount / stats.totalCount) * 100)
+                    : 0}
+                  ’i · Dolu Dosyaları Aç →
+                </p>
+              </div>
+              <div className="w-11 h-11 rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-100 flex items-center justify-center shrink-0">
+                <CheckCircle2 className="w-5 h-5" />
+              </div>
             </button>
+
             <button
               type="button"
               onClick={() => {
                 setFilterTab("empty");
                 setCurrentPage(1);
+                setActiveView("list");
               }}
-              className={`px-2 sm:px-4 py-2 rounded-xl text-[11px] sm:text-xs font-extrabold transition-all flex items-center justify-center gap-1 truncate ${
-                filterTab === "empty"
-                  ? "bg-amber-500 text-white shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
+              className="gov-card p-4 rounded-2xl border border-amber-200/80 hover:border-amber-400 flex items-center justify-between text-left transition-colors"
             >
-              <span className="sm:hidden">Boş ({stats.emptyCount})</span>
-              <span className="hidden sm:inline">Boş Dosyalar</span>
-              <span
-                className={`hidden sm:inline-block px-1.5 py-0.5 rounded-full text-[10px] font-extrabold ${
-                  filterTab === "empty"
-                    ? "bg-white/25 text-white"
-                    : "bg-amber-100 text-amber-800"
-                }`}
-              >
-                {stats.emptyCount}
-              </span>
+              <div>
+                <p className="text-[11px] font-bold text-amber-800 uppercase tracking-wider">
+                  Boş / Doldurulabilir Dosyalar
+                </p>
+                <div className="text-2xl font-black text-amber-900 tabular-nums mt-0.5">
+                  {stats.emptyCount}
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                  Toplamın %
+                  {stats.totalCount > 0
+                    ? Math.round((stats.emptyCount / stats.totalCount) * 100)
+                    : 0}
+                  ’i · Boş Dosyaları Aç →
+                </p>
+              </div>
+              <div className="w-11 h-11 rounded-xl bg-amber-50 text-amber-700 border border-amber-200 flex items-center justify-center shrink-0">
+                <AlertCircle className="w-5 h-5" />
+              </div>
             </button>
+
+            <div className="gov-card p-4 rounded-2xl border border-indigo-200/80 flex items-center justify-between">
+              <div>
+                <p className="text-[11px] font-bold text-indigo-700 uppercase tracking-wider">
+                  Önerilen Sıradaki Dosya No
+                </p>
+                <div className="text-xl font-black font-mono text-indigo-950 tabular-nums mt-0.5">
+                  #{stats.nextApplicationNo || "102201-1"}
+                </div>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Sabit Kod: {stats.sheetPrefix || "102201-"}
+                </p>
+              </div>
+              <div className="w-11 h-11 rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-100 flex items-center justify-center shrink-0">
+                <Database className="w-5 h-5" />
+              </div>
+            </div>
           </div>
 
-          <div className="flex items-center gap-2 justify-between sm:justify-end">
-            <button
-              type="button"
-              onClick={() => setIsAdvancedFilterOpen(!isAdvancedFilterOpen)}
-              className={`flex-1 sm:flex-none justify-center px-3.5 py-2.5 rounded-2xl border text-xs font-bold transition-all flex items-center gap-1.5 flex-shrink-0 shadow-2xs ${
-                isAdvancedFilterOpen || hasActiveFilters
-                  ? "bg-blue-600 border-blue-600 text-white"
-                  : "bg-white border-slate-200/90 text-slate-700 hover:border-blue-300"
-              }`}
-              title="Detaylı Filtreleri Aç / Kapat"
-            >
-              <SlidersHorizontal className="w-4 h-4" />
-              <span>Detaylı Filtreler</span>
-              {hasActiveFilters && (
-                <span
-                  className={`w-2 h-2 rounded-full animate-pulse ${
-                    isAdvancedFilterOpen || hasActiveFilters ? "bg-amber-300" : "bg-blue-600"
-                  }`}
-                />
-              )}
-            </button>
-
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={handleResetFilters}
-                className="px-3 py-2.5 rounded-2xl border border-slate-200 bg-slate-50 text-slate-600 hover:text-red-600 hover:bg-red-50 hover:border-red-200 transition-colors flex items-center gap-1.5 text-xs font-bold flex-shrink-0"
-                title="Tüm Filtreleri Temizle"
-              >
-                <RotateCcw className="w-3.5 h-3.5" />
-                <span>Sıfırla</span>
-              </button>
-            )}
+          {/* Excel Sekme Bazlı Dosya Dağılımı Tablosu */}
+          <div className="gov-card rounded-2xl border border-slate-200/80 overflow-hidden">
+            <div className="px-4 py-3 bg-slate-50 border-b border-slate-200/80 flex items-center justify-between">
+              <h3 className="text-sm font-extrabold text-slate-800">
+                Sekme Bazlı Başvuru Dosyası Dağılımı
+              </h3>
+              <span className="text-xs font-semibold text-slate-500 tabular-nums">
+                Toplam {activeSheetList.length} Sekme
+              </span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs sm:text-sm">
+                <thead>
+                  <tr className="bg-slate-800 text-white text-[11px] font-bold uppercase tracking-wider">
+                    <th className="py-2.5 px-4 w-16">Sıra</th>
+                    <th className="py-2.5 px-4">Sekme Adı</th>
+                    <th className="py-2.5 px-4">Tanımlı Sütunlar</th>
+                    <th className="py-2.5 px-4 text-right">Kayıtlı Dosya</th>
+                    <th className="py-2.5 px-4 text-right">İşlem</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-200/70">
+                  {activeSheetList.map((sh, idx) => (
+                    <tr
+                      key={sh.name}
+                      className={idx % 2 === 1 ? "bg-slate-50/90" : "bg-white"}
+                    >
+                      <td className="py-2.5 px-4 font-mono text-xs font-bold text-slate-500 tabular-nums">
+                        {idx + 1}
+                      </td>
+                      <td className="py-2.5 px-4 font-extrabold text-slate-900">
+                        {sh.name}
+                      </td>
+                      <td className="py-2.5 px-4 text-xs text-slate-600">
+                        {(sh.columnHeaders && sh.columnHeaders.length > 0
+                          ? sh.columnHeaders
+                          : tableColumns
+                        )
+                          .slice(0, 6)
+                          .join(" · ")}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-black text-indigo-700 tabular-nums">
+                        {sh.count} Dosya
+                      </td>
+                      <td className="py-2.5 px-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleSelectSheet(sh.name)}
+                          className="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition-colors"
+                        >
+                          Listeyi Aç
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
+      ) : (
+        /* ================================================================= */
+        /* ANA LİSTE: KOMPAKT TEK KART İÇİ ARAMA, FİLTRE VE ZEBRA TABLO      */
+        /* ================================================================= */
+        <div className="gov-card rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+          {/* Üst Kompakt Arama, Durum Filtresi & Sıralama Barı */}
+          <div
+            ref={searchSectionRef as any}
+            className="px-3.5 py-2.5 sm:px-4 sm:py-3 bg-slate-50/90 border-b border-slate-200/80 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5"
+          >
+            {/* Sol: Aktif Sekme Başlığı + Kompakt Ara-Bul Kutusu */}
+            <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1 min-w-0">
+              <div className="flex items-center gap-2 shrink-0">
+                <h2 className="text-xs sm:text-sm font-extrabold text-slate-900 whitespace-nowrap flex items-center gap-1.5">
+                  <Archive className="w-4 h-4 text-blue-600 shrink-0" />
+                  <span>{selectedSheet || "YENİ BAŞVURU KAYIT"}</span>
+                </h2>
+                <span className="px-2 py-0.5 rounded-md bg-slate-200/80 text-slate-800 text-xs font-black tabular-nums">
+                  {totalRecords}
+                </span>
+              </div>
 
-        {/* Genişletilmiş Filtre Seçenekleri Paneli */}
-        {isAdvancedFilterOpen && (
-          <div className="pt-4 border-t border-slate-100 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 animate-in fade-in slide-in-from-top-2 duration-200">
-            {/* Durum Filtresi */}
-            <div>
-              <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
-                Dosya Durumu
-              </label>
-              <select
-                value={statusFilter}
-                onChange={(e) => {
-                  setStatusFilter(e.target.value);
-                  setCurrentPage(1);
-                }}
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500"
-              >
-                <option value="all">Tüm Durumlar</option>
-                <option value="Aktif">Sadece Aktif Dosyalar</option>
-                <option value="Boş Dosya">Sadece Boş Dosyalar</option>
-                <option value="Pasif">Pasif Dosyalar</option>
-                <option value="Arşiv">Arşivlenmiş Dosyalar</option>
-              </select>
+              {/* Kompakt Ara-Bul Input */}
+              <div className="relative flex-1 max-w-xl">
+                <label htmlFor="applications-search-input" className="sr-only">
+                  Ad soyad, T.C. kimlik no, eş adı veya dosya numarası ara
+                </label>
+                {loading || (searchTerm && searchTerm !== debouncedSearch) ? (
+                  <div className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none">
+                    <div className="w-4 h-4 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                  </div>
+                ) : (
+                  <Search
+                    aria-hidden="true"
+                    className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400 w-4 h-4 pointer-events-none"
+                  />
+                )}
+                <input
+                  id="applications-search-input"
+                  name="applicationSearch"
+                  ref={searchInputRef}
+                  type="search"
+                  enterKeyHint="search"
+                  placeholder="Ad soyad, T.C., eş adı veya #102201 sonrası dosya no ile ara..."
+                  value={searchTerm}
+                  onFocus={() => setIsMobileSearchFocused(true)}
+                  onBlur={() => {
+                    if (!searchTerm.trim()) {
+                      setTimeout(() => setIsMobileSearchFocused(false), 150);
+                    }
+                  }}
+                  onChange={(e) => handleSearchChange(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      if (searchTerm) {
+                        setSearchTerm("");
+                        setDebouncedSearch("");
+                        setCurrentPage(1);
+                      } else {
+                        setIsMobileSearchFocused(false);
+                        searchInputRef.current?.blur();
+                      }
+                    }
+                  }}
+                  className="w-full h-9 pl-9 pr-16 rounded-xl bg-white border border-slate-300 hover:border-blue-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 text-xs sm:text-sm font-semibold text-slate-900 placeholder:text-slate-400 placeholder:font-normal focus:outline-none transition-all"
+                />
+                {searchTerm ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchTerm("");
+                      setDebouncedSearch("");
+                      setCurrentPage(1);
+                      searchInputRef.current?.focus();
+                    }}
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 px-2 py-1 rounded-lg bg-slate-100 hover:bg-red-100 text-slate-600 hover:text-red-700 text-[11px] font-bold inline-flex items-center gap-0.5 transition-colors"
+                  >
+                    <X className="w-3 h-3" />
+                    <span>Temizle</span>
+                  </button>
+                ) : (
+                  <kbd className="hidden sm:inline-flex items-center px-1.5 py-0.5 rounded bg-slate-100 border border-slate-200 text-slate-400 text-[10px] font-mono font-bold absolute right-2 top-1/2 -translate-y-1/2 pointer-events-none">
+                    /
+                  </kbd>
+                )}
+              </div>
             </div>
 
-            {/* Kayıt Başlangıç Tarihi */}
-            <div>
-              <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
-                Başlangıç Tarihi
-              </label>
-              <input
-                type="date"
-                value={dateStart}
-                onChange={(e) => {
-                  setDateStart(e.target.value);
-                  setCurrentPage(1);
-                }}
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-slate-50 focus:bg-white"
-              />
-            </div>
+            {/* Sağ: Hızlı Durum Sekmeleri + Sıralama + Sayfa Başına Kayıt + Detaylı Filtre */}
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              {/* Hızlı Durum Filtreleri: Tümü / Dolu / Boş */}
+              <div className="inline-flex items-center gap-1 p-0.5 bg-white border border-slate-300 rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterTab("all");
+                    setCurrentPage(1);
+                  }}
+                  className={`h-7.5 px-2.5 rounded-lg text-xs font-extrabold transition-colors whitespace-nowrap ${
+                    filterTab === "all"
+                      ? "bg-slate-900 text-white"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Tümü ({stats.totalCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterTab("active");
+                    setCurrentPage(1);
+                  }}
+                  className={`h-7.5 px-2.5 rounded-lg text-xs font-extrabold transition-colors whitespace-nowrap ${
+                    filterTab === "active"
+                      ? "bg-emerald-600 text-white"
+                      : "text-emerald-800 hover:bg-emerald-50"
+                  }`}
+                >
+                  Dolu ({stats.activeCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterTab("empty");
+                    setCurrentPage(1);
+                  }}
+                  className={`h-7.5 px-2.5 rounded-lg text-xs font-extrabold transition-colors whitespace-nowrap ${
+                    filterTab === "empty"
+                      ? "bg-amber-500 text-white"
+                      : "text-amber-800 hover:bg-amber-50"
+                  }`}
+                >
+                  Boş ({stats.emptyCount})
+                </button>
+              </div>
 
-            {/* Kayıt Bitiş Tarihi */}
-            <div>
-              <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
-                Bitiş Tarihi
-              </label>
-              <input
-                type="date"
-                value={dateEnd}
-                onChange={(e) => {
-                  setDateEnd(e.target.value);
-                  setCurrentPage(1);
-                }}
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-slate-50 focus:bg-white"
-              />
-            </div>
-
-            {/* Sıralama (Varsayılan: Son Kayıttan İlk Kayıta) */}
-            <div>
-              <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">
-                Sıralama (Varsayılan: Son Kayıttan İlke)
-              </label>
+              {/* Sıralama Seçici */}
               <select
                 value={sortBy}
                 onChange={(e) => {
                   setSortBy(e.target.value as any);
                   setCurrentPage(1);
                 }}
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500 font-semibold"
+                aria-label="Dosya sıralama ölçütü"
+                className="h-9 px-2.5 rounded-xl border border-slate-300 bg-white hover:border-blue-400 text-xs font-bold text-slate-700 focus:outline-none focus:border-blue-600"
               >
-                <option value="no_desc">Başvuru No: Son Kayıttan İlke (9 → 1)</option>
-                <option value="no_asc">Başvuru No: İlk Kayıttan Sona (1 → 9)</option>
-                <option value="date_desc">Kayıt Tarihi: En Yeniler Önce</option>
-                <option value="date_asc">Kayıt Tarihi: En Eskiler Önce</option>
-                <option value="name_asc">İsim: A → Z</option>
-                <option value="name_desc">İsim: Z → A</option>
+                <option value="no_desc">Dosya No (Son → İlk)</option>
+                <option value="no_asc">Dosya No (İlk → Son)</option>
+                <option value="date_desc">Tarih (Yeni → Eski)</option>
+                <option value="date_asc">Tarih (Eski → Yeni)</option>
+                <option value="name_asc">Ad Soyad (A → Z)</option>
+                <option value="name_desc">Ad Soyad (Z → A)</option>
               </select>
-            </div>
-          </div>
-        )}
 
-        {/* Canlı Sonuç Bildirimi & Sayfa Başına Kayıt Seçimi */}
-        <div className="flex flex-wrap items-center justify-between gap-3 pt-2 text-xs text-slate-500 border-t border-slate-50">
-          <div className="flex items-center gap-2">
-            <span>
-              Toplam <strong>{totalRecords}</strong> eşleşen kayıttan{" "}
-              <strong>
-                {totalRecords === 0 ? 0 : (currentPage - 1) * pageSize + 1} -{" "}
-                {Math.min(currentPage * pageSize, totalRecords)}
-              </strong>{" "}
-              arası listeleniyor.
-            </span>
-            {hasActiveFilters && (
-              <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 text-[10px] font-bold">
-                Filtrelenmiş
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-3">
-            <div className="flex items-center gap-1.5">
-              <span>Sayfa Başına:</span>
+              {/* Sayfa Başına Kayıt Seçici (50, 100, 250, 500) */}
               <select
                 value={pageSize}
                 onChange={(e) => {
                   setPageSize(parseInt(e.target.value, 10));
                   setCurrentPage(1);
                 }}
-                className="px-2 py-1 border border-slate-200 rounded-lg text-xs bg-slate-50 font-semibold"
+                title="Sayfa başına gösterilecek kayıt sayısı"
+                className="h-9 px-2.5 rounded-xl border border-slate-300 bg-white hover:border-blue-400 text-xs font-bold text-slate-700 focus:outline-none focus:border-blue-600 tabular-nums"
               >
-                <option value={25}>25</option>
-                <option value={50}>50</option>
-                <option value={100}>100</option>
-                <option value={200}>200</option>
+                <option value={25}>25 Kayıt</option>
+                <option value={50}>50 Kayıt</option>
+                <option value={100}>100 Kayıt</option>
+                <option value={200}>200 Kayıt</option>
               </select>
-            </div>
 
-            <button
-              type="button"
-              onClick={handleQuickExport}
-              className="text-emerald-700 hover:text-emerald-900 font-bold flex items-center gap-1 hover:underline"
-              title="Bu listeyi hemen Excel olarak indir"
-            >
-              <Download className="w-3.5 h-3.5" />
-              Hızlı Excel İndir (.xlsx)
-            </button>
-          </div>
-        </div>
-      </search>
-
-      {/* ========================================================= */}
-      {/* ARAMA SONUCU VİTRİNİ (DOSYA / ARŞİV NUMARASI ÖNE ÇIKARMA) */}
-      {/* ========================================================= */}
-      {debouncedSearch.trim().length > 0 && records.length > 0 && (
-        <div className="order-2 md:order-4 bg-gradient-to-br from-blue-50/90 via-indigo-50/60 to-white p-4 sm:p-5 rounded-3xl border-2 border-blue-200/80 shadow-sm space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <div className="w-9 h-9 rounded-2xl bg-blue-600 text-white flex items-center justify-center shadow-md shadow-blue-600/20">
-                <Archive className="w-5 h-5" />
-              </div>
-              <div>
-                <h2 className="text-base font-extrabold text-slate-900">
-                  Bulunan Arşiv Dosyaları ({records.length}
-                  {totalRecords > records.length ? ` / ${totalRecords}` : ""})
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Evrakı fiziki dosyasına takmak için dosya numarasını ve vatandaş bilgilerini doğrulayın.
-                </p>
-              </div>
-            </div>
-            {records.length > 6 && (
-              <span className="text-xs font-bold text-blue-700 bg-blue-100/80 px-3 py-1 rounded-full self-start sm:self-auto">
-                İlk 6 sonuç öne çıkarıldı (tümü aşağıdaki tabloda)
-              </span>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-            {records.slice(0, 6).map((rec) => {
-              const displayNo = String(rec.applicationNo || "-").replace(/^#/, "");
-              const isEmptyRec = !rec.applicantName || rec.applicantName.trim() === "";
-              const isCopied = copiedId === rec._id;
-              const neigh = matchEdirneMahalleKoy(rec.neighborhood) || rec.neighborhood;
-
-              return (
-                <div
-                  key={`spotlight-${rec._id}`}
-                  className="bg-white rounded-2xl border border-slate-200/90 shadow-sm hover:shadow-md hover:border-blue-300 transition-all overflow-hidden flex flex-col justify-between"
-                >
-                  {/* Üst Vurgu Şeridi: DEV DOSYA NUMARASI */}
-                  <div className="bg-gradient-to-r from-blue-600 via-blue-700 to-indigo-700 px-4 py-3.5 text-white flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <span className="block text-[10px] font-bold uppercase tracking-widest text-blue-100/90">
-                        Dosya / Arşiv No
-                      </span>
-                      <div className="flex items-baseline gap-1 mt-0.5">
-                        <span className="text-blue-200 font-mono font-bold text-lg">#</span>
-                        <span className="text-2xl sm:text-3xl font-black font-mono tracking-tight truncate">
-                          {highlightText(displayNo, debouncedSearch)}
-                        </span>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => handleCopyFileNo(rec._id, displayNo)}
-                      className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shrink-0 ${
-                        isCopied
-                          ? "bg-emerald-500 text-white shadow-sm"
-                          : "bg-white/15 hover:bg-white/25 text-white backdrop-blur-xs"
-                      }`}
-                      title="Dosya Numarasını Kopyala"
-                    >
-                      {isCopied ? (
-                        <>
-                          <Check className="w-3.5 h-3.5" />
-                          <span>Kopyalandı</span>
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="w-3.5 h-3.5" />
-                          <span>Kopyala</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
-
-                  {/* Orta Gövde: Ad Soyad, TC, Eş, Mahalle, Yardım */}
-                  <div className="p-4 space-y-3 flex-1">
-                    <div>
-                      {isEmptyRec ? (
-                        <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-bold bg-amber-100 text-amber-800 border border-amber-200">
-                          Boş Dosya
-                        </span>
-                      ) : (
-                        <h3 className="text-lg font-extrabold text-slate-900 leading-snug">
-                          {highlightText(rec.applicantName, debouncedSearch)}
-                        </h3>
-                      )}
-
-                      <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-600">
-                        {rec.tcNo && (
-                          <span className="inline-flex items-center gap-1 font-mono font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">
-                            TC: {highlightText(rec.tcNo, debouncedSearch)}
-                          </span>
-                        )}
-                        {rec.spouseName && (
-                          <span className="inline-flex items-center gap-1">
-                            <Heart className="w-3.5 h-3.5 text-rose-400" />
-                            <span>Eş: {highlightText(rec.spouseName, debouncedSearch)}</span>
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-1.5 pt-1 border-t border-slate-100">
-                      {neigh && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold">
-                          <MapPin className="w-3 h-3 text-slate-400" />
-                          {highlightText(neigh, debouncedSearch)}
-                        </span>
-                      )}
-                      {rec.helpType && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 text-[11px] font-semibold">
-                          {highlightText(rec.helpType, debouncedSearch)}
-                        </span>
-                      )}
-                      {rec.sheetName && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-blue-50 text-blue-700 text-[11px] font-semibold">
-                          <Layers className="w-3 h-3 text-blue-400" />
-                          {rec.sheetName}
-                        </span>
-                      )}
-                      {formatTurkishDate(rec.applicationDate) && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-mono font-semibold">
-                          <Calendar className="w-3 h-3 text-slate-400" />
-                          {formatTurkishDate(rec.applicationDate)}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Alt Çubuk: Durum ve Hızlı Düzenleme */}
-                  <div className="px-4 py-2.5 bg-slate-50/80 border-t border-slate-100 flex items-center justify-between gap-2">
-                    <span
-                      className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                        rec.fileStatus === "Aktif"
-                          ? "bg-emerald-100 text-emerald-800"
-                          : rec.fileStatus === "Boş Dosya"
-                          ? "bg-amber-100 text-amber-800"
-                          : "bg-slate-200 text-slate-700"
-                      }`}
-                    >
-                      {rec.fileStatus || "Aktif"}
-                    </span>
-
-                    {canManage && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          isEmptyRec ? openFormModalForEmpty(rec) : openFormModalForEdit(rec)
-                        }
-                        className="inline-flex items-center gap-1 text-xs font-bold text-blue-600 hover:text-blue-800 px-2 py-1 rounded-lg hover:bg-blue-50 transition-colors"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        {isEmptyRec ? "Dosyayı Doldur" : "Düzenle"}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* EXCEL SEKME TABS (SEKMELİ GÖRÜNÜM) */}
-      {sheets.length > 0 && (
-        <div className="order-3 md:order-5 bg-white p-3 rounded-2xl border border-slate-200/80 shadow-sm flex items-center justify-between gap-3 overflow-x-auto">
-          <div className="flex items-center gap-2 overflow-x-auto py-0.5">
-            <span className="text-xs font-bold text-slate-500 uppercase tracking-wider flex items-center gap-1.5 flex-shrink-0">
-              <Layers className="w-4 h-4 text-indigo-600" />
-              Sekmeler:
-            </span>
-            {sheets.map((s) => (
+              {/* Detaylı Filtre Butonu */}
               <button
-                key={s.name}
                 type="button"
-                onClick={() => handleSelectSheet(s.name)}
-                className={`px-3.5 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-2 whitespace-nowrap ${
-                  selectedSheet === s.name
-                    ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/20"
-                    : "bg-slate-100 text-slate-700 hover:bg-indigo-50 hover:text-indigo-600"
+                onClick={() => setIsAdvancedFilterOpen(!isAdvancedFilterOpen)}
+                className={`h-9 px-2.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+                  isAdvancedFilterOpen || hasActiveFilters
+                    ? "bg-blue-600 border-blue-600 text-white"
+                    : "bg-white border-slate-300 text-slate-700 hover:border-blue-400"
                 }`}
+                title="Detaylı Tarih ve Durum Filtresi"
               >
-                <FileText className="w-3.5 h-3.5" />
-                {s.name}
-                <span
-                  className={`px-1.5 py-0.5 rounded-full text-[10px] ${
-                    selectedSheet === s.name
-                      ? "bg-white/20 text-white"
-                      : "bg-white text-slate-600 border border-slate-200"
-                  }`}
-                >
-                  {s.count}
-                </span>
+                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Filtre</span>
               </button>
-            ))}
-          </div>
 
-          <div className="text-xs text-slate-400 whitespace-nowrap flex-shrink-0 hidden md:block">
-            {tableColumns.length} Sütun Görüntüleniyor
-          </div>
-        </div>
-      )}
-
-      {/* Kayıt Listesi & Tablosu (%100 Mobil Kart + Masaüstü Dinamik Excel Sütun Düzeni) */}
-      <div className="perf-contained-list order-3 md:order-6 bg-white rounded-3xl shadow-sm border border-slate-100 overflow-hidden">
-        {/* MOBİL GÖRÜNÜM: Hızlı Dosya Kartları (Sıfır Yatay Kaydırma) */}
-        <div className="md:hidden divide-y divide-slate-100">
-          {loading && records.length === 0 ? (
-            <div className="py-12 px-4 text-center text-slate-500 text-sm flex items-center justify-center gap-2">
-              <div className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
-              Dosyalar yükleniyor...
-            </div>
-          ) : records.length === 0 ? (
-            <div className="py-12 px-4 text-center text-slate-400 text-sm">
-              Aranan kriterlere uygun dosya kaydı bulunamadı.
-            </div>
-          ) : (
-            records.map((record) => {
-              const displayNo = String(record.applicationNo || "-").replace(/^#/, "");
-              const isEmpty = !record.applicantName || record.applicantName.trim() === "";
-              const isSearchActive = debouncedSearch.trim().length > 0;
-              const isExactHighlight =
-                isSearchActive && ((record as any)._exactMatch || records.length <= 5);
-              const isCopied = copiedId === record._id;
-              const neigh =
-                matchEdirneMahalleKoy(record.neighborhood) || record.neighborhood;
-
-              return (
-                <div
-                  key={`mob-rec-${record._id}`}
-                  className={`p-3.5 space-y-2.5 transition-colors ${
-                    isExactHighlight
-                      ? "bg-amber-50/80 ring-2 ring-inset ring-amber-300"
-                      : isEmpty
-                        ? "bg-amber-50/25"
-                        : "bg-white"
-                  }`}
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="h-9 px-2.5 rounded-xl border border-red-200 bg-red-50 text-red-700 hover:bg-red-100 text-xs font-bold inline-flex items-center gap-1 transition-colors"
+                  title="Tüm Filtreleri Temizle"
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="inline-flex items-baseline gap-0.5 px-2.5 py-1 rounded-xl bg-blue-600 text-white font-mono font-black text-sm shadow-xs shrink-0">
-                        <span className="text-blue-200 text-xs">#</span>
-                        {highlightText(displayNo, debouncedSearch)}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => handleCopyFileNo(record._id, displayNo)}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 border transition-colors shrink-0 ${
-                          isCopied
-                            ? "bg-emerald-500 border-emerald-500 text-white"
-                            : "bg-slate-100 border-slate-200 text-slate-700"
-                        }`}
-                      >
-                        {isCopied ? (
-                          <>
-                            <Check className="w-3 h-3" /> Kopyalandı
-                          </>
-                        ) : (
-                          <>
-                            <Copy className="w-3 h-3" /> Kopyala
-                          </>
-                        )}
-                      </button>
-                    </div>
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">Sıfırla</span>
+                </button>
+              )}
 
-                    <span
-                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${
-                        isEmpty || record.fileStatus === "Boş Dosya"
-                          ? "bg-amber-100 text-amber-800"
-                          : "bg-emerald-100 text-emerald-800"
-                      }`}
-                    >
-                      {isEmpty ? "Boş Dosya" : record.fileStatus || "Aktif"}
-                    </span>
-                  </div>
+              <button
+                type="button"
+                onClick={handleQuickExport}
+                className="h-9 px-2.5 rounded-xl border border-emerald-300 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-extrabold inline-flex items-center gap-1 transition-colors"
+                title="Mevcut listeyi hemen Excel olarak indir"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">Hızlı Excel</span>
+              </button>
+            </div>
+          </div>
 
-                  <div>
-                    {isEmpty ? (
-                      <div className="text-xs font-semibold text-amber-700">
-                        Atanmamış boş arşiv dosyası
-                      </div>
-                    ) : (
-                      <div className="text-sm font-extrabold text-slate-900 leading-snug">
-                        {highlightText(record.applicantName, debouncedSearch)}
-                      </div>
-                    )}
+          {/* Açılır Kompakt Detaylı Filtre Satırı */}
+          {isAdvancedFilterOpen && (
+            <div className="px-4 py-2.5 bg-slate-100/80 border-b border-slate-200/80 grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div className="flex items-center gap-2">
+                <label className="text-[11px] font-bold text-slate-600 uppercase whitespace-nowrap">
+                  Dosya Durumu:
+                </label>
+                <select
+                  value={statusFilter}
+                  onChange={(e) => {
+                    setStatusFilter(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  className="flex-1 h-8 px-2.5 border border-slate-300 rounded-lg text-xs bg-white font-semibold"
+                >
+                  <option value="all">Tüm Durumlar</option>
+                  <option value="Aktif">Sadece Aktif Dosyalar</option>
+                  <option value="Boş Dosya">Sadece Boş Dosyalar</option>
+                  <option value="Pasif">Pasif Dosyalar</option>
+                  <option value="Arşiv">Arşivlenmiş Dosyalar</option>
+                </select>
+              </div>
 
-                    <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
-                      {record.tcNo && (
-                        <span className="font-mono font-bold bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md">
-                          TC: {highlightText(record.tcNo, debouncedSearch)}
-                        </span>
-                      )}
-                      {record.spouseName && (
-                        <span className="inline-flex items-center gap-1 bg-rose-50 text-rose-700 px-2 py-0.5 rounded-md font-medium">
-                          Eş: {highlightText(record.spouseName, debouncedSearch)}
-                        </span>
-                      )}
-                      {neigh && (
-                        <span className="inline-flex items-center gap-1 bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md font-medium">
-                          <MapPin className="w-3 h-3 text-slate-400" />
-                          {highlightText(neigh, debouncedSearch)}
-                        </span>
-                      )}
-                      {record.helpType && (
-                        <span className="bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-md font-semibold">
-                          {highlightText(record.helpType, debouncedSearch)}
-                        </span>
-                      )}
-                    </div>
-                  </div>
+              <div className="flex items-center gap-2">
+                <label className="text-[11px] font-bold text-slate-600 uppercase whitespace-nowrap">
+                  Başlangıç:
+                </label>
+                <input
+                  type="date"
+                  value={dateStart}
+                  onChange={(e) => {
+                    setDateStart(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  className="flex-1 h-8 px-2.5 border border-slate-300 rounded-lg text-xs bg-white font-semibold"
+                />
+              </div>
 
-                  {canManage && (
-                    <div className="pt-2 border-t border-slate-100 flex items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          isEmpty
-                            ? openFormModalForEmpty(record)
-                            : openFormModalForEdit(record)
-                        }
-                        className="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold inline-flex items-center gap-1"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                        {isEmpty ? "Dosyayı Doldur" : "Düzenle"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteRecord(record)}
-                        aria-label="Dosyayı sil"
-                        className="p-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-600"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })
+              <div className="flex items-center gap-2">
+                <label className="text-[11px] font-bold text-slate-600 uppercase whitespace-nowrap">
+                  Bitiş:
+                </label>
+                <input
+                  type="date"
+                  value={dateEnd}
+                  onChange={(e) => {
+                    setDateEnd(e.target.value);
+                    setCurrentPage(1);
+                  }}
+                  className="flex-1 h-8 px-2.5 border border-slate-300 rounded-lg text-xs bg-white font-semibold"
+                />
+              </div>
+            </div>
           )}
-        </div>
 
-        <div
-          role="region"
-          aria-label="Hane ve başvuru dosyaları listesi"
-          className="hidden md:block w-full overflow-hidden"
-        >
-          <table className="w-full table-fixed text-left border-collapse text-sm">
-            <thead>
-              <tr className="bg-slate-50/90 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-600">
-                <th
-                  scope="col"
-                  className="py-3 px-2 font-extrabold w-[52px] text-center"
-                >
-                  #
-                </th>
-                {tableColumns.map((col) => {
-                  const displayHeader = formatTableColumnHeader(col);
-                  return (
-                    <th
-                      key={col}
-                      scope="col"
-                      title={displayHeader}
-                      className={`py-3 px-2.5 font-extrabold text-slate-700 text-left overflow-hidden ${getTableColumnWidthClass(
-                        col
-                      )}`}
-                    >
-                      <span className="block truncate">{displayHeader}</span>
-                    </th>
+          {/* Arama Yapıldığında Kompakt Arşiv Dosya Numarası Vitrini */}
+          {debouncedSearch.trim().length > 0 && records.length > 0 && (
+            <div className="px-3.5 py-2.5 sm:px-4 bg-blue-50/70 border-b border-blue-200/80 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-extrabold text-blue-950 flex items-center gap-1.5">
+                  <Archive className="w-3.5 h-3.5 text-blue-600" />
+                  <span>
+                    Eşleşen Fiziki Arşiv Dosyaları ({records.length}
+                    {totalRecords > records.length ? ` / ${totalRecords}` : ""})
+                  </span>
+                </span>
+                <span className="text-[11px] font-semibold text-blue-700">
+                  Kopyalamak için dosya numarasına tıklayın
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                {records.slice(0, 6).map((rec) => {
+                  const { prefix, mainNo, fullNo } = parseApplicationNoParts(
+                    String(rec.applicationNo || "-")
                   );
-                })}
-                {canManage && (
-                  <th
-                    scope="col"
-                    className="py-3 px-2.5 font-extrabold text-slate-700 text-right w-[82px]"
-                  >
-                    İşlemler
-                  </th>
-                )}
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {loading && records.length === 0 ? (
-                <tr>
-                  <td colSpan={tableColumns.length + 2} className="py-12 text-center text-slate-500">
-                    <div className="flex items-center justify-center gap-2">
-                      <div className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
-                      Dosyalar yükleniyor...
-                    </div>
-                  </td>
-                </tr>
-              ) : records.length === 0 ? (
-                <tr>
-                  <td colSpan={tableColumns.length + 2} className="py-12 text-center text-slate-400">
-                    Aranan kriterlere uygun dosya kaydı bulunamadı.
-                  </td>
-                </tr>
-              ) : (
-                records.map((record, idx) => {
-                  const isEmpty = !record.applicantName || record.applicantName.trim() === "";
-                  const isSearchActive = debouncedSearch.trim().length > 0;
-                  const isExactHighlight =
-                    isSearchActive && ((record as any)._exactMatch || records.length <= 5);
+                  const isEmptyRec = !rec.applicantName || rec.applicantName.trim() === "";
+                  const isCopied = copiedId === rec._id;
+                  const neigh = matchEdirneMahalleKoy(rec.neighborhood) || rec.neighborhood;
 
                   return (
-                    <tr
-                      key={record._id}
-                      className={`transition-colors ${
-                        isExactHighlight
-                          ? "bg-amber-50/90 hover:bg-amber-100/80 ring-2 ring-inset ring-amber-400"
-                          : isEmpty
-                            ? "bg-amber-50/30 hover:bg-blue-50/30"
-                            : "even:bg-slate-50/40 odd:bg-white hover:bg-blue-50/35"
-                      }`}
+                    <div
+                      key={`spotlight-${rec._id}`}
+                      className="bg-white rounded-xl border border-blue-200/90 px-3 py-2 flex items-center justify-between gap-2.5 shadow-2xs"
                     >
-                      {/* Sıra No */}
-                      <td className="py-2.5 px-2 font-mono text-xs text-slate-400 text-center align-middle overflow-hidden">
-                        <div className="flex flex-col items-center gap-0.5">
-                          <span
-                            className={`tabular-nums ${
-                              isExactHighlight ? "font-bold text-amber-800" : ""
-                            }`}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleCopyFileNo(rec._id, fullNo)}
+                            title={`Dosya Numarasını Kopyala: #${fullNo}`}
+                            className="inline-flex items-baseline gap-0.5 px-2 py-0.5 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-700 text-white font-mono whitespace-nowrap shrink-0"
                           >
-                            {(currentPage - 1) * pageSize + idx + 1}
-                          </span>
-                          {isExactHighlight && (
-                            <span className="px-1 py-0.5 rounded text-[9px] font-extrabold bg-amber-400/90 text-amber-950">
-                              Eşleşme
+                            {prefix && (
+                              <span className="text-[10px] font-semibold text-blue-200">
+                                #{prefix}
+                              </span>
+                            )}
+                            <span className="text-sm font-black text-white tabular-nums">
+                              {!prefix && "#"}
+                              {highlightText(mainNo, debouncedSearch)}
+                            </span>
+                          </button>
+                          {isEmptyRec ? (
+                            <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-100 text-amber-800">
+                              Boş Dosya
+                            </span>
+                          ) : (
+                            <span className="text-xs font-extrabold text-slate-900 truncate">
+                              {highlightText(rec.applicantName, debouncedSearch)}
                             </span>
                           )}
                         </div>
-                      </td>
+                        <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
+                          {rec.tcNo && (
+                            <span className="font-mono font-bold text-slate-700">
+                              TC: {highlightText(rec.tcNo, debouncedSearch)}
+                            </span>
+                          )}
+                          {rec.spouseName && (
+                            <span className="truncate">
+                              Eş: {highlightText(rec.spouseName, debouncedSearch)}
+                            </span>
+                          )}
+                          {neigh && (
+                            <span className="text-slate-500 truncate">{neigh}</span>
+                          )}
+                        </div>
+                      </div>
 
-                      {/* Dinamik Excel Sütunları (Taşmadan %100 Ekrana Sığar) */}
-                      {tableColumns.map((col) => (
-                        <td
-                          key={col}
-                          className="py-2.5 px-2.5 align-middle min-w-0 overflow-hidden"
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => handleCopyFileNo(rec._id, fullNo)}
+                          className={`p-1.5 rounded-lg text-xs font-bold transition-colors ${
+                            isCopied
+                              ? "bg-emerald-600 text-white"
+                              : "bg-slate-100 hover:bg-blue-100 text-slate-700 hover:text-blue-800"
+                          }`}
+                          title="Dosya No Kopyala"
                         >
-                          {renderCellContent(col, record)}
-                        </td>
-                      ))}
-
-                      {/* İşlemler */}
-                      {canManage && (
-                        <td className="py-2.5 px-2.5 text-right align-middle overflow-hidden">
-                          <div className="inline-flex items-center justify-end gap-1">
-                            <button
-                              type="button"
-                              onClick={() => openFormModalForEdit(record)}
-                              aria-label="Dosyayı düzenle"
-                              className="w-7.5 h-7.5 inline-flex items-center justify-center text-blue-700 bg-blue-50 hover:bg-blue-600 hover:text-white border border-blue-200/80 hover:border-blue-600 rounded-lg transition-colors shrink-0"
-                              title="Düzenle"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleDeleteRecord(record)}
-                              aria-label="Dosyayı sil"
-                              className="w-7.5 h-7.5 inline-flex items-center justify-center text-red-600 bg-red-50 hover:bg-red-600 hover:text-white border border-red-200/80 hover:border-red-600 rounded-lg transition-colors shrink-0"
-                              title="Sil"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </td>
-                      )}
-                    </tr>
+                          {isCopied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                        </button>
+                        {canManage && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              isEmptyRec ? openFormModalForEmpty(rec) : openFormModalForEdit(rec)
+                            }
+                            className="p-1.5 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white transition-colors"
+                            title={isEmptyRec ? "Boş Dosyayı Doldur" : "Düzenle"}
+                          >
+                            <Edit3 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
                   );
-                })
-              )}
-            </tbody>
-          </table>
-        </div>
+                })}
+              </div>
+            </div>
+          )}
 
-        {/* ========================================================= */}
-        {/* SAYFALAMA KONTROLLERİ (PAGINATION)                         */}
-        {/* ========================================================= */}
-        <div className="p-4 border-t border-slate-100 flex flex-col sm:flex-row justify-between items-center gap-3 bg-slate-50/50">
-          <div className="text-xs text-slate-500 font-medium">
-            Sayfa <strong>{currentPage}</strong> / <strong>{totalPages || 1}</strong>{" "}
-            (Toplam {totalRecords} Kayıt)
+          {/* MOBİL GÖRÜNÜM: Kompakt Dosya Kartları */}
+          <div className="md:hidden divide-y divide-slate-100">
+            {loading && records.length === 0 ? (
+              <div className="py-10 px-4 text-center text-slate-500 text-xs flex items-center justify-center gap-2">
+                <div className="w-4 h-4 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                Dosyalar yükleniyor...
+              </div>
+            ) : records.length === 0 ? (
+              <div className="py-10 px-4 text-center text-slate-400 text-xs">
+                Aranan kriterlere uygun dosya kaydı bulunamadı.
+              </div>
+            ) : (
+              records.map((record) => {
+                const { prefix, mainNo, fullNo } = parseApplicationNoParts(
+                  String(record.applicationNo || "-")
+                );
+                const isEmpty = !record.applicantName || record.applicantName.trim() === "";
+                const isSearchActive = debouncedSearch.trim().length > 0;
+                const isExactHighlight =
+                  isSearchActive && ((record as any)._exactMatch || records.length <= 5);
+                const isCopied = copiedId === record._id;
+                const neigh =
+                  matchEdirneMahalleKoy(record.neighborhood) || record.neighborhood;
+
+                return (
+                  <div
+                    key={`mob-rec-${record._id}`}
+                    className={`p-3 space-y-2 transition-colors ${
+                      isExactHighlight
+                        ? "bg-amber-50/80 ring-2 ring-inset ring-amber-300"
+                        : isEmpty
+                          ? "bg-amber-50/25"
+                          : "bg-white"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <span className="inline-flex items-baseline gap-0.5 px-2.5 py-1 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-700 text-white font-mono shadow-xs shrink-0 whitespace-nowrap">
+                          {prefix ? (
+                            <>
+                              <span className="text-[10px] font-semibold text-blue-200">
+                                #{prefix}
+                              </span>
+                              <span className="text-sm font-black text-white tabular-nums">
+                                {highlightText(mainNo, debouncedSearch)}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <span className="text-blue-200 text-xs font-bold">#</span>
+                              <span className="text-sm font-black text-white tabular-nums">
+                                {highlightText(mainNo, debouncedSearch)}
+                              </span>
+                            </>
+                          )}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopyFileNo(record._id, fullNo)}
+                          className={`px-2 py-1 rounded-lg text-[11px] font-bold inline-flex items-center gap-1 border transition-colors shrink-0 ${
+                            isCopied
+                              ? "bg-emerald-500 border-emerald-500 text-white"
+                              : "bg-slate-100 border-slate-200 text-slate-700"
+                          }`}
+                        >
+                          {isCopied ? (
+                            <>
+                              <Check className="w-3 h-3" /> Kopyalandı
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3 h-3" /> Kopyala
+                            </>
+                          )}
+                        </button>
+                      </div>
+
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
+                          isEmpty || record.fileStatus === "Boş Dosya"
+                            ? "bg-amber-100 text-amber-800"
+                            : "bg-emerald-100 text-emerald-800"
+                        }`}
+                      >
+                        {isEmpty ? "Boş Dosya" : record.fileStatus || "Aktif"}
+                      </span>
+                    </div>
+
+                    <div>
+                      {isEmpty ? (
+                        <div className="text-xs font-semibold text-amber-700">
+                          Atanmamış boş arşiv dosyası
+                        </div>
+                      ) : (
+                        <div className="text-sm font-extrabold text-slate-900 leading-snug">
+                          {highlightText(record.applicantName, debouncedSearch)}
+                        </div>
+                      )}
+
+                      <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-slate-600">
+                        {record.tcNo && (
+                          <span className="font-mono font-bold bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md">
+                            TC: {highlightText(record.tcNo, debouncedSearch)}
+                          </span>
+                        )}
+                        {record.spouseName && (
+                          <span className="inline-flex items-center gap-1 bg-rose-50 text-rose-700 px-2 py-0.5 rounded-md font-medium">
+                            Eş: {highlightText(record.spouseName, debouncedSearch)}
+                          </span>
+                        )}
+                        {neigh && (
+                          <span className="inline-flex items-center gap-1 bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md font-medium">
+                            <MapPin className="w-3 h-3 text-slate-400" />
+                            {highlightText(neigh, debouncedSearch)}
+                          </span>
+                        )}
+                        {record.helpType && (
+                          <span className="bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded-md font-semibold">
+                            {highlightText(record.helpType, debouncedSearch)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    {canManage && (
+                      <div className="pt-1.5 border-t border-slate-100 flex items-center justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isEmpty
+                              ? openFormModalForEmpty(record)
+                              : openFormModalForEdit(record)
+                          }
+                          className="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-bold inline-flex items-center gap-1"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          {isEmpty ? "Dosyayı Doldur" : "Düzenle"}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteRecord(record)}
+                          aria-label="Dosyayı sil"
+                          className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })
+            )}
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <button
-              onClick={() => setCurrentPage(1)}
-              disabled={currentPage <= 1 || loading}
-              className="p-2 border border-slate-200 rounded-xl bg-white hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-white text-slate-700 transition-colors"
-              title="İlk Sayfa"
-            >
-              <ChevronsLeft className="w-4 h-4" />
-            </button>
-            <button
-              onClick={() => setCurrentPage((p) => Math.max(p - 1, 1))}
-              disabled={currentPage <= 1 || loading}
-              className="px-3 py-1.5 border border-slate-200 rounded-xl bg-white hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-white text-slate-700 text-xs font-semibold transition-colors flex items-center gap-1"
-            >
-              <ChevronLeft className="w-3.5 h-3.5" />
-              Önceki
-            </button>
+          {/* MASAÜSTÜ RESMİ KURUM TABLOSU (Dilekçeler Sayfası İle Birebir Uyumlu Zebra Tablo) */}
+          <div
+            role="region"
+            aria-label="Hane ve başvuru dosyaları listesi"
+            className="hidden md:block w-full overflow-x-auto"
+          >
+            <table className="w-full table-fixed text-left border-collapse text-xs sm:text-sm">
+              <thead>
+                <tr className="bg-slate-800 text-white text-[11px] font-bold uppercase tracking-wider">
+                  <th
+                    scope="col"
+                    className="py-2.5 px-2.5 font-extrabold w-[52px] text-center"
+                  >
+                    #
+                  </th>
+                  {tableColumns.map((col) => {
+                    const displayHeader = formatTableColumnHeader(col);
+                    return (
+                      <th
+                        key={col}
+                        scope="col"
+                        title={displayHeader}
+                        className={`py-2.5 px-2.5 font-extrabold text-left overflow-hidden ${getTableColumnWidthClass(
+                          col
+                        )}`}
+                      >
+                        <span className="block truncate">{displayHeader}</span>
+                      </th>
+                    );
+                  })}
+                  {canManage && (
+                    <th
+                      scope="col"
+                      className="py-2.5 px-2.5 font-extrabold text-right w-[84px]"
+                    >
+                      İşlemler
+                    </th>
+                  )}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/70">
+                {loading && records.length === 0 ? (
+                  <tr>
+                    <td colSpan={tableColumns.length + 2} className="py-10 text-center text-slate-500">
+                      <div className="flex items-center justify-center gap-2">
+                        <div className="w-4 h-4 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                        Dosyalar yükleniyor...
+                      </div>
+                    </td>
+                  </tr>
+                ) : records.length === 0 ? (
+                  <tr>
+                    <td colSpan={tableColumns.length + 2} className="py-10 text-center text-slate-400">
+                      Aranan kriterlere uygun dosya kaydı bulunamadı.
+                    </td>
+                  </tr>
+                ) : (
+                  records.map((record, idx) => {
+                    const isEmpty = !record.applicantName || record.applicantName.trim() === "";
+                    const isSearchActive = debouncedSearch.trim().length > 0;
+                    const isExactHighlight =
+                      isSearchActive && ((record as any)._exactMatch || records.length <= 5);
 
-            {/* Sayfa Butonları */}
-            <div className="flex items-center gap-1 px-1">
-              {getPaginationPages(currentPage, totalPages).map((pageNum) => (
-                <button
-                  key={pageNum}
-                  onClick={() => setCurrentPage(pageNum)}
-                  className={`w-8 h-8 rounded-xl text-xs font-bold transition-all ${
-                    currentPage === pageNum
-                      ? "bg-blue-600 text-white shadow-md shadow-blue-600/20"
-                      : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
-                  }`}
-                >
-                  {pageNum}
-                </button>
-              ))}
+                    return (
+                      <tr
+                        key={record._id}
+                        className={`transition-colors ${
+                          isExactHighlight
+                            ? "bg-amber-50/90 hover:bg-amber-100/80 ring-1 ring-inset ring-amber-400"
+                            : isEmpty
+                              ? "bg-amber-50/35 hover:bg-amber-50/60"
+                              : idx % 2 === 1
+                                ? "bg-slate-50/90 hover:bg-blue-50/50"
+                                : "bg-white hover:bg-blue-50/50"
+                        }`}
+                      >
+                        {/* Sıra No */}
+                        <td className="py-2 px-2 font-mono text-xs font-bold text-slate-500 text-center align-middle tabular-nums">
+                          {(currentPage - 1) * pageSize + idx + 1}
+                        </td>
+
+                        {/* Dinamik Excel Sütunları */}
+                        {tableColumns.map((col) => (
+                          <td
+                            key={col}
+                            className="py-2 px-2.5 align-middle min-w-0 overflow-hidden"
+                          >
+                            {renderCellContent(col, record)}
+                          </td>
+                        ))}
+
+                        {/* İşlemler */}
+                        {canManage && (
+                          <td className="py-2 px-2.5 text-right align-middle">
+                            <div className="inline-flex items-center justify-end gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  isEmpty
+                                    ? openFormModalForEmpty(record)
+                                    : openFormModalForEdit(record)
+                                }
+                                aria-label="Dosyayı düzenle"
+                                className="w-7 h-7 inline-flex items-center justify-center text-blue-700 bg-blue-50 hover:bg-blue-600 hover:text-white border border-blue-200/80 hover:border-blue-600 rounded-lg transition-colors shrink-0"
+                                title={isEmpty ? "Boş Dosyayı Doldur" : "Düzenle"}
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteRecord(record)}
+                                aria-label="Dosyayı sil"
+                                className="w-7 h-7 inline-flex items-center justify-center text-red-600 bg-red-50 hover:bg-red-600 hover:text-white border border-red-200/80 hover:border-red-600 rounded-lg transition-colors shrink-0"
+                                title="Sil"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          {/* ========================================================= */}
+          {/* KOMPAKT SAYFALAMA KONTROLLERİ (PAGINATION)                 */}
+          {/* ========================================================= */}
+          <div className="px-4 py-2.5 border-t border-slate-200/80 flex flex-col sm:flex-row justify-between items-center gap-2.5 bg-slate-50/70">
+            <div className="text-xs text-slate-600 font-semibold tabular-nums">
+              Toplam <strong>{totalRecords}</strong> kayıttan{" "}
+              <strong>
+                {totalRecords === 0 ? 0 : (currentPage - 1) * pageSize + 1}–
+                {Math.min(currentPage * pageSize, totalRecords)}
+              </strong>{" "}
+              arası gösteriliyor (Sayfa {currentPage} / {totalPages || 1})
             </div>
 
-            <button
-              onClick={() => setCurrentPage((p) => Math.min(p + 1, totalPages))}
-              disabled={currentPage >= totalPages || loading}
-              className="px-3 py-1.5 border border-slate-200 rounded-xl bg-white hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-white text-slate-700 text-xs font-semibold transition-colors flex items-center gap-1"
-            >
-              Sonraki
-              <ChevronRight className="w-3.5 h-3.5" />
-            </button>
-            <button
-              onClick={() => setCurrentPage(totalPages)}
-              disabled={currentPage >= totalPages || loading}
-              className="p-2 border border-slate-200 rounded-xl bg-white hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-white text-slate-700 transition-colors"
-              title="Son Sayfa"
-            >
-              <ChevronsRight className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-1">
+              <button
+                onClick={() => setCurrentPage(1)}
+                disabled={currentPage <= 1 || loading}
+                className="p-1.5 border border-slate-200 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-40 text-slate-700 transition-colors"
+                title="İlk Sayfa"
+              >
+                <ChevronsLeft className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={() => setCurrentPage((p) => Math.max(p - 1, 1))}
+                disabled={currentPage <= 1 || loading}
+                className="px-2.5 py-1 border border-slate-200 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-40 text-slate-700 text-xs font-bold transition-colors flex items-center gap-1"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                Önceki
+              </button>
+
+              <div className="flex items-center gap-1 px-0.5">
+                {getPaginationPages(currentPage, totalPages).map((pageNum) => (
+                  <button
+                    key={pageNum}
+                    onClick={() => setCurrentPage(pageNum)}
+                    className={`w-7 h-7 rounded-lg text-xs font-bold transition-all tabular-nums ${
+                      currentPage === pageNum
+                        ? "bg-blue-600 text-white shadow-2xs"
+                        : "bg-white border border-slate-200 text-slate-700 hover:bg-slate-100"
+                    }`}
+                  >
+                    {pageNum}
+                  </button>
+                ))}
+              </div>
+
+              <button
+                onClick={() => setCurrentPage((p) => Math.min(p + 1, totalPages))}
+                disabled={currentPage >= totalPages || loading}
+                className="px-2.5 py-1 border border-slate-200 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-40 text-slate-700 text-xs font-bold transition-colors flex items-center gap-1"
+              >
+                Sonraki
+                <ChevronRight className="w-3.5 h-3.5" />
+              </button>
+              <button
+                onClick={() => setCurrentPage(totalPages)}
+                disabled={currentPage >= totalPages || loading}
+                className="p-1.5 border border-slate-200 rounded-lg bg-white hover:bg-slate-100 disabled:opacity-40 text-slate-700 transition-colors"
+                title="Son Sayfa"
+              >
+                <ChevronsRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {/* ========================================================= */}
       {/* YÜKLENEN EXCEL DOSYALARINI YÖNET & SİL MODALI              */}
