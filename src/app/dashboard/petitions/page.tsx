@@ -654,6 +654,113 @@ export default function PetitionsPage() {
     }
   };
 
+  const normalizeHeaderAndPreTableSpacingDom = (doc: Document) => {
+    const firstTable = doc.querySelector("table") as HTMLElement | null;
+    const isNodeBeforeTable = (el: HTMLElement) =>
+      !firstTable ||
+      Boolean(el.compareDocumentPosition(firstTable) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+    const buildHeaderDiv = () => {
+      const headerDiv = doc.createElement("div");
+      headerDiv.setAttribute("data-matbu-title", "true");
+      headerDiv.setAttribute(
+        "style",
+        "display:table;width:fit-content;margin:6pt auto 8pt auto;line-height:1.25;"
+      );
+      headerDiv.innerHTML =
+        '<div style="font-weight:bold;text-align:center;white-space:nowrap;">SOSYAL YARDIMLAŞMA VE DAYANIŞMA VAKFI BAŞKANLIĞINA</div>' +
+        '<div style="font-weight:bold;text-align:right;white-space:nowrap;">EDİRNE</div>';
+      return headerDiv;
+    };
+
+    const normUpper = (s: string) =>
+      s
+        .replace(/[\u00a0\u2003\u2002\u200b]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .toLocaleUpperCase("tr-TR");
+
+    // 1. Halihazırda hem başlığı hem EDİRNE'yi içeren kapsayıcı varsa standart bloğa dönüştür
+    const allBlocks = Array.from(doc.querySelectorAll<HTMLElement>("div, p, h1, h2, h3"));
+    let headerNormalized = false;
+
+    for (const el of allBlocks) {
+      if (!el.isConnected || !isNodeBeforeTable(el)) continue;
+      if (firstTable && el.contains(firstTable)) continue;
+      if (el.querySelector("table")) continue;
+      const u = normUpper(el.textContent || "");
+      if (
+        u.includes("YARDIMLAŞMA VE DAYANIŞMA VAKFI BAŞKANLIĞINA") &&
+        u.includes("EDİRNE") &&
+        !u.includes("MUHTAÇLIĞIM") &&
+        !u.includes("MÜRACAAT")
+      ) {
+        el.replaceWith(buildHeaderDiv());
+        headerNormalized = true;
+        break;
+      }
+    }
+
+    // 2. Başlık ve EDİRNE ayrı paragraflarda/satırlarda ise birleştir ve aradaki boş satırları kaldır
+    if (!headerNormalized) {
+      const leafBlocks = Array.from(doc.querySelectorAll<HTMLElement>("p, div, h1, h2, h3")).filter(
+        (el) =>
+          el.isConnected &&
+          isNodeBeforeTable(el) &&
+          (!firstTable || !el.contains(firstTable)) &&
+          !el.querySelector("p, div, table")
+      );
+      const titleEl = leafBlocks.find((el) =>
+        normUpper(el.textContent || "").includes("YARDIMLAŞMA VE DAYANIŞMA VAKFI BAŞKANLIĞINA")
+      );
+      if (titleEl) {
+        const cityEl = leafBlocks.find(
+          (el) => el !== titleEl && /^ED[İI]RNE$/i.test(normUpper(el.textContent || ""))
+        );
+        if (cityEl) {
+          const cityParent = cityEl.parentElement;
+          cityEl.remove();
+          if (
+            cityParent &&
+            cityParent !== doc.body &&
+            !normUpper(cityParent.textContent || "") &&
+            !cityParent.querySelector("img, table")
+          ) {
+            cityParent.remove();
+          }
+        }
+        const targetToReplace =
+          titleEl.parentElement &&
+          titleEl.parentElement !== doc.body &&
+          titleEl.parentElement.getAttribute("data-matbu-title") === "true"
+            ? titleEl.parentElement
+            : titleEl;
+        targetToReplace.replaceWith(buildHeaderDiv());
+      }
+    }
+
+    // 3. Tablodan önceki tüm boş paragraf ve div'leri temizle (tablo üstünde ekstra boş satır kalmasın)
+    Array.from(doc.querySelectorAll<HTMLElement>("p, div")).forEach((el) => {
+      if (!el.isConnected || !isNodeBeforeTable(el)) return;
+      if (firstTable && el.contains(firstTable)) return;
+      if (
+        el.getAttribute("data-matbu-title") === "true" ||
+        el.closest('[data-matbu-title="true"]') ||
+        el.querySelector('[data-matbu-title="true"], img, table')
+      ) {
+        return;
+      }
+      const rawCheck = normUpper(el.textContent || "");
+      if (!rawCheck) {
+        el.remove();
+      }
+    });
+
+    if (firstTable) {
+      firstTable.style.marginTop = "4pt";
+    }
+  };
+
   const normalizePetitionTableHtml = (
     html: string,
     type?: PetitionKind
@@ -664,9 +771,10 @@ export default function PetitionsPage() {
     try {
       const doc = new DOMParser().parseFromString(html, "text/html");
 
-      // Tablo üstten 1 satır boşluk (14pt)
+      normalizeHeaderAndPreTableSpacingDom(doc);
+
       doc.querySelectorAll<HTMLElement>("table").forEach((tbl) => {
-        tbl.style.marginTop = "14pt";
+        tbl.style.marginTop = "4pt";
         if (isCoal) {
           tbl.setAttribute("data-coal-table", "true");
         }
@@ -881,37 +989,19 @@ export default function PetitionsPage() {
             el.innerHTML = formattedHtml;
             el.style.fontSize = "9pt";
             el.style.fontWeight = "normal";
-            el.style.marginTop = "12pt";
-            el.style.marginBottom = "14pt";
+            el.style.marginTop = "6pt";
+            el.style.marginBottom = "4pt";
             el.style.lineHeight = "1.35";
           }
         });
       }
 
       if (isMatbuLike(type)) {
-        doc.querySelectorAll<HTMLElement>("div, p, h1, h2, h3").forEach((div) => {
-          const t = (div.textContent || "").toLocaleUpperCase("tr-TR");
-          if (
-            (t.includes("SOSYAL YARDIMLAŞMA VE DAYANIŞMA") || t.includes("BAŞKANLIĞINA")) &&
-            (t.includes("EDİRNE") || t.includes("VAKFI")) &&
-            !div.querySelector("table")
-          ) {
-            if (div.parentElement && div.parentElement.getAttribute("data-matbu-title") === "true") {
-              return;
-            }
-            div.style.marginTop = "12pt";
-            div.style.marginBottom = "14pt";
-            div.style.marginLeft = "auto";
-            div.style.marginRight = "auto";
-            div.setAttribute("data-matbu-title", "true");
-          }
-        });
-
         if (isStrictBorderlessMatbu) {
           doc.querySelectorAll<HTMLElement>("table").forEach((tbl) => {
             tbl.setAttribute("data-borderless", "true");
             tbl.style.border = "none";
-            tbl.style.marginTop = "14pt";
+            tbl.style.marginTop = "4pt";
           });
         }
 
@@ -984,10 +1074,11 @@ export default function PetitionsPage() {
         el.style.fontWeight = "normal";
       });
 
+      normalizeHeaderAndPreTableSpacingDom(doc);
+
       const firstTable = doc.querySelector("table");
       if (firstTable) {
-        // Tablo üstten 1 satır boşluk
-        (firstTable as HTMLElement).style.marginTop = "14pt";
+        (firstTable as HTMLElement).style.marginTop = "4pt";
       }
 
       doc.querySelectorAll<HTMLElement>("p, div").forEach((el) => {
@@ -995,30 +1086,22 @@ export default function PetitionsPage() {
           !firstTable ||
           Boolean(el.compareDocumentPosition(firstTable) & Node.DOCUMENT_POSITION_FOLLOWING);
 
-        if (isBeforeTable && !el.contains(firstTable)) {
-          const rawCheck = (el.textContent || "").replace(/[\u00a0\u2003\u2002]/g, " ").trim();
+        if (isBeforeTable && (!firstTable || !el.contains(firstTable))) {
+          if (
+            el.getAttribute("data-matbu-title") === "true" ||
+            el.closest('[data-matbu-title="true"]')
+          ) {
+            return;
+          }
+          const rawCheck = (el.textContent || "").replace(/[\u00a0\u2003\u2002\u200b]/g, " ").trim();
           if (!rawCheck && !el.querySelector("img, table")) {
             el.remove();
             return;
           }
-          const rawUpper = rawCheck.toLocaleUpperCase("tr-TR");
-          const isTitleElement =
-            el.hasAttribute("data-matbu-title") ||
-            el.style.width === "fit-content" ||
-            ((rawUpper.includes("SOSYAL YARDIMLAŞMA VE DAYANIŞMA") || rawUpper.includes("BAŞKANLIĞINA")) &&
-              (rawUpper.includes("EDİRNE") || rawUpper.includes("VAKFI")));
-
-          if (isTitleElement) {
-            el.style.marginTop = "12pt";
-            el.style.marginBottom = "14pt";
-            el.style.marginLeft = "auto";
-            el.style.marginRight = "auto";
-            el.style.lineHeight = "1.2";
-            el.setAttribute("data-matbu-title", "true");
-          } else if (el.tagName === "P") {
-            el.style.marginTop = "0";
-            el.style.marginBottom = "0";
-            el.style.lineHeight = "1.25";
+          if (el.tagName === "P") {
+            el.style.marginTop = /muhtaçlığım\s+nedeniyle/i.test(rawCheck) ? "6pt" : "0";
+            el.style.marginBottom = /muhtaçlığım\s+nedeniyle/i.test(rawCheck) ? "4pt" : "0";
+            el.style.lineHeight = "1.3";
           }
         }
 
@@ -1104,24 +1187,7 @@ export default function PetitionsPage() {
     setEditorDateStr(currentDateDot);
 
     let filledHtml = applyPetitionDateToHtml(tpl.htmlContent || "<p></p>", now, true);
-
-    const isDirectHtmlTemplate = (tpl.fileName || "").toLowerCase().endsWith(".html");
-    if (!isDirectHtmlTemplate) {
-      filledHtml = filledHtml
-        .replace(
-          /<p[^>]*>[\s\S]*?(SOSYAL\s+YARDIMLAŞMA\s+VE\s+DAYANIŞMA\s+VAKFI\s+BAŞKANLIĞINA)[\s\S]*?<\/p>\s*<p[^>]*>[\s\S]*?(EDİRNE)[\s\S]*?<\/p>/i,
-          (_m, titleText, cityText) =>
-            `<div data-matbu-title="true" style="width:fit-content;margin:12pt auto 14pt auto;text-align:center;line-height:1.2;"><div style="font-weight:bold;">${titleText.trim()}</div><div style="text-align:right;font-weight:bold;">${cityText.trim()}</div></div>`
-        )
-        .replace(
-          /<p[^>]*>[\s\S]*?(SOSYAL\s+YARDIMLAŞMA\s+VE\s+DAYANIŞMA\s+VAKFI\s+BAŞKANLIĞINA)[\s\S]*?<br\s*\/?>[\s\S]*?(EDİRNE)[\s\S]*?<\/p>/i,
-          (_m, titleText, cityText) =>
-            `<div data-matbu-title="true" style="width:fit-content;margin:12pt auto 14pt auto;text-align:center;line-height:1.2;"><div style="font-weight:bold;">${titleText.trim()}</div><div style="text-align:right;font-weight:bold;">${cityText.trim()}</div></div>`
-        );
-      filledHtml = normalizePetitionTableHtml(filledHtml, type);
-    } else {
-      filledHtml = normalizePetitionTableHtml(filledHtml, type);
-    }
+    filledHtml = normalizePetitionTableHtml(filledHtml, type);
 
     setEditingId(null);
     setEditorType(type);
@@ -2880,8 +2946,10 @@ export default function PetitionsPage() {
           }
           [data-matbu-title],
           div[style*="fit-content"] {
-            margin-top: 10pt !important;
-            margin-bottom: 12pt !important;
+            display: table !important;
+            width: fit-content !important;
+            margin-top: 6pt !important;
+            margin-bottom: 8pt !important;
             margin-left: auto !important;
             margin-right: auto !important;
           }
@@ -2894,7 +2962,7 @@ export default function PetitionsPage() {
             className="w-[210mm] min-w-[210mm] max-w-[210mm] min-h-[294mm] print:w-[210mm] print:max-w-[210mm] print:min-h-[294mm] print:h-auto box-border mx-auto bg-white shadow-xl border border-slate-200 px-[14mm] py-[10mm] print:px-[14mm] print:py-[10mm] text-slate-900 print:shadow-none print:border-none flex flex-col justify-between"
           >
             <div data-petition-a4-content="true" className="shrink-0">
-              <div className="flex justify-center mb-2.5">
+              <div className="flex justify-center mb-1.5">
                 <img
                   src="/logo-vakif.jpg"
                   alt="Vakıf Logosu"
@@ -2906,7 +2974,7 @@ export default function PetitionsPage() {
                 contentEditable
                 suppressContentEditableWarning
                 onInput={() => recalculatePrintFit()}
-                className={`w-full min-h-[195mm] print:min-h-0 text-slate-900 text-[13px] leading-[1.32] focus:outline-none [&_h1]:text-xl [&_h1]:font-bold [&_h1]:mb-2 [&_h2]:text-lg [&_h2]:font-bold [&_h2]:mb-2 [&_p]:m-0 [&_p]:leading-[1.32] [&_table]:w-full [&_table]:!mt-[14pt] [&_table]:border-collapse [&_tr]:!h-auto [&_td]:!py-1 [&_td]:!px-2.5 [&_td]:!align-middle [&_td_p]:!m-0 [&_td_p]:!leading-[1.3] [&_th]:!py-1 [&_th]:!px-2.5 [&_th]:!align-middle [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 [&_[data-live-field]]:!font-normal [&_[data-live-field]]:uppercase [&_[data-value-cell='true']]:!font-normal [&_[data-value-cell='true']]:uppercase [&_[data-value-cell='true']_strong]:!font-normal [&_[data-value-cell='true']_b]:!font-normal ${
+                className={`w-full min-h-[195mm] print:min-h-0 text-slate-900 text-[13px] leading-[1.32] focus:outline-none [&_h1]:text-xl [&_h1]:font-bold [&_h1]:mb-2 [&_h2]:text-lg [&_h2]:font-bold [&_h2]:mb-2 [&_p]:m-0 [&_p]:leading-[1.32] [&_table]:w-full [&_table]:!mt-[4pt] [&_table]:border-collapse [&_tr]:!h-auto [&_td]:!py-1 [&_td]:!px-2.5 [&_td]:!align-middle [&_td_p]:!m-0 [&_td_p]:!leading-[1.3] [&_th]:!py-1 [&_th]:!px-2.5 [&_th]:!align-middle [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 [&_[data-live-field]]:!font-normal [&_[data-live-field]]:uppercase [&_[data-value-cell='true']]:!font-normal [&_[data-value-cell='true']]:uppercase [&_[data-value-cell='true']_strong]:!font-normal [&_[data-value-cell='true']_b]:!font-normal ${
                   editorType === "matbu"
                     ? "[&_td]:!border-0 [&_th]:!border-0"
                     : "[&_td]:border [&_td]:border-black [&_th]:border [&_th]:border-black"
@@ -4943,8 +5011,10 @@ export default function PetitionsPage() {
                 }
                 [data-matbu-title],
                 div[style*="fit-content"] {
-                  margin-top: 10pt !important;
-                  margin-bottom: 12pt !important;
+                  display: table !important;
+                  width: fit-content !important;
+                  margin-top: 6pt !important;
+                  margin-bottom: 8pt !important;
                   margin-left: auto !important;
                   margin-right: auto !important;
                 }
@@ -4954,7 +5024,7 @@ export default function PetitionsPage() {
                 className="w-[210mm] min-w-[210mm] max-w-[210mm] min-h-[294mm] print:w-[210mm] print:max-w-[210mm] print:min-h-[294mm] print:h-auto box-border mx-auto bg-white shadow-md border border-slate-200 px-[14mm] py-[10mm] print:px-[14mm] print:py-[10mm] text-slate-900 print:shadow-none print:border-none flex flex-col justify-between"
               >
                 <div data-petition-a4-content="true" className="shrink-0">
-                  <div className="flex justify-center mb-2.5">
+                  <div className="flex justify-center mb-1.5">
                     <img
                       src="/logo-vakif.jpg"
                       alt="Vakıf Logosu"
@@ -4962,7 +5032,7 @@ export default function PetitionsPage() {
                     />
                   </div>
                   <div
-                    className={`text-slate-900 text-[13px] leading-[1.32] [&_h1]:text-xl [&_h1]:font-bold [&_h1]:mb-2 [&_h2]:text-lg [&_h2]:font-bold [&_h2]:mb-2 [&_p]:m-0 [&_p]:leading-[1.32] [&_table]:w-full [&_table]:!mt-[14pt] [&_table]:border-collapse [&_tr]:!h-auto [&_td]:!py-1 [&_td]:!px-2.5 [&_td]:!align-middle [&_td_p]:!m-0 [&_td_p]:!leading-[1.3] [&_th]:!py-1 [&_th]:!px-2.5 [&_th]:!align-middle [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 [&_[data-live-field]]:!font-normal [&_[data-live-field]]:uppercase [&_[data-value-cell='true']]:!font-normal [&_[data-value-cell='true']]:uppercase [&_[data-value-cell='true']_strong]:!font-normal [&_[data-value-cell='true']_b]:!font-normal ${
+                    className={`text-slate-900 text-[13px] leading-[1.32] [&_h1]:text-xl [&_h1]:font-bold [&_h1]:mb-2 [&_h2]:text-lg [&_h2]:font-bold [&_h2]:mb-2 [&_p]:m-0 [&_p]:leading-[1.32] [&_table]:w-full [&_table]:!mt-[4pt] [&_table]:border-collapse [&_tr]:!h-auto [&_td]:!py-1 [&_td]:!px-2.5 [&_td]:!align-middle [&_td_p]:!m-0 [&_td_p]:!leading-[1.3] [&_th]:!py-1 [&_th]:!px-2.5 [&_th]:!align-middle [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 [&_[data-live-field]]:!font-normal [&_[data-live-field]]:uppercase [&_[data-value-cell='true']]:!font-normal [&_[data-value-cell='true']]:uppercase [&_[data-value-cell='true']_strong]:!font-normal [&_[data-value-cell='true']_b]:!font-normal ${
                       previewPetition.petitionType === "matbu"
                         ? "[&_td]:!border-0 [&_th]:!border-0"
                         : "[&_td]:border [&_td]:border-black [&_th]:border [&_th]:border-black"

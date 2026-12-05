@@ -132,13 +132,6 @@ function htmlToDocxChildren(html: string): Array<Paragraph | Table> {
     const tag = el.tagName.toLowerCase();
 
     if (tag === "table") {
-      // Tablo üstten 1 satır boşluk
-      blocks.push(
-        new Paragraph({
-          spacing: { before: 120, after: 120 },
-          children: [new TextRun({ text: "", size: 22 })],
-        })
-      );
       const isCoalTable = el.getAttribute("data-coal-table") === "true";
       const tableBorderless =
         !isCoalTable &&
@@ -262,7 +255,6 @@ function htmlToDocxChildren(html: string): Array<Paragraph | Table> {
       // "SOSYAL YARDIMLAŞMA VE DAYANIŞMA VAKFI BAŞKANLIĞINA" + "EDİRNE" özel hizalı başlık bloğu
       const rawUpper = (el.textContent || "").trim().toLocaleUpperCase("tr-TR");
       if (
-        tag === "div" &&
         rawUpper.includes("SOSYAL YARDIMLAŞMA VE DAYANIŞMA VAKFI BAŞKANLIĞINA") &&
         rawUpper.includes("EDİRNE")
       ) {
@@ -271,16 +263,17 @@ function htmlToDocxChildren(html: string): Array<Paragraph | Table> {
         blocks.push(
           new Table({
             alignment: AlignmentType.CENTER,
-            width: { size: 6200, type: WidthType.DXA },
+            width: { size: 5550, type: WidthType.DXA },
             rows: [
               new TableRow({
                 children: [
                   new TableCell({
                     borders: cellBorders,
+                    margins: { top: 0, bottom: 0, left: 0, right: 0 },
                     children: [
                       new Paragraph({
                         alignment: AlignmentType.CENTER,
-                        spacing: { before: 240, after: 20 },
+                        spacing: { before: 140, after: 0 },
                         children: [
                           new TextRun({
                             text: "SOSYAL YARDIMLAŞMA VE DAYANIŞMA VAKFI BAŞKANLIĞINA",
@@ -298,10 +291,11 @@ function htmlToDocxChildren(html: string): Array<Paragraph | Table> {
                 children: [
                   new TableCell({
                     borders: cellBorders,
+                    margins: { top: 0, bottom: 0, left: 0, right: 0 },
                     children: [
                       new Paragraph({
                         alignment: AlignmentType.RIGHT,
-                        spacing: { after: 240 },
+                        spacing: { before: 0, after: 140 },
                         children: [
                           new TextRun({
                             text: "EDİRNE",
@@ -363,7 +357,7 @@ function htmlToDocxChildren(html: string): Array<Paragraph | Table> {
           indent: getParagraphIndent(el),
           children: runs.length ? runs : [new TextRun("")],
           spacing: isPetitionIntro
-            ? { before: 240, after: 240 }
+            ? { before: 120, after: 80 }
             : isMatbuTitle
             ? {
                 before: Math.max(marginBefore || 0, 240),

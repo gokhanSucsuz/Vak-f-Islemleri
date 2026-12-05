@@ -286,16 +286,19 @@ function renderTable(tblNode: XmlNode): string {
 
 function alignEdirneHeader(html: string): string {
   // "SOSYAL YARDIMLAŞMA VE DAYANIŞMA VAKFI BAŞKANLIĞINA" + altındaki "EDİRNE" ifadesini
-  // BAŞKANLIĞINA kelimesinin en sağına hizalar, alttan ve üstten 1 satır boşluk (12pt) bırakır.
-  return html.replace(
-    /<p[^>]*>[\s\S]*?(SOSYAL\s+YARDIMLAŞMA\s+VE\s+DAYANIŞMA\s+VAKFI\s+BAŞKANLIĞINA)[\s\S]*?<\/p>\s*<p[^>]*>[\s\S]*?(EDİRNE)[\s\S]*?<\/p>/i,
-    (_m, titleText, cityText) =>
-      `<div data-matbu-title="true" style="width:fit-content;margin:12pt auto 12pt auto;text-align:center;line-height:1.2;"><div style="font-weight:bold;">${titleText.trim()}</div><div style="text-align:right;font-weight:bold;">${cityText.trim()}</div></div>`
-  ).replace(
-    /<p[^>]*>[\s\S]*?(SOSYAL\s+YARDIMLAŞMA\s+VE\s+DAYANIŞMA\s+VAKFI\s+BAŞKANLIĞINA)[\s\S]*?<br\s*\/?>[\s\S]*?(EDİRNE)[\s\S]*?<\/p>/i,
-    (_m, titleText, cityText) =>
-      `<div data-matbu-title="true" style="width:fit-content;margin:12pt auto 12pt auto;text-align:center;line-height:1.2;"><div style="font-weight:bold;">${titleText.trim()}</div><div style="text-align:right;font-weight:bold;">${cityText.trim()}</div></div>`
-  );
+  // BAŞKANLIĞINA kelimesinin son harfi ile EDİRNE kelimesinin son harfi alt alta denk gelecek şekilde hizalar.
+  const headerBlock = (titleText: string, cityText: string) =>
+    `<div data-matbu-title="true" style="display:table;width:fit-content;margin:6pt auto 8pt auto;line-height:1.25;"><div style="font-weight:bold;text-align:center;white-space:nowrap;">${titleText.trim()}</div><div style="font-weight:bold;text-align:right;white-space:nowrap;">${cityText.trim()}</div></div>`;
+
+  return html
+    .replace(
+      /<p[^>]*>(?:(?!<\/p>)[\s\S])*?(SOSYAL\s+YARDIMLAŞMA\s+VE\s+DAYANIŞMA\s+VAKFI\s+BAŞKANLIĞINA)(?:(?!<\/p>)[\s\S])*?<\/p>(?:\s*<p[^>]*>(?:\s|&nbsp;|\u00a0|<br\s*\/?>|<[^>]+>)*<\/p>)*\s*<p[^>]*>(?:(?!<\/p>)[\s\S])*?(EDİRNE)(?:(?!<\/p>)[\s\S])*?<\/p>/i,
+      (_m, titleText, cityText) => headerBlock(titleText, cityText)
+    )
+    .replace(
+      /<p[^>]*>(?:(?!<\/p>)[\s\S])*?(SOSYAL\s+YARDIMLAŞMA\s+VE\s+DAYANIŞMA\s+VAKFI\s+BAŞKANLIĞINA)(?:(?!<\/p>)[\s\S])*?<br\s*\/?>(?:(?!<\/p>)[\s\S])*?(EDİRNE)(?:(?!<\/p>)[\s\S])*?<\/p>/i,
+      (_m, titleText, cityText) => headerBlock(titleText, cityText)
+    );
 }
 
 export async function convertDocxBufferToStyledHtml(buffer: Buffer): Promise<string> {

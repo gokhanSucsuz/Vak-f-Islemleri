@@ -795,8 +795,10 @@
   div[style*="fit-content"],
   p[data-matbu-title],
   div[data-matbu-title] {
-    margin-top: 12pt !important;
-    margin-bottom: 12pt !important;
+    display: table !important;
+    width: fit-content !important;
+    margin-top: 6pt !important;
+    margin-bottom: 8pt !important;
     margin-left: auto !important;
     margin-right: auto !important;
   }
