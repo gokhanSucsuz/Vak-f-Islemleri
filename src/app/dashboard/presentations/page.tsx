@@ -48,6 +48,7 @@ import {
   CopyPlus,
   RotateCcw,
   FileDown,
+  BarChart3,
 } from "lucide-react";
 import ModernConfirmDialog from "@/components/ModernConfirmDialog";
 import PaginationControls from "@/components/PaginationControls";
@@ -1733,8 +1734,10 @@ export default function PresentationsPage() {
   const [savingInlineOrder, setSavingInlineOrder] = useState(false);
   const [hasUnsavedBulkTextEdit, setHasUnsavedBulkTextEdit] = useState(false);
   const [presPage, setPresPage] = useState(1);
-  const [presPageSize, setPresPageSize] = useState(12);
-  const [presViewMode, setPresViewMode] = useState<"card" | "list">("card");
+  const [presPageSize, setPresPageSize] = useState(24);
+  const [presViewMode, setPresViewMode] = useState<"card" | "list">("list");
+  const [showStatsTab, setShowStatsTab] = useState(false);
+  const [folderFilter, setFolderFilter] = useState<"all" | "open" | "closed">("all");
   const [loading, setLoading] = useState(true);
 
   // Şablon Modalı & Kapak Şablonu Modalı (Süper Admin)
@@ -5462,164 +5465,459 @@ export default function PresentationsPage() {
     );
   }
 
+  const totalMeetingsCount = meetings.length;
+  const openMeetingsCount = meetings.filter((m) => m.status === "open").length;
+  const closedMeetingsCount = meetings.filter((m) => m.status === "closed").length;
+  const totalPresentationsCount = meetings.reduce((sum, m) => sum + (m.recordCount || 0), 0);
+  const totalSlidesCount = meetings.reduce((sum, m) => sum + (m.totalSlides || 0), 0);
+
   return (
-    <div className="space-y-6 max-w-[1440px] mx-auto">
-      {/* Başlık ve Uyumlu Kurumsal Aksiyon Barı */}
-      <div className="rounded-3xl p-5 sm:p-6 bg-gradient-to-r from-[#0b192c] via-[#132c52] to-[#1e3a8a] text-white shadow-xl shadow-slate-900/15 border border-slate-800/60 flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
-        <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-          <div className="p-3.5 rounded-2xl bg-gradient-to-br from-blue-500 to-indigo-600 text-white shadow-lg shadow-blue-950/50 ring-1 ring-white/20 shrink-0">
-            <PresentationIcon className="w-6 h-6 sm:w-7 sm:h-7" />
-          </div>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2 mb-1">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white/10 border border-white/15 text-[11px] font-bold text-blue-200">
-                <Sparkles className="w-3 h-3 text-amber-300" />
-                Mütevelli Heyeti Sunu Sistemi
-              </span>
-              {hasOpenMeeting && (
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/30 text-[11px] font-bold text-emerald-200">
-                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                  Aktif Toplantı Açık
-                </span>
-              )}
+    <div className="space-y-4 max-w-[1440px] mx-auto">
+      {/* Kompakt Resmi Kurum Üst Başlık & Sekme Çubuğu */}
+      <div className="rounded-2xl bg-gradient-to-r from-[#0b192c] via-[#132c52] to-[#1e3a8a] text-white shadow-md border border-slate-800/70 px-4 py-3.5 sm:px-5 sm:py-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          {/* Sol: Başlık ve Özet Rozetleri */}
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2.5 rounded-xl bg-white/10 border border-white/15 text-blue-200 shrink-0">
+              <PresentationIcon className="w-5 h-5" />
             </div>
-            <h1 className="text-xl sm:text-2xl font-extrabold text-white tracking-tight">
-              Sunular & Toplantı Slaytları
-            </h1>
-            <p className="text-xs sm:text-sm text-blue-100/85 mt-0.5 max-w-2xl">
-              Hazırlanan hane sunularını anlık görüntüleyin, tek tıkla önizleyin ve toplantı sonunda tek bir PowerPoint (.pptx) dosyası olarak birleştirin.
-            </p>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-lg sm:text-xl font-extrabold text-white tracking-tight leading-tight">
+                  Sunular & Toplantı Slaytları
+                </h1>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-white/10 border border-white/15 text-[11px] font-bold text-blue-200">
+                  Mütevelli Heyeti Sunu Sistemi
+                </span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-500/20 border border-blue-400/30 text-[11px] font-extrabold text-blue-100 tabular-nums">
+                  Toplantı: {totalMeetingsCount}
+                </span>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-500/20 border border-indigo-400/30 text-[11px] font-extrabold text-indigo-100 tabular-nums">
+                  Toplam Sunu: {totalPresentationsCount}
+                </span>
+                {hasOpenMeeting && activeOpenMeeting && (
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-emerald-500/20 border border-emerald-400/30 text-[11px] font-bold text-emerald-200">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    <span>Aktif: {activeOpenMeeting.title}</span>
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-blue-100/80 mt-0.5 truncate">
+                Hane sunularını görüntüleyin, tam ekran projeksiyonla sunun ve toplantı sonunda tek bir PowerPoint (.pptx) veya PDF dosyası olarak birleştirin.
+              </p>
+            </div>
+          </div>
+
+          {/* Sağ: Kompakt Aksiyon Butonları */}
+          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+            {isSuperAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setIsCoverModalOpen(true)}
+                  title="Tüm toplantı slaytlarının en başında (1. sayfa) görünecek Kapak Şablonunu yükle ve yönet"
+                  className={`h-9 px-3 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                    activeCoverTemplate
+                      ? "bg-amber-400/20 hover:bg-amber-400/30 text-amber-100 border border-amber-300/35"
+                      : "bg-white/10 hover:bg-white/15 text-slate-200 border border-white/15"
+                  }`}
+                >
+                  <Sparkles aria-hidden="true" className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                  <span>Kapak {activeCoverTemplate ? "• Aktif" : "(Yok)"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsTemplateModalOpen(true)}
+                  className="h-9 px-3 rounded-xl bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-all whitespace-nowrap"
+                >
+                  <Upload aria-hidden="true" className="w-3.5 h-3.5 text-blue-200 shrink-0" />
+                  <span>Şablonlar ({templates.length})</span>
+                </button>
+              </>
+            )}
+
+            {isManager && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (hasOpenMeeting) {
+                    toast.error(
+                      "Açık bir toplantı varken yeni toplantı açılamaz. Önce mevcut toplantıyı kapatın."
+                    );
+                    return;
+                  }
+                  setIsNewMeetingOpen(true);
+                }}
+                disabled={hasOpenMeeting}
+                title={
+                  hasOpenMeeting
+                    ? "Açık toplantı kapatılmadan yeni toplantı açılamaz"
+                    : "Yeni Toplantı Aç"
+                }
+                className="h-9 px-3 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/35 disabled:bg-white/5 border border-emerald-400/35 disabled:border-white/10 disabled:text-slate-400 text-emerald-100 text-xs font-bold inline-flex items-center gap-1.5 transition-all whitespace-nowrap"
+              >
+                <FolderOpen className="w-3.5 h-3.5 shrink-0" />
+                <span>Yeni Toplantı Aç</span>
+              </button>
+            )}
+
+            {hasOpenMeeting && (
+              <button
+                type="button"
+                onClick={() => setImportClosedModalOpen(true)}
+                className="h-9 px-3 rounded-xl bg-teal-500/25 hover:bg-teal-500/35 border border-teal-400/35 text-teal-100 text-xs font-bold inline-flex items-center gap-1.5 transition-all whitespace-nowrap"
+                title="Kapatılmış eski toplantılardaki sunuları aktif toplantıya kopyalayın"
+              >
+                <Copy className="w-3.5 h-3.5 shrink-0" />
+                <span>Eski Toplantıdan Sunu Al</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={handleStartNew}
+              className="h-10 px-4 rounded-xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 hover:from-amber-400 hover:via-orange-500 hover:to-rose-400 text-white text-xs sm:text-sm font-extrabold shadow-md shadow-orange-950/30 ring-1 ring-white/25 inline-flex items-center gap-1.5 whitespace-nowrap transition-all active:scale-95"
+            >
+              <Plus className="w-4 h-4 stroke-[2.6]" />
+              <span>Yeni Sunu Hazırla</span>
+            </button>
           </div>
         </div>
 
-        <div className="flex flex-wrap sm:flex-nowrap items-center justify-end gap-2.5 w-full xl:w-auto shrink-0">
-          {(isSuperAdmin || isManager) && (
-            <div className="flex flex-wrap sm:flex-nowrap items-center gap-1.5 p-1.5 rounded-2xl bg-white/[0.07] border border-white/15 backdrop-blur-xs w-full sm:w-auto">
-              {isSuperAdmin && (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setIsCoverModalOpen(true)}
-                    title="Tüm toplantı slaytlarının en başında (1. sayfa) görünecek Kapak Şablonunu yükle ve yönet"
-                    className={`flex-1 sm:flex-none h-9.5 px-3.5 rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap active:scale-95 ${
-                      activeCoverTemplate
-                        ? "bg-amber-400/20 hover:bg-amber-400/30 text-amber-100 border border-amber-300/35"
-                        : "bg-white/5 hover:bg-white/15 text-slate-200 border border-white/10"
-                    }`}
-                  >
-                    <Sparkles aria-hidden="true" className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-                    <span>Kapak {activeCoverTemplate ? "• Aktif" : "(Yok)"}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsTemplateModalOpen(true)}
-                    className="flex-1 sm:flex-none h-9.5 px-3.5 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap active:scale-95"
-                  >
-                    <Upload aria-hidden="true" className="w-3.5 h-3.5 text-blue-200 shrink-0" />
-                    <span>Şablonlar ({templates.length})</span>
-                  </button>
-                </>
-              )}
-              {isManager && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (hasOpenMeeting) {
-                      toast.error(
-                        "Açık bir toplantı varken yeni toplantı açılamaz. Önce mevcut toplantıyı kapatın."
-                      );
-                      return;
-                    }
-                    setIsNewMeetingOpen(true);
-                  }}
-                  disabled={hasOpenMeeting}
-                  title={
-                    hasOpenMeeting
-                      ? "Açık toplantı kapatılmadan yeni toplantı açılamaz"
-                      : "Yeni Toplantı Aç"
-                  }
-                  className="flex-1 sm:flex-none h-9.5 px-3.5 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/35 disabled:bg-white/5 border border-emerald-400/35 disabled:border-white/10 disabled:text-slate-400 text-emerald-100 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition-all whitespace-nowrap active:scale-95"
-                >
-                  <FolderOpen className="w-3.5 h-3.5 shrink-0" />
-                  <span>Yeni Toplantı Aç</span>
-                </button>
-              )}
-            </div>
-          )}
-
-          {hasOpenMeeting && (
+        {/* Alt Sekme Çubuğu & Hızlı Toplantı Geçişi */}
+        <div className="mt-3 pt-2.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
+          <div role="tablist" aria-label="Sunu modülü sekmeleri" className="flex flex-wrap items-center gap-1.5">
             <button
               type="button"
-              onClick={() => setImportClosedModalOpen(true)}
-              className="w-full sm:w-auto h-11 px-5 rounded-2xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white text-xs sm:text-sm font-extrabold shadow-lg shadow-teal-950/35 ring-1 ring-white/20 inline-flex items-center justify-center gap-2 whitespace-nowrap transition-all hover:-translate-y-0.5 active:scale-95"
-              title="Kapatılmış eski toplantılardaki sunuları aktif toplantıya kopyalayın"
+              role="tab"
+              aria-selected={!insideFolder && !showStatsTab}
+              onClick={() => {
+                setShowStatsTab(false);
+                setInsideFolder(false);
+              }}
+              className={`h-8 px-3 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-all ${
+                !insideFolder && !showStatsTab
+                  ? "bg-white text-slate-900 shadow-xs"
+                  : "bg-white/10 hover:bg-white/15 text-blue-100 border border-white/10"
+              }`}
             >
-              <Copy className="w-4 h-4" />
-              <span>Eski Toplantıdan Sunu Al</span>
+              <FolderOpen className={`w-3.5 h-3.5 ${!insideFolder && !showStatsTab ? "text-blue-600" : "text-blue-200"}`} />
+              <span>Toplantı Klasörleri</span>
+              <span
+                className={`px-1.5 py-0.2 rounded text-[10px] font-extrabold tabular-nums ${
+                  !insideFolder && !showStatsTab
+                    ? "bg-blue-50 text-blue-700"
+                    : "bg-white/15 text-white"
+                }`}
+              >
+                {totalMeetingsCount}
+              </span>
             </button>
-          )}
 
-          <button
-            type="button"
-            onClick={handleStartNew}
-            className="w-full sm:w-auto h-11 px-5 rounded-2xl bg-gradient-to-r from-amber-500 via-orange-500 to-rose-500 hover:from-amber-400 hover:via-orange-500 hover:to-rose-400 text-white text-xs sm:text-sm font-extrabold shadow-lg shadow-orange-950/35 ring-1 ring-white/25 inline-flex items-center justify-center gap-2 whitespace-nowrap transition-all hover:-translate-y-0.5 active:scale-95"
-          >
-            <Plus className="w-4 h-4 stroke-[2.6]" />
-            <span>Yeni Sunu Hazırla</span>
-          </button>
+            {meetings.length > 0 && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={insideFolder && Boolean(selectedMeeting) && !showStatsTab}
+                onClick={() => {
+                  const target = selectedMeeting || activeOpenMeeting || meetings[0];
+                  if (target) {
+                    setSelectedMeetingId(target._id);
+                    setShowStatsTab(false);
+                    setInsideFolder(true);
+                  }
+                }}
+                className={`h-8 px-3 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-all max-w-[300px] ${
+                  insideFolder && Boolean(selectedMeeting) && !showStatsTab
+                    ? "bg-white text-slate-900 shadow-xs"
+                    : "bg-white/10 hover:bg-white/15 text-blue-100 border border-white/10"
+                }`}
+              >
+                <PresentationIcon
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    insideFolder && Boolean(selectedMeeting) && !showStatsTab
+                      ? "text-emerald-600"
+                      : "text-emerald-300"
+                  }`}
+                />
+                <span className="truncate">
+                  {selectedMeeting
+                    ? `Toplantı: ${selectedMeeting.title}`
+                    : activeOpenMeeting
+                      ? `Aktif: ${activeOpenMeeting.title}`
+                      : `Toplantı: ${meetings[0].title}`}
+                </span>
+                <span
+                  className={`px-1.5 py-0.2 rounded text-[10px] font-extrabold tabular-nums shrink-0 ${
+                    insideFolder && Boolean(selectedMeeting) && !showStatsTab
+                      ? "bg-emerald-50 text-emerald-700"
+                      : "bg-white/15 text-white"
+                  }`}
+                >
+                  {(selectedMeeting || activeOpenMeeting || meetings[0])?.recordCount || 0}
+                </span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              role="tab"
+              aria-selected={showStatsTab}
+              onClick={() => setShowStatsTab(true)}
+              className={`h-8 px-3 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-all ${
+                showStatsTab
+                  ? "bg-white text-slate-900 shadow-xs"
+                  : "bg-white/10 hover:bg-white/15 text-blue-100 border border-white/10"
+              }`}
+            >
+              <BarChart3 className={`w-3.5 h-3.5 ${showStatsTab ? "text-indigo-600" : "text-indigo-200"}`} />
+              <span>Sunu İstatistikleri</span>
+            </button>
+          </div>
+
+          {/* Sağ: Hızlı Toplantı Seçici */}
+          {meetings.length > 0 && (
+            <div className="flex items-center gap-1.5">
+              <span className="text-[11px] font-semibold text-blue-200 hidden sm:inline">
+                Hızlı Geçiş:
+              </span>
+              <select
+                aria-label="Hızlı toplantı seçimi"
+                value={insideFolder && selectedMeeting ? selectedMeeting._id : ""}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (!val) {
+                    setInsideFolder(false);
+                    setShowStatsTab(false);
+                    return;
+                  }
+                  setSelectedMeetingId(val);
+                  setSearch("");
+                  setPresPage(1);
+                  setShowStatsTab(false);
+                  setInsideFolder(true);
+                }}
+                className="h-8 px-2.5 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-white text-xs font-bold outline-none cursor-pointer max-w-[240px] truncate"
+              >
+                <option value="" className="text-slate-900">
+                  Tüm Toplantı Klasörleri ({meetings.length})
+                </option>
+                {meetings.map((m) => (
+                  <option key={m._id} value={m._id} className="text-slate-900">
+                    {m.status === "open" ? "🟢 " : "📁 "}
+                    {m.title} ({m.recordCount} Sunu)
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Toplantı Dosyaları Klasör Görünümü veya Seçili Toplantı Dosyasının İçi */}
-      {(!insideFolder || !selectedMeeting) ? (
-        <div className="gov-card p-5 sm:p-6 rounded-3xl space-y-5">
-          {/* TÜM TOPLANTI DOSYALARINDA SUNU ARA-BUL (Resim 2 Tasarımında Genel Arşiv Arama Merkezi) */}
-          <search
-            aria-label="Tüm toplantı dosyaları içindeki sunularda ara"
-            className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-blue-50/90 via-indigo-50/50 to-slate-50 border-2 border-blue-200/90 focus-within:border-blue-600 focus-within:ring-4 focus-within:ring-blue-500/15 shadow-sm transition-all space-y-3.5"
-          >
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-600 text-white text-[11px] font-extrabold tracking-wide shadow-xs">
-                  <Search className="w-3.5 h-3.5" aria-hidden="true" />
-                  TÜM TOPLANTILARDA SUNU ARA-BUL
-                </span>
-                <h2 className="text-base sm:text-lg font-extrabold text-slate-900 flex items-center gap-2">
-                  <span>Tüm Toplantı Dosyalarında Sunu Ara</span>
-                  <span className="px-2.5 py-0.5 rounded-full bg-white text-blue-700 text-xs font-extrabold border border-blue-200 shadow-2xs tabular-nums">
-                    {meetings.length} Klasör
-                  </span>
-                </h2>
+      {/* SEKME 3: SUNU & TOPLANTI İSTATİSTİKLERİ */}
+      {showStatsTab ? (
+        <div className="space-y-4">
+          {/* Özet İstatistik Kartları */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="gov-card p-3.5 rounded-2xl border border-slate-200/90 flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-blue-50 text-blue-700 border border-blue-100 shrink-0">
+                <FolderOpen className="w-5 h-5" />
               </div>
-
-              {activeOpenMeeting ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-bold self-start lg:self-auto">
-                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                  <span>
-                    Kopyalama Hedefi Açık Toplantı:{" "}
-                    <strong>{activeOpenMeeting.title}</strong>
-                  </span>
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold self-start lg:self-auto">
-                  <Lock className="w-3.5 h-3.5 shrink-0" />
-                  <span>Kopyalama için açık toplantı bekleniyor</span>
-                </span>
-              )}
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Toplam Toplantı Klasörü
+                </div>
+                <div className="text-xl font-extrabold text-slate-900 tabular-nums">
+                  {totalMeetingsCount}
+                </div>
+              </div>
             </div>
 
-            <div className="relative">
+            <div className="gov-card p-3.5 rounded-2xl border border-slate-200/90 flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-100 shrink-0">
+                <Unlock className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Aktif / Kapatılmış
+                </div>
+                <div className="text-xl font-extrabold text-slate-900 tabular-nums">
+                  <span className="text-emerald-600">{openMeetingsCount}</span>
+                  <span className="text-slate-300 mx-1">/</span>
+                  <span className="text-slate-600">{closedMeetingsCount}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="gov-card p-3.5 rounded-2xl border border-slate-200/90 flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-indigo-50 text-indigo-700 border border-indigo-100 shrink-0">
+                <PresentationIcon className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Toplam Hane Sunusu
+                </div>
+                <div className="text-xl font-extrabold text-slate-900 tabular-nums">
+                  {totalPresentationsCount}
+                </div>
+              </div>
+            </div>
+
+            <div className="gov-card p-3.5 rounded-2xl border border-slate-200/90 flex items-center gap-3">
+              <div className="p-2.5 rounded-xl bg-amber-50 text-amber-700 border border-amber-100 shrink-0">
+                <Layers className="w-5 h-5" />
+              </div>
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">
+                  Toplam Slayt Sayfası
+                </div>
+                <div className="text-xl font-extrabold text-slate-900 tabular-nums">
+                  {totalSlidesCount}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Toplantı Bazında Sunu ve Slayt Dağılım Tablosu */}
+          <div className="gov-card rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+            <div className="px-4 py-3 bg-slate-50/90 border-b border-slate-200/80 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <BarChart3 className="w-4 h-4 text-blue-600" />
+                <h2 className="text-sm font-extrabold text-slate-900">
+                  Toplantı Klasörleri Bazında Sunu & Slayt Dağılımı
+                </h2>
+              </div>
+              <span className="text-xs font-semibold text-slate-500">
+                Ortalama:{" "}
+                <strong className="text-slate-800">
+                  {totalMeetingsCount > 0
+                    ? Math.round(totalPresentationsCount / totalMeetingsCount)
+                    : 0}{" "}
+                  Sunu / Toplantı
+                </strong>
+              </span>
+            </div>
+
+            {meetings.length === 0 ? (
+              <div className="p-8 text-center text-sm text-slate-500">
+                İstatistik görüntülenecek toplantı kaydı bulunmuyor.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-800 text-white text-[11px] font-bold uppercase tracking-wider">
+                      <th className="py-2.5 px-3 w-12 text-center">#</th>
+                      <th className="py-2.5 px-3">Toplantı Adı</th>
+                      <th className="py-2.5 px-3 w-28">Tarih</th>
+                      <th className="py-2.5 px-3 w-36">Durum</th>
+                      <th className="py-2.5 px-3 w-28 text-center">Sunu Sayısı</th>
+                      <th className="py-2.5 px-3 w-28 text-center">Slayt Sayfası</th>
+                      <th className="py-2.5 px-3 w-48">Yoğunluk Oranı</th>
+                      <th className="py-2.5 px-3 w-28 text-right">İşlem</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/70 text-xs">
+                    {meetings.map((m, idx) => {
+                      const pct =
+                        totalPresentationsCount > 0
+                          ? Math.round(((m.recordCount || 0) / totalPresentationsCount) * 100)
+                          : 0;
+                      return (
+                        <tr
+                          key={`stat-meet-${m._id}`}
+                          className={`${
+                            idx % 2 === 1 ? "bg-slate-50/90" : "bg-white"
+                          } hover:bg-blue-50/50 transition-colors`}
+                        >
+                          <td className="py-2 px-3 text-center font-bold text-slate-500 tabular-nums">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2 px-3 font-extrabold text-slate-900">
+                            {m.title}
+                          </td>
+                          <td className="py-2 px-3 text-slate-600 tabular-nums">
+                            {new Date(m.meetingDate).toLocaleDateString("tr-TR")}
+                          </td>
+                          <td className="py-2 px-3">
+                            <span
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                                m.status === "open"
+                                  ? m.isLocked
+                                    ? "bg-amber-100 text-amber-800 border border-amber-200"
+                                    : "bg-emerald-100 text-emerald-700 border border-emerald-200"
+                                  : "bg-slate-100 text-slate-600 border border-slate-200"
+                              }`}
+                            >
+                              {m.status === "open"
+                                ? m.isLocked
+                                  ? "Açık • Kilitli"
+                                  : "Aktif / Açık"
+                                : "Kapatıldı"}
+                            </span>
+                          </td>
+                          <td className="py-2 px-3 text-center font-extrabold text-indigo-700 tabular-nums">
+                            {m.recordCount}
+                          </td>
+                          <td className="py-2 px-3 text-center font-bold text-blue-700 tabular-nums">
+                            {m.totalSlides}
+                          </td>
+                          <td className="py-2 px-3">
+                            <div className="flex items-center gap-2">
+                              <div className="flex-1 h-2 rounded-full bg-slate-200 overflow-hidden">
+                                <div
+                                  className="h-full bg-blue-600 rounded-full"
+                                  style={{ width: `${Math.max(4, pct)}%` }}
+                                />
+                              </div>
+                              <span className="text-[11px] font-bold text-slate-600 tabular-nums w-9 text-right">
+                                %{pct}
+                              </span>
+                            </div>
+                          </td>
+                          <td className="py-2 px-3 text-right">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setSelectedMeetingId(m._id);
+                                setSearch("");
+                                setPresPage(1);
+                                setShowStatsTab(false);
+                                setInsideFolder(true);
+                              }}
+                              className="h-7 px-2.5 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200/80 text-[11px] font-extrabold inline-flex items-center gap-1 transition-colors"
+                            >
+                              <span>Klasörü Aç</span>
+                              <ChevronRight className="w-3 h-3" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (!insideFolder || !selectedMeeting) ? (
+        /* SEKME 1: TOPLANTI KLASÖRLERİ & GENEL ARŞİV ARAMA (KOMPAKT TEK KART) */
+        <div className="gov-card rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+          {/* Üst Araç Çubuğu: Genel Sunu Arama + Klasör Filtreleri & Sıralama */}
+          <div className="px-4 py-2.5 bg-slate-50/90 border-b border-slate-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+            {/* Sol: Tüm Toplantılarda Kompakt Arama */}
+            <div className="relative flex-1 max-w-xl">
               <label htmlFor="global-presentations-search-input" className="sr-only">
                 Tüm eski ve açık toplantı dosyalarında vatandaş adı soyadı, mahalle/köy, açıklama veya personel ara
               </label>
               {searchingGlobal ? (
-                <div className="absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none">
-                  <div className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
+                <div className="absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none">
+                  <div className="w-4 h-4 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
                 </div>
               ) : (
                 <Search
                   aria-hidden="true"
-                  className="w-5 h-5 text-blue-600 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
+                  className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                 />
               )}
               <input
@@ -5629,184 +5927,61 @@ export default function PresentationsPage() {
                 enterKeyHint="search"
                 value={globalSearch}
                 onChange={(e) => setGlobalSearch(e.target.value)}
-                placeholder="Tüm eski ve açık toplantı dosyalarında vatandaş adı soyadı, mahalle/köy, açıklama veya hazırlayan personel ara..."
-                className={`w-full h-12 pl-12 ${
-                  globalSearch ? "pr-28" : "pr-4"
-                } rounded-xl text-sm sm:text-base font-semibold text-slate-900 placeholder:text-slate-400 placeholder:font-normal outline-none transition-all ${
-                  globalSearch.trim()
-                    ? "bg-white border-2 border-blue-600 ring-4 ring-blue-500/15 shadow-md"
-                    : "bg-white border-2 border-blue-200/90 hover:border-blue-400 focus:border-blue-600 shadow-xs"
-                }`}
+                placeholder="Tüm toplantı arşivinde vatandaş adı soyadı, mahalle/köy, açıklama veya personel ara..."
+                className="w-full h-9 pl-9 pr-20 rounded-xl bg-white border border-slate-200/90 hover:border-blue-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 text-xs sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 outline-none transition-all"
               />
               {globalSearch && (
                 <button
                   type="button"
                   onClick={() => setGlobalSearch("")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-red-100 text-slate-700 hover:text-red-700 text-xs font-bold inline-flex items-center gap-1 transition-colors"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 px-2 py-1 rounded-lg bg-slate-100 hover:bg-red-100 text-slate-600 hover:text-red-700 text-[11px] font-bold inline-flex items-center gap-0.5 transition-colors"
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <X className="w-3 h-3" />
                   <span>Temizle</span>
                 </button>
               )}
             </div>
-          </search>
 
-          {/* Tüm Toplantı Dosyaları Genel Arama Sonuçları */}
-          {debouncedGlobalSearch.trim() && (
-            <div className="p-4 sm:p-5 rounded-2xl bg-slate-50/90 border border-blue-200/80 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <h3 className="text-sm sm:text-base font-extrabold text-slate-900">
-                    Tüm Toplantılarda Bulunan Sunular
-                  </h3>
-                  <span className="px-2.5 py-0.5 rounded-full bg-blue-600 text-white text-xs font-extrabold tabular-nums">
-                    {searchingGlobal ? "..." : globalTotalMatched}
-                  </span>
-                </div>
-                <span className="text-xs text-slate-500">
-                  Eski/kapatılmış toplantılardaki sunular salt okunurdur; görüntüleyebilir veya açık toplantıya bir kopyasını aktarabilirsiniz.
-                </span>
+            {/* Sağ: Durum Filtresi + Sıralama + Kopyalama Hedefi Rozeti */}
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="inline-flex items-center p-0.5 rounded-xl bg-slate-200/70 border border-slate-200/90 text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => setFolderFilter("all")}
+                  className={`h-8 px-2.5 rounded-lg transition-all ${
+                    folderFilter === "all"
+                      ? "bg-white text-slate-900 shadow-2xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Tümü ({totalMeetingsCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFolderFilter("open")}
+                  className={`h-8 px-2.5 rounded-lg transition-all ${
+                    folderFilter === "open"
+                      ? "bg-white text-emerald-700 shadow-2xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Aktif ({openMeetingsCount})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setFolderFilter("closed")}
+                  className={`h-8 px-2.5 rounded-lg transition-all ${
+                    folderFilter === "closed"
+                      ? "bg-white text-slate-800 shadow-2xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  Kapatılmış ({closedMeetingsCount})
+                </button>
               </div>
 
-              {searchingGlobal && globalResults.length === 0 ? (
-                <div className="py-10 text-center text-sm text-slate-500">
-                  Tüm toplantı klasörleri taranıyor...
-                </div>
-              ) : globalResults.length === 0 ? (
-                <div className="py-10 text-center text-sm text-slate-500 bg-white rounded-2xl border border-dashed border-slate-200">
-                  Aradığınız ifadeyle eşleşen herhangi bir sunu kaydı tüm toplantı dosyalarında bulunamadı.
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-                  {globalResults.map((item) => {
-                    const isClosedSource = item.meetingStatus === "closed";
-                    const isCopyingThis = copyingRecordId === item._id;
-                    return (
-                      <div
-                        key={`global-hit-${item._id}`}
-                        onMouseEnter={() => prefetchRecordSlides(item)}
-                        onClick={() => handleOpenRecord(item, "preview")}
-                        className="p-4 rounded-2xl border border-slate-200/90 hover:border-blue-400 hover:shadow-lg bg-white flex flex-col justify-between gap-3 transition-all cursor-pointer group"
-                      >
-                        <div className="space-y-2.5">
-                          {/* Hangi Toplantı Dosyasında Bulunduğu Bilgisi */}
-                          <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
-                            <span
-                              title={item.meetingTitle}
-                              className="inline-flex items-center gap-1.5 text-[11px] font-extrabold text-slate-700 truncate min-w-0"
-                            >
-                              <FolderOpen className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                              <span className="truncate">{item.meetingTitle}</span>
-                            </span>
-                            <span
-                              className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                isClosedSource
-                                  ? "bg-slate-100 text-slate-600 border border-slate-200"
-                                  : "bg-emerald-100 text-emerald-700 border border-emerald-200"
-                              }`}
-                            >
-                              {isClosedSource ? "Kapatıldı • Salt Okunur" : "Açık Toplantı"}
-                            </span>
-                          </div>
-
-                          <div className="flex items-start gap-3">
-                            <div
-                              style={
-                                item.meetingPhotoFramePreset &&
-                                item.meetingPhotoFramePreset !== "none"
-                                  ? getPhotoFrameWebStyle(
-                                      item.meetingPhotoFramePreset,
-                                      true
-                                    )
-                                  : undefined
-                              }
-                              className="relative w-22 h-16.5 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 shrink-0 shadow-2xs"
-                            >
-                              {item.firstPhoto ? (
-                                <ProtectedCanvasImage
-                                  src={item.firstPhoto}
-                                  alt="Slayt Önizleme"
-                                  fit="cover"
-                                  className="w-full h-full group-hover:scale-105 transition-transform duration-300"
-                                />
-                              ) : (
-                                <div className="w-full h-full flex items-center justify-center text-slate-400">
-                                  <PresentationIcon className="w-5 h-5" />
-                                </div>
-                              )}
-                              <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded-md bg-slate-900/80 text-white text-[9.5px] font-extrabold">
-                                {item.slideCount} Sayfa
-                              </span>
-                            </div>
-
-                            <div className="min-w-0 flex-1">
-                              <div className="font-extrabold text-slate-900 group-hover:text-blue-700 text-sm line-clamp-2 leading-snug">
-                                {item.summaryTitle}
-                              </div>
-                              <div className="inline-flex items-center gap-1.5 mt-1 px-2 py-0.5 rounded-md bg-blue-50/80 text-[11px] font-bold text-blue-700">
-                                <span>{formatStaffDisplayName(item.createdBy?.name)}</span>
-                              </div>
-                              <div className="text-[11px] text-slate-400 mt-1">
-                                {new Date(item.createdAt).toLocaleDateString("tr-TR")}
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-
-                        <div
-                          className="flex flex-wrap items-center justify-between gap-1.5 pt-2.5 border-t border-slate-100"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => handleOpenRecord(item, "preview")}
-                            className="h-8 px-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1 transition-colors"
-                          >
-                            <Eye className="w-3.5 h-3.5 text-slate-600" />
-                            <span>Görüntüle</span>
-                          </button>
-
-                          {canCopyItemToOpenMeeting(item) && (
-                            <div className="flex items-center gap-1.5">
-                              <button
-                                type="button"
-                                disabled={isCopyingThis}
-                                onClick={() => handleCopyToOpenMeetingDirect(item)}
-                                title="Bu sununun tüm slaytlarını olduğu gibi aktif açık toplantıya kopyala"
-                                className="h-8 px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-extrabold inline-flex items-center gap-1 shadow-2xs transition-colors"
-                              >
-                                <CopyPlus className="w-3.5 h-3.5 shrink-0" />
-                                <span>Aynen Kopyala</span>
-                              </button>
-                              <button
-                                type="button"
-                                disabled={isCopyingThis}
-                                onClick={() => handleCopyToEditorAndModify(item)}
-                                title="Yeni toplantıya bir kopyasını aktar ve üzerinde değişiklik yaparak kaydet"
-                                className="h-8 px-2.5 rounded-xl bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200/90 hover:border-blue-600 text-xs font-extrabold inline-flex items-center gap-1 transition-colors"
-                              >
-                                <Copy className="w-3.5 h-3.5 shrink-0" />
-                                <span>Kopyala & Düzenle</span>
-                              </button>
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-
-          <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-            <h2 className="text-sm font-extrabold uppercase tracking-wider text-slate-700 flex items-center gap-2">
-              <FolderOpen className="w-4.5 h-4.5 text-blue-600" />
-              <span>Toplantı Dosyaları — İşlem yapmak için aktif veya geçmiş bir klasör seçin</span>
-            </h2>
-            {meetings.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
-                <div className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-xl bg-white border border-slate-200 shadow-2xs">
+              {meetings.length > 0 && (
+                <div className="inline-flex items-center gap-1.5 px-2.5 h-9 rounded-xl bg-white border border-slate-200/90 shadow-2xs">
                   <ArrowUpDown className="w-3.5 h-3.5 text-blue-600 shrink-0" />
                   <select
                     aria-label="Toplantı klasörlerini sırala"
@@ -5821,399 +5996,547 @@ export default function PresentationsPage() {
                     <option value="count_desc">Sunu Sayısı (Çok → Az)</option>
                   </select>
                 </div>
-                <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">
-                  Aktif: {meetings.filter((m) => m.status === "open").length}
+              )}
+            </div>
+          </div>
+
+          {/* Tüm Toplantı Dosyaları Genel Arama Sonuçları */}
+          {debouncedGlobalSearch.trim() && (
+            <div className="p-4 bg-blue-50/40 border-b border-blue-200/70 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-xs sm:text-sm font-extrabold text-slate-900">
+                    Tüm Toplantılarda Bulunan Sunular
+                  </h3>
+                  <span className="px-2 py-0.5 rounded-full bg-blue-600 text-white text-[11px] font-extrabold tabular-nums">
+                    {searchingGlobal ? "..." : globalTotalMatched}
+                  </span>
+                </div>
+                <span className="text-[11px] text-slate-500">
+                  {activeOpenMeeting
+                    ? `Kopyalama hedefi açık toplantı: ${activeOpenMeeting.title}`
+                    : "Eski/kapatılmış toplantılardaki sunular salt okunurdur."}
                 </span>
-                <span className="px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
-                  Kapatılmış: {meetings.filter((m) => m.status === "closed").length}
-                </span>
+              </div>
+
+              {searchingGlobal && globalResults.length === 0 ? (
+                <div className="py-6 text-center text-xs text-slate-500">
+                  Tüm toplantı klasörleri taranıyor...
+                </div>
+              ) : globalResults.length === 0 ? (
+                <div className="py-6 text-center text-xs text-slate-500 bg-white rounded-xl border border-dashed border-slate-200">
+                  Aradığınız ifadeyle eşleşen herhangi bir sunu kaydı tüm toplantı dosyalarında bulunamadı.
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                  {globalResults.map((item) => {
+                    const isClosedSource = item.meetingStatus === "closed";
+                    const isCopyingThis = copyingRecordId === item._id;
+                    return (
+                      <div
+                        key={`global-hit-${item._id}`}
+                        onMouseEnter={() => prefetchRecordSlides(item)}
+                        onClick={() => handleOpenRecord(item, "preview")}
+                        className="p-3 rounded-xl border border-slate-200/90 hover:border-blue-400 hover:shadow-md bg-white flex flex-col justify-between gap-2.5 transition-all cursor-pointer group"
+                      >
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
+                            <span
+                              title={item.meetingTitle}
+                              className="inline-flex items-center gap-1 text-[11px] font-extrabold text-slate-700 truncate min-w-0"
+                            >
+                              <FolderOpen className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                              <span className="truncate">{item.meetingTitle}</span>
+                            </span>
+                            <span
+                              className={`shrink-0 px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                isClosedSource
+                                  ? "bg-slate-100 text-slate-600 border border-slate-200"
+                                  : "bg-emerald-100 text-emerald-700 border border-emerald-200"
+                              }`}
+                            >
+                              {isClosedSource ? "Kapatıldı" : "Açık"}
+                            </span>
+                          </div>
+
+                          <div className="flex items-start gap-2.5">
+                            <div
+                              style={
+                                item.meetingPhotoFramePreset &&
+                                item.meetingPhotoFramePreset !== "none"
+                                  ? getPhotoFrameWebStyle(
+                                      item.meetingPhotoFramePreset,
+                                      true
+                                    )
+                                  : undefined
+                              }
+                              className="relative w-18 h-13.5 rounded-lg overflow-hidden border border-slate-200 bg-slate-100 shrink-0"
+                            >
+                              {item.firstPhoto ? (
+                                <ProtectedCanvasImage
+                                  src={item.firstPhoto}
+                                  alt="Slayt Önizleme"
+                                  fit="cover"
+                                  className="w-full h-full group-hover:scale-105 transition-transform duration-300"
+                                />
+                              ) : (
+                                <div className="w-full h-full flex items-center justify-center text-slate-400">
+                                  <PresentationIcon className="w-4 h-4" />
+                                </div>
+                              )}
+                              <span className="absolute bottom-0.5 right-0.5 px-1 py-0.2 rounded bg-slate-900/80 text-white text-[9px] font-extrabold">
+                                {item.slideCount}s
+                              </span>
+                            </div>
+
+                            <div className="min-w-0 flex-1">
+                              <div className="font-extrabold text-slate-900 group-hover:text-blue-700 text-xs sm:text-sm line-clamp-1 leading-snug">
+                                {item.summaryTitle}
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                <span className="px-1.5 py-0.5 rounded bg-blue-50 text-[10.5px] font-bold text-blue-700">
+                                  {formatStaffDisplayName(item.createdBy?.name)}
+                                </span>
+                                <span className="text-[10.5px] text-slate-400 tabular-nums">
+                                  {new Date(item.createdAt).toLocaleDateString("tr-TR")}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div
+                          className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-100"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => handleOpenRecord(item, "preview")}
+                            className="h-7 px-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
+                          >
+                            <Eye className="w-3 h-3 text-slate-600" />
+                            <span>Görüntüle</span>
+                          </button>
+
+                          {canCopyItemToOpenMeeting(item) && (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={isCopyingThis}
+                                onClick={() => handleCopyToOpenMeetingDirect(item)}
+                                title="Bu sununun tüm slaytlarını olduğu gibi aktif açık toplantıya kopyala"
+                                className="h-7 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-[11px] font-extrabold inline-flex items-center gap-1 transition-colors"
+                              >
+                                <CopyPlus className="w-3 h-3 shrink-0" />
+                                <span>Aynen Kopyala</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isCopyingThis}
+                                onClick={() => handleCopyToEditorAndModify(item)}
+                                title="Yeni toplantıya bir kopyasını aktar ve üzerinde değişiklik yaparak kaydet"
+                                className="h-7 px-2 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200/90 hover:border-blue-600 text-[11px] font-extrabold inline-flex items-center gap-1 transition-colors"
+                              >
+                                <Copy className="w-3 h-3 shrink-0" />
+                                <span>Kopyala & Düzenle</span>
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Kompakt Toplantı Klasörleri Grid */}
+          <div className="p-4">
+            {loading ? (
+              <div className="text-xs text-slate-500 py-8 text-center">Toplantılar yükleniyor...</div>
+            ) : meetings.length === 0 ? (
+              <div className="text-xs text-slate-500 bg-slate-50 rounded-xl p-8 text-center border border-dashed border-slate-200">
+                Henüz açılmış toplantı bulunmuyor. Yetkili yönetici <strong>Yeni Toplantı Aç</strong> butonundan toplantı oluşturabilir.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+                {[...meetings]
+                  .filter((m) => {
+                    if (folderFilter === "open") return m.status === "open";
+                    if (folderFilter === "closed") return m.status === "closed";
+                    return true;
+                  })
+                  .sort((a, b) => {
+                    if (meetingFolderSort === "date_desc") {
+                      return new Date(b.meetingDate).getTime() - new Date(a.meetingDate).getTime();
+                    }
+                    if (meetingFolderSort === "date_asc") {
+                      return new Date(a.meetingDate).getTime() - new Date(b.meetingDate).getTime();
+                    }
+                    if (meetingFolderSort === "title_asc") {
+                      return (a.title || "").localeCompare(b.title || "", "tr", { sensitivity: "base" });
+                    }
+                    if (meetingFolderSort === "count_desc") {
+                      return (b.recordCount || 0) - (a.recordCount || 0);
+                    }
+                    if (a.status === "open" && b.status !== "open") return -1;
+                    if (a.status !== "open" && b.status === "open") return 1;
+                    return (
+                      new Date(b.meetingDate).getTime() -
+                      new Date(a.meetingDate).getTime()
+                    );
+                  })
+                  .map((m) => (
+                    <div
+                      key={m._id}
+                      onClick={() => {
+                        setSelectedMeetingId(m._id);
+                        setSearch("");
+                        setPresPage(1);
+                        setShowStatsTab(false);
+                        setInsideFolder(true);
+                      }}
+                      className={`group relative cursor-pointer p-3.5 rounded-xl border transition-all overflow-hidden hover:shadow-md ${
+                        m.status === "open"
+                          ? "border-emerald-300 bg-gradient-to-br from-emerald-50/40 via-white to-white hover:border-emerald-500"
+                          : "border-slate-200/90 bg-white hover:border-blue-500"
+                      }`}
+                    >
+                      <div
+                        className={`absolute inset-x-0 top-0 h-1 ${
+                          m.status === "open"
+                            ? m.isLocked
+                              ? "bg-gradient-to-r from-amber-400 to-orange-500"
+                              : "bg-gradient-to-r from-emerald-400 to-teal-500"
+                            : "bg-slate-300"
+                        }`}
+                      />
+                      <div className="flex items-start justify-between gap-2.5 pt-0.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="font-extrabold text-slate-900 group-hover:text-blue-700 text-sm truncate flex items-center gap-2 transition-colors">
+                            <div
+                              className={`p-1.5 rounded-lg transition-colors shrink-0 ${
+                                m.status === "open"
+                                  ? "bg-emerald-100 text-emerald-700 group-hover:bg-emerald-600 group-hover:text-white"
+                                  : "bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white"
+                              }`}
+                            >
+                              <FolderOpen className="w-3.5 h-3.5" />
+                            </div>
+                            <span className="truncate">{m.title}</span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-bold tabular-nums">
+                              {new Date(m.meetingDate).toLocaleDateString("tr-TR")}
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 text-[11px] font-bold tabular-nums">
+                              {m.recordCount} Sunu
+                            </span>
+                            <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-700 text-[11px] font-bold tabular-nums">
+                              {m.totalSlides} Sayfa
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between gap-2 mt-2.5 pt-2 border-t border-slate-100 text-[11px]">
+                            <span className="text-slate-500 font-medium truncate">
+                              {isSuperAdmin && m.authorizedUserId?.name
+                                ? `Yetkili: ${formatStaffDisplayName(m.authorizedUserId.name)}`
+                                : m.status === "open"
+                                  ? "Slayt ekleme ve düzenlemeye açık"
+                                  : "Görüntüleme ve kopyalamaya açık"}
+                            </span>
+                            <span className="font-extrabold text-blue-600 group-hover:translate-x-0.5 transition-transform inline-flex items-center gap-0.5 shrink-0">
+                              <span>Klasörü Aç</span>
+                              <ChevronRight className="w-3.5 h-3.5" />
+                            </span>
+                          </div>
+                        </div>
+                        <span
+                          className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                            m.status === "open"
+                              ? m.isLocked
+                                ? "bg-amber-100 text-amber-800 border border-amber-200"
+                                : "bg-emerald-100 text-emerald-700 border border-emerald-200"
+                              : "bg-slate-100 text-slate-600 border border-slate-200"
+                          }`}
+                        >
+                          {m.status === "open" ? (
+                            m.isLocked ? (
+                              <>
+                                <Lock className="w-2.5 h-2.5" /> Kilitli
+                              </>
+                            ) : (
+                              <>
+                                <Unlock className="w-2.5 h-2.5" /> Aktif
+                              </>
+                            )
+                          ) : (
+                            <>
+                              <Lock className="w-2.5 h-2.5" /> Kapatıldı
+                            </>
+                          )}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
               </div>
             )}
           </div>
-
-          {loading ? (
-            <div className="text-sm text-slate-500 py-8 text-center">Toplantılar yükleniyor...</div>
-          ) : meetings.length === 0 ? (
-            <div className="text-sm text-slate-500 bg-slate-50 rounded-2xl p-8 text-center border border-dashed border-slate-200">
-              Henüz açılmış toplantı bulunmuyor. Yetkili yönetici <strong>Yeni Toplantı Aç</strong> butonundan toplantı oluşturabilir.
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {[...meetings]
-                .sort((a, b) => {
-                  if (meetingFolderSort === "date_desc") {
-                    return new Date(b.meetingDate).getTime() - new Date(a.meetingDate).getTime();
-                  }
-                  if (meetingFolderSort === "date_asc") {
-                    return new Date(a.meetingDate).getTime() - new Date(b.meetingDate).getTime();
-                  }
-                  if (meetingFolderSort === "title_asc") {
-                    return (a.title || "").localeCompare(b.title || "", "tr", { sensitivity: "base" });
-                  }
-                  if (meetingFolderSort === "count_desc") {
-                    return (b.recordCount || 0) - (a.recordCount || 0);
-                  }
-                  if (a.status === "open" && b.status !== "open") return -1;
-                  if (a.status !== "open" && b.status === "open") return 1;
-                  return (
-                    new Date(b.meetingDate).getTime() -
-                    new Date(a.meetingDate).getTime()
-                  );
-                })
-                .map((m) => (
-                  <div
-                    key={m._id}
-                    onClick={() => {
-                      setSelectedMeetingId(m._id);
-                      setSearch("");
-                      setPresPage(1);
-                      setInsideFolder(true);
-                    }}
-                    className={`group relative cursor-pointer p-5 rounded-2xl border transition-all overflow-hidden hover:-translate-y-0.5 hover:shadow-xl ${
-                      m.status === "open"
-                        ? "border-emerald-300 bg-gradient-to-br from-emerald-50/45 via-white to-white hover:border-emerald-500 shadow-sm shadow-emerald-900/5"
-                        : "border-slate-200/90 bg-white hover:border-blue-500 hover:shadow-blue-900/8"
-                    }`}
-                  >
-                    <div
-                      className={`absolute inset-x-0 top-0 h-1.5 ${
-                        m.status === "open"
-                          ? m.isLocked
-                            ? "bg-gradient-to-r from-amber-400 to-orange-500"
-                            : "bg-gradient-to-r from-emerald-400 to-teal-500"
-                          : "bg-slate-300"
-                      }`}
-                    />
-                    <div className="flex items-start justify-between gap-3 pt-1">
-                      <div className="min-w-0 flex-1">
-                        <div className="font-extrabold text-slate-900 group-hover:text-blue-700 text-base truncate flex items-center gap-2 transition-colors">
-                          <div
-                            className={`p-2 rounded-xl transition-colors shrink-0 ${
-                              m.status === "open"
-                                ? "bg-emerald-100 text-emerald-700 group-hover:bg-emerald-600 group-hover:text-white"
-                                : "bg-blue-50 text-blue-600 group-hover:bg-blue-600 group-hover:text-white"
-                            }`}
-                          >
-                            <FolderOpen className="w-4 h-4" />
-                          </div>
-                          <span className="truncate">{m.title}</span>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5 mt-3">
-                          <span className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold">
-                            {new Date(m.meetingDate).toLocaleDateString("tr-TR")}
-                          </span>
-                          <span className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 text-[11px] font-bold">
-                            {m.recordCount} Sunu
-                          </span>
-                          <span className="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 text-[11px] font-bold">
-                            {m.totalSlides} Sayfa
-                          </span>
-                        </div>
-                        <div className="flex items-center justify-between gap-2 mt-3 pt-2.5 border-t border-slate-100 text-[11px]">
-                          <span className="text-slate-500 font-medium truncate">
-                            {isSuperAdmin && m.authorizedUserId?.name
-                              ? `Yetkili: ${formatStaffDisplayName(m.authorizedUserId.name)}`
-                              : m.status === "open"
-                                ? "Slayt ekleme ve düzenlemeye açık"
-                                : "Görüntüleme ve kopyalamaya açık"}
-                          </span>
-                          <span className="font-extrabold text-blue-600 group-hover:translate-x-0.5 transition-transform inline-flex items-center gap-0.5 shrink-0">
-                            <span>Klasörü Aç</span>
-                            <ChevronRight className="w-3.5 h-3.5" />
-                          </span>
-                        </div>
-                      </div>
-                      <span
-                        className={`shrink-0 inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold ${
-                          m.status === "open"
-                            ? m.isLocked
-                              ? "bg-amber-100 text-amber-800 border border-amber-200"
-                              : "bg-emerald-100 text-emerald-700 border border-emerald-200"
-                            : "bg-slate-100 text-slate-600 border border-slate-200"
-                        }`}
-                      >
-                        {m.status === "open" ? (
-                          m.isLocked ? (
-                            <>
-                              <Lock className="w-3 h-3" /> Kilitli
-                            </>
-                          ) : (
-                            <>
-                              <Unlock className="w-3 h-3" /> Aktif / Açık
-                            </>
-                          )
-                        ) : (
-                          <>
-                            <Lock className="w-3 h-3" /> Pasif / Kapatıldı
-                          </>
-                        )}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-            </div>
-          )}
         </div>
       ) : (
-        <div className="space-y-5">
-          {/* Toplantı Dosyası Üst Bilgi & Derli Toplu Kontrol Merkezi */}
-          <div className="gov-card p-5 sm:p-6 rounded-3xl space-y-4">
-            {/* 1. Satır: Toplantı Başlığı + Birincil Toplantı Aksiyonları */}
-            <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-              <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-                <button
-                  type="button"
-                  onClick={() => setInsideFolder(false)}
-                  className="h-10 px-3.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1.5 border border-slate-200/80 shrink-0 transition-all active:scale-95"
-                >
-                  <ChevronLeft className="w-4 h-4" />
-                  <span>Tüm Klasörler</span>
-                </button>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="text-lg sm:text-xl font-extrabold text-slate-900 tracking-tight">
-                      {selectedMeeting.title}
-                    </h2>
-                    <span
-                      className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold ${
-                        selectedMeeting.status === "open"
-                          ? selectedMeeting.isLocked
-                            ? "bg-amber-100 text-amber-800 border border-amber-200"
-                            : "bg-emerald-100 text-emerald-700 border border-emerald-200"
-                          : "bg-slate-200 text-slate-700"
-                      }`}
-                    >
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full ${
-                          selectedMeeting.status === "open"
-                            ? selectedMeeting.isLocked
-                              ? "bg-amber-500"
-                              : "bg-emerald-500"
-                            : "bg-slate-500"
-                        }`}
-                      />
-                      {selectedMeeting.status === "open"
-                        ? selectedMeeting.isLocked
-                          ? "Sıralama Kilidi Aktif"
-                          : "Açık Toplantı"
-                        : "Kapatıldı • Salt Okunur"}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-medium text-slate-500 mt-1">
-                    <span>
-                      {new Date(selectedMeeting.meetingDate).toLocaleDateString("tr-TR")}
-                    </span>
-                    <span className="text-slate-300">•</span>
-                    <strong className="text-slate-700">
-                      {selectedPersonnelId
-                        ? presentations.filter(
-                            (p) => String(p.createdBy?._id || "") === selectedPersonnelId
-                          ).length
-                        : selectedMeeting.recordCount}{" "}
-                      Sunu Kaydı
-                    </strong>
-                    <span className="text-slate-300">•</span>
-                    <strong className="text-slate-700">
-                      {selectedPersonnelId
-                        ? presentations
-                            .filter((p) => String(p.createdBy?._id || "") === selectedPersonnelId)
-                            .reduce((sum, p) => sum + (p.slideCount || 0), 0)
-                        : selectedMeeting.totalSlides}{" "}
-                      Slayt Sayfası
-                    </strong>
-                    {isSuperAdmin && selectedMeeting.authorizedUserId?.name && (
-                      <>
-                        <span className="text-slate-300">•</span>
-                        <span className="text-blue-700 font-semibold">
-                          Yetkili: {formatStaffDisplayName(selectedMeeting.authorizedUserId.name)}
-                        </span>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </div>
+        /* SEKME 2: SEÇİLİ TOPLANTI KLASÖRÜ İÇİ — TEK KARTTA KOMPAKT KONTROL & ZEBRA TABLO */
+        <div className="gov-card rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+          {/* 1. Şerit: Kompakt Toplantı Başlığı & Birincil Toplantı Aksiyonları */}
+          <div className="px-4 py-2.5 bg-slate-100/90 border-b border-slate-200/80 flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => setInsideFolder(false)}
+                className="h-8 px-2.5 rounded-lg bg-white hover:bg-slate-200/70 text-slate-800 text-xs font-bold inline-flex items-center gap-1 border border-slate-200/90 shrink-0 transition-all"
+              >
+                <ChevronLeft className="w-3.5 h-3.5" />
+                <span>Klasörler</span>
+              </button>
 
-              {/* Birincil Aksiyon Butonları (Eşit Yükseklik, Kurumsal Renk Uyumu) */}
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <h2 className="text-sm sm:text-base font-extrabold text-slate-900 tracking-tight truncate">
+                {selectedMeeting.title}
+              </h2>
+
+              <span
+                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold ${
+                  selectedMeeting.status === "open"
+                    ? selectedMeeting.isLocked
+                      ? "bg-amber-100 text-amber-800 border border-amber-200"
+                      : "bg-emerald-100 text-emerald-700 border border-emerald-200"
+                    : "bg-slate-200 text-slate-700"
+                }`}
+              >
+                <span
+                  className={`w-1.5 h-1.5 rounded-full ${
+                    selectedMeeting.status === "open"
+                      ? selectedMeeting.isLocked
+                        ? "bg-amber-500"
+                        : "bg-emerald-500"
+                      : "bg-slate-500"
+                  }`}
+                />
+                {selectedMeeting.status === "open"
+                  ? selectedMeeting.isLocked
+                    ? "Sıralama Kilidi Aktif"
+                    : "Açık Toplantı"
+                  : "Kapatıldı • Salt Okunur"}
+              </span>
+
+              <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200/80 text-slate-600 text-[11px] font-bold tabular-nums">
+                {new Date(selectedMeeting.meetingDate).toLocaleDateString("tr-TR")}
+              </span>
+
+              <span className="px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200/70 text-indigo-700 text-[11px] font-extrabold tabular-nums">
+                {selectedPersonnelId
+                  ? presentations.filter(
+                      (p) => String(p.createdBy?._id || "") === selectedPersonnelId
+                    ).length
+                  : selectedMeeting.recordCount}{" "}
+                Sunu
+              </span>
+
+              <span className="px-2 py-0.5 rounded-md bg-blue-50 border border-blue-200/70 text-blue-700 text-[11px] font-extrabold tabular-nums">
+                {selectedPersonnelId
+                  ? presentations
+                      .filter((p) => String(p.createdBy?._id || "") === selectedPersonnelId)
+                      .reduce((sum, p) => sum + (p.slideCount || 0), 0)
+                  : selectedMeeting.totalSlides}{" "}
+                Sayfa
+              </span>
+
+              {isSuperAdmin && selectedMeeting.authorizedUserId?.name && (
+                <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200/80 text-blue-700 text-[11px] font-bold">
+                  Yetkili: {formatStaffDisplayName(selectedMeeting.authorizedUserId.name)}
+                </span>
+              )}
+            </div>
+
+            {/* Sağ: Kompakt Birincil Toplantı Aksiyon Butonları */}
+            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  const selAuthor = selectedPersonnelId
+                    ? presentations.find(
+                        (p) => String(p.createdBy?._id || "") === selectedPersonnelId
+                      )?.createdBy?.name
+                    : undefined;
+                  openBulkPreview(selectedMeeting, selAuthor);
+                }}
+                disabled={loadingMeetingSlides}
+                className="h-8 px-3 rounded-lg bg-[#0f223d] hover:bg-[#173259] disabled:opacity-75 text-white text-xs font-extrabold shadow-2xs inline-flex items-center gap-1.5 transition-all"
+              >
+                {loadingMeetingSlides ? (
+                  <progress
+                    aria-label="Yükleniyor"
+                    className="loading-spinner"
+                    style={
+                      {
+                        "--size": "13px",
+                        "--thickness": "2px",
+                        "--spinner-color": "#7dd3fc",
+                      } as React.CSSProperties
+                    }
+                  />
+                ) : (
+                  <Eye className="w-3.5 h-3.5 text-sky-300" />
+                )}
+                <span>{loadingMeetingSlides ? "Yükleniyor..." : "Toplu Önizle"}</span>
+                <span className="px-1.5 py-0.2 rounded bg-white/15 text-[10px] font-extrabold tabular-nums">
+                  {selectedPersonnelId
+                    ? presentations.filter(
+                        (p) => String(p.createdBy?._id || "") === selectedPersonnelId
+                      ).length
+                    : selectedMeeting.recordCount}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const selAuthor = selectedPersonnelId
+                    ? presentations.find(
+                        (p) => String(p.createdBy?._id || "") === selectedPersonnelId
+                      )?.createdBy?.name
+                    : undefined;
+                  openBulkPreview(selectedMeeting, selAuthor, { startInSlideshow: true });
+                }}
+                disabled={loadingMeetingSlides || selectedMeeting.recordCount === 0}
+                title="Belirlenen sıralamayla projeksiyon için tam ekran sunum gösterisini başlat (ESC ile önizlemeye döner)"
+                className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-extrabold shadow-2xs inline-flex items-center gap-1.5 transition-all"
+              >
+                <Play aria-hidden="true" className="w-3 h-3 fill-current" />
+                <span>Tam Ekran Sunum</span>
+              </button>
+
+              {canManageSelectedMeeting && selectedMeeting.status === "open" && (
                 <button
                   type="button"
-                  onClick={() => {
-                    const selAuthor = selectedPersonnelId
-                      ? presentations.find(
-                          (p) => String(p.createdBy?._id || "") === selectedPersonnelId
-                        )?.createdBy?.name
-                      : undefined;
-                    openBulkPreview(selectedMeeting, selAuthor);
-                  }}
+                  onClick={() => openManageMeeting(selectedMeeting)}
                   disabled={loadingMeetingSlides}
-                  className="h-10 px-4 rounded-xl bg-[#0f223d] hover:bg-[#173259] disabled:opacity-75 text-white text-xs font-extrabold shadow-sm inline-flex items-center gap-2 transition-all active:scale-95"
+                  className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold shadow-2xs inline-flex items-center gap-1.5 transition-all"
                 >
-                  {loadingMeetingSlides ? (
-                    <progress
-                      aria-label="Yükleniyor"
-                      className="loading-spinner"
-                      style={
-                        {
-                          "--size": "15px",
-                          "--thickness": "2px",
-                          "--spinner-color": "#7dd3fc",
-                        } as React.CSSProperties
-                      }
-                    />
-                  ) : (
-                    <Eye className="w-4 h-4 text-sky-300" />
-                  )}
-                  <span>{loadingMeetingSlides ? "Yükleniyor..." : "Toplu Önizle"}</span>
-                  <span className="px-1.5 py-0.5 rounded-md bg-white/15 text-[11px] font-extrabold tabular-nums">
-                    {selectedPersonnelId
-                      ? presentations.filter(
-                          (p) => String(p.createdBy?._id || "") === selectedPersonnelId
-                        ).length
-                      : selectedMeeting.recordCount}
-                  </span>
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>Sırala / Kilitle & Sonlandır</span>
                 </button>
+              )}
 
+              {selectedMeeting.status === "open" && !selectedMeeting.isLocked && (
                 <button
                   type="button"
-                  onClick={() => {
-                    const selAuthor = selectedPersonnelId
-                      ? presentations.find(
-                          (p) => String(p.createdBy?._id || "") === selectedPersonnelId
-                        )?.createdBy?.name
-                      : undefined;
-                    openBulkPreview(selectedMeeting, selAuthor, { startInSlideshow: true });
-                  }}
-                  disabled={loadingMeetingSlides || selectedMeeting.recordCount === 0}
-                  title="Belirlenen sıralamayla projeksiyon için tam ekran sunum gösterisini başlat (ESC ile önizlemeye döner)"
-                  className="h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-extrabold shadow-sm inline-flex items-center gap-2 transition-all active:scale-95"
+                  onClick={() => setImportClosedModalOpen(true)}
+                  className="h-8 px-3 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-extrabold shadow-2xs inline-flex items-center gap-1.5 transition-all"
+                  title="Daha önce kapatılmış toplantılardan bu açık toplantıya sunu aktarın"
                 >
-                  <Play aria-hidden="true" className="w-3.5 h-3.5 fill-current" />
-                  <span>Tam Ekran Sunum</span>
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>Eski Toplantıdan Sunu Al</span>
                 </button>
+              )}
 
-                {canManageSelectedMeeting && selectedMeeting.status === "open" && (
+              {selectedMeeting.status === "closed" && (
+                <>
                   <button
                     type="button"
                     onClick={() => openManageMeeting(selectedMeeting)}
                     disabled={loadingMeetingSlides}
-                    className="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold shadow-sm inline-flex items-center gap-2 transition-all active:scale-95"
+                    className="h-8 px-3 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold shadow-2xs inline-flex items-center gap-1.5 transition-all"
                   >
-                    <Layers className="w-4 h-4" />
-                    <span>Sırala / Kilitle & Sonlandır</span>
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Birleştirilmiş İndir (.pptx)</span>
                   </button>
-                )}
-
-                {selectedMeeting.status === "open" && !selectedMeeting.isLocked && (
                   <button
                     type="button"
-                    onClick={() => setImportClosedModalOpen(true)}
-                    className="h-10 px-4 rounded-xl bg-gradient-to-r from-teal-600 to-emerald-600 hover:from-teal-500 hover:to-emerald-500 text-white text-xs font-extrabold shadow-sm inline-flex items-center gap-2 transition-all active:scale-95"
-                    title="Daha önce kapatılmış toplantılardan bu açık toplantıya sunu aktarın"
+                    onClick={() => downloadCombinedMeetingPdf({ meeting: selectedMeeting })}
+                    disabled={exportingPdf}
+                    className="h-8 px-3 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold shadow-2xs inline-flex items-center gap-1.5 transition-all disabled:opacity-50"
                   >
-                    <Copy className="w-4 h-4" />
-                    <span>Eski Toplantıdan Sunu Al</span>
+                    <FileDown className="w-3.5 h-3.5" />
+                    <span>{exportingPdf ? "PDF Hazırlanıyor..." : "Toplu PDF (.pdf)"}</span>
                   </button>
-                )}
-
-                {selectedMeeting.status === "closed" && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => openManageMeeting(selectedMeeting)}
-                      disabled={loadingMeetingSlides}
-                      className="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-extrabold shadow-sm inline-flex items-center gap-2 transition-all active:scale-95"
-                    >
-                      <Download className="w-4 h-4" />
-                      <span>Birleştirilmiş Sunuyu İndir (.pptx)</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => downloadCombinedMeetingPdf({ meeting: selectedMeeting })}
-                      disabled={exportingPdf}
-                      className="h-10 px-4 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-extrabold shadow-sm inline-flex items-center gap-2 transition-all active:scale-95 disabled:opacity-50"
-                    >
-                      <FileDown className="w-4 h-4" />
-                      <span>{exportingPdf ? "PDF Hazırlanıyor..." : "Toplu PDF İndir (.pdf)"}</span>
-                    </button>
-                    {canManageSelectedMeeting &&
-                      selectedMeeting.closedAt &&
-                      Date.now() - new Date(selectedMeeting.closedAt).getTime() <=
-                        12 * 60 * 60 * 1000 && (
-                        <button
-                          type="button"
-                          onClick={() => handleReopenMeeting(selectedMeeting)}
-                          className="h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-sm inline-flex items-center gap-1.5 transition-all active:scale-95"
-                          title="Kapatıldıktan sonraki 12 saat içinde tekrar açılabilir"
-                        >
-                          <Unlock className="w-4 h-4" />
-                          <span>Toplantıyı Tekrar Aç</span>
-                        </button>
-                      )}
-                  </>
-                )}
-              </div>
+                  {canManageSelectedMeeting &&
+                    selectedMeeting.closedAt &&
+                    Date.now() - new Date(selectedMeeting.closedAt).getTime() <=
+                      12 * 60 * 60 * 1000 && (
+                      <button
+                        type="button"
+                        onClick={() => handleReopenMeeting(selectedMeeting)}
+                        className="h-8 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-2xs inline-flex items-center gap-1.5 transition-all"
+                        title="Kapatıldıktan sonraki 12 saat içinde tekrar açılabilir"
+                      >
+                        <Unlock className="w-3.5 h-3.5" />
+                        <span>Tekrar Aç</span>
+                      </button>
+                    )}
+                </>
+              )}
             </div>
+          </div>
 
-            {/* 2. Satır: Birleşik ve Düzenli Toplantı Görünüm & Yetki Ayarları Şeridi */}
-            {(isSuperAdmin ||
-              (canManageSelectedMeeting && selectedMeeting.status === "open")) && (
-              <div className="p-2.5 rounded-2xl bg-slate-50/90 border border-slate-200/80 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5">
+          {/* 2. Şerit: İnce Toplantı Görünüm, Yetki ve Durum Ayarları Şeridi */}
+          {(isSuperAdmin ||
+            (canManageSelectedMeeting && selectedMeeting.status === "open") ||
+            selectedMeeting.status === "closed" ||
+            selectedMeeting.isLocked ||
+            (selectedMeeting.downloadedAt && selectedMeeting.photosPurged)) && (
+            <div className="px-4 py-2 bg-white border-b border-slate-200/70 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {isSuperAdmin && (
-                  <div className="flex items-center gap-2.5 px-3 h-11 rounded-xl bg-white border border-slate-200/90 hover:border-blue-300 transition-colors min-w-0">
-                    <Sparkles className="w-4 h-4 text-blue-600 shrink-0" aria-hidden="true" />
-                    <div className="min-w-0 flex-1">
-                      <label
-                        htmlFor="meeting-transition-select"
-                        className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 leading-none mb-0.5"
-                      >
-                        Slayt Geçiş Efekti
-                      </label>
-                      <select
-                        id="meeting-transition-select"
-                        title="Tam ekran slayt sunumunda slaytlar arası geçiş efektini seç"
-                        value={selectedMeeting.transitionPreset || "kurumsal_kaydir"}
-                        onChange={(e) =>
-                          handleSetMeetingTransition(selectedMeeting._id, e.target.value)
-                        }
-                        className="w-full bg-transparent text-xs font-bold text-slate-800 outline-none truncate"
-                      >
-                        {SLIDESHOW_TRANSITION_PRESETS.map((tp) => (
-                          <option key={tp.id} value={tp.id}>
-                            {tp.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                  <div className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg bg-slate-50 border border-slate-200/90 hover:border-blue-300 transition-colors">
+                    <Sparkles className="w-3.5 h-3.5 text-blue-600 shrink-0" aria-hidden="true" />
+                    <label
+                      htmlFor="meeting-transition-select"
+                      className="text-[11px] font-bold text-slate-500 whitespace-nowrap"
+                    >
+                      Geçiş:
+                    </label>
+                    <select
+                      id="meeting-transition-select"
+                      title="Tam ekran slayt sunumunda slaytlar arası geçiş efektini seç"
+                      value={selectedMeeting.transitionPreset || "kurumsal_kaydir"}
+                      onChange={(e) =>
+                        handleSetMeetingTransition(selectedMeeting._id, e.target.value)
+                      }
+                      className="bg-transparent text-xs font-bold text-slate-800 outline-none cursor-pointer"
+                    >
+                      {SLIDESHOW_TRANSITION_PRESETS.map((tp) => (
+                        <option key={tp.id} value={tp.id}>
+                          {tp.label}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 )}
 
                 {isSuperAdmin && selectedMeeting.status === "open" && (
-                  <div className="flex items-center gap-2.5 px-3 h-11 rounded-xl bg-white border border-slate-200/90 hover:border-blue-300 transition-colors min-w-0">
-                    <Lock className="w-4 h-4 text-indigo-600 shrink-0" aria-hidden="true" />
-                    <div className="min-w-0 flex-1">
-                      <label
-                        htmlFor="meeting-auth-user-select"
-                        className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 leading-none mb-0.5"
-                      >
-                        Toplantı Yetkilisi
-                      </label>
-                      <select
-                        id="meeting-auth-user-select"
-                        value={selectedMeeting.authorizedUserId?._id || ""}
-                        onChange={(e) =>
-                          handleAssignAuthorizedUser(selectedMeeting._id, e.target.value)
-                        }
-                        className="w-full bg-transparent text-xs font-bold text-slate-800 outline-none truncate"
-                        title="Toplantı için yetkili kullanıcı ata veya değiştir"
-                      >
-                        <option value="">Atanmadı (Seçin)</option>
-                        {staffUsers.map((u) => (
-                          <option key={u._id} value={u._id}>
-                            {formatStaffDisplayName(u.name)}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                  <div className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg bg-slate-50 border border-slate-200/90 hover:border-blue-300 transition-colors">
+                    <Lock className="w-3.5 h-3.5 text-indigo-600 shrink-0" aria-hidden="true" />
+                    <label
+                      htmlFor="meeting-auth-user-select"
+                      className="text-[11px] font-bold text-slate-500 whitespace-nowrap"
+                    >
+                      Yetkili:
+                    </label>
+                    <select
+                      id="meeting-auth-user-select"
+                      value={selectedMeeting.authorizedUserId?._id || ""}
+                      onChange={(e) =>
+                        handleAssignAuthorizedUser(selectedMeeting._id, e.target.value)
+                      }
+                      className="bg-transparent text-xs font-bold text-slate-800 outline-none cursor-pointer"
+                      title="Toplantı için yetkili kullanıcı ata veya değiştir"
+                    >
+                      <option value="">Atanmadı (Seçin)</option>
+                      {staffUsers.map((u) => (
+                        <option key={u._id} value={u._id}>
+                          {formatStaffDisplayName(u.name)}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 )}
 
@@ -6224,31 +6547,23 @@ export default function PresentationsPage() {
                       setIsBgPickerOpen((p) => !p);
                       setIsFramePickerOpen(false);
                     }}
-                    className={`flex items-center gap-2.5 px-3 h-11 rounded-xl border text-left transition-all min-w-0 ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg border text-xs font-bold transition-all ${
                       isBgPickerOpen
-                        ? "bg-blue-600 text-white border-blue-600 shadow-sm"
-                        : "bg-white hover:border-blue-300 text-slate-800 border-slate-200/90"
+                        ? "bg-blue-600 text-white border-blue-600 shadow-2xs"
+                        : "bg-slate-50 hover:border-blue-300 text-slate-700 border-slate-200/90"
                     }`}
                   >
                     <ImageIcon
-                      className={`w-4 h-4 shrink-0 ${
+                      className={`w-3.5 h-3.5 shrink-0 ${
                         isBgPickerOpen ? "text-blue-100" : "text-blue-600"
                       }`}
                     />
-                    <div className="min-w-0 flex-1">
-                      <span
-                        className={`block text-[10px] font-bold uppercase tracking-wider leading-none mb-0.5 ${
-                          isBgPickerOpen ? "text-blue-100" : "text-slate-400"
-                        }`}
-                      >
-                        Slayt Arka Planı
-                      </span>
-                      <span className="block text-xs font-bold truncate">
-                        {BACKGROUND_PRESETS.find(
-                          (p) => p.id === (selectedMeeting.backgroundPreset || "template")
-                        )?.label || "Şablon Varsayılanı"}
-                      </span>
-                    </div>
+                    <span>
+                      Arka Plan:{" "}
+                      {BACKGROUND_PRESETS.find(
+                        (p) => p.id === (selectedMeeting.backgroundPreset || "template")
+                      )?.label || "Şablon Varsayılanı"}
+                    </span>
                   </button>
                 )}
 
@@ -6260,190 +6575,184 @@ export default function PresentationsPage() {
                       setIsBgPickerOpen(false);
                     }}
                     title="Aktif toplantıdaki tüm sunu fotoğraflarına toplu kurumsal çerçeve uygula veya değiştir"
-                    className={`flex items-center gap-2.5 px-3 h-11 rounded-xl border text-left transition-all min-w-0 ${
+                    className={`inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg border text-xs font-bold transition-all ${
                       isFramePickerOpen
-                        ? "bg-blue-600 text-white border-blue-600 shadow-sm"
-                        : "bg-white hover:border-blue-300 text-slate-800 border-slate-200/90"
+                        ? "bg-blue-600 text-white border-blue-600 shadow-2xs"
+                        : "bg-slate-50 hover:border-blue-300 text-slate-700 border-slate-200/90"
                     }`}
                   >
                     <Frame
-                      className={`w-4 h-4 shrink-0 ${
+                      className={`w-3.5 h-3.5 shrink-0 ${
                         isFramePickerOpen ? "text-blue-100" : "text-indigo-600"
                       }`}
                     />
-                    <div className="min-w-0 flex-1">
-                      <span
-                        className={`block text-[10px] font-bold uppercase tracking-wider leading-none mb-0.5 ${
-                          isFramePickerOpen ? "text-blue-100" : "text-slate-400"
-                        }`}
-                      >
-                        Fotoğraf Çerçevesi
-                      </span>
-                      <span className="block text-xs font-bold truncate">
-                        {PHOTO_FRAME_PRESETS.find(
-                          (p) => p.id === (selectedMeeting.photoFramePreset || "none")
-                        )?.label || "Çerçevesiz"}
-                      </span>
-                    </div>
+                    <span>
+                      Çerçeve:{" "}
+                      {PHOTO_FRAME_PRESETS.find(
+                        (p) => p.id === (selectedMeeting.photoFramePreset || "none")
+                      )?.label || "Çerçevesiz"}
+                    </span>
                   </button>
                 )}
               </div>
-            )}
 
-            {canManageSelectedMeeting &&
-              selectedMeeting.status === "open" &&
-              isBgPickerOpen && (
-                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-slate-800">
-                      Toplantı Arka Planını Seç (Tüm Slaytlara Uygulanır)
+              {/* Sağ: Kompakt Durum Bildirimleri */}
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                {selectedMeeting.status === "closed" && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-slate-700 font-medium">
+                    <Lock className="w-3 h-3 text-slate-600 shrink-0" />
+                    <span>
+                      Bu toplantı <strong>salt okunurdur</strong>; sadece birleştirilmiş sunu indirilebilir veya açık toplantıya kopyalanabilir.
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => setIsBgPickerOpen(false)}
-                      className="text-xs text-slate-500 hover:text-slate-700"
-                    >
-                      Kapat
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
-                    {BACKGROUND_PRESETS.map((preset) => {
-                      const isActive =
-                        (selectedMeeting.backgroundPreset || "template") === preset.id;
-                      return (
-                        <button
-                          key={preset.id}
-                          type="button"
-                          onClick={() =>
-                            handleSetMeetingBackground(selectedMeeting._id, preset.id)
-                          }
-                          className={`p-1.5 rounded-xl border text-left transition-all ${
-                            isActive
-                              ? "border-blue-600 ring-2 ring-blue-500/30 bg-white shadow-xs"
-                              : "border-slate-200 bg-white hover:border-slate-300"
-                          }`}
+                  </span>
+                )}
+                {selectedMeeting.status === "open" && selectedMeeting.isLocked && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 font-medium">
+                    <Lock className="w-3 h-3 text-amber-600 shrink-0" />
+                    <span>
+                      Sıralama için <strong>kilitlenmiştir</strong> (Sadece Gökhan SUÇSUZ, Müdür ve Yetkili işlem yapabilir).
+                    </span>
+                  </span>
+                )}
+                {selectedMeeting.downloadedAt && selectedMeeting.photosPurged && (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 font-medium">
+                    <Clock className="w-3 h-3 shrink-0" />
+                    <span>Fotoğraflar daha önce temizlenmiş.</span>
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Açılır Arka Plan Seçici */}
+          {canManageSelectedMeeting &&
+            selectedMeeting.status === "open" &&
+            isBgPickerOpen && (
+              <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-800">
+                    Toplantı Arka Planını Seç (Tüm Slaytlara Uygulanır)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setIsBgPickerOpen(false)}
+                    className="text-xs font-bold text-slate-500 hover:text-slate-700"
+                  >
+                    Kapat
+                  </button>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+                  {BACKGROUND_PRESETS.map((preset) => {
+                    const isActive =
+                      (selectedMeeting.backgroundPreset || "template") === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        onClick={() =>
+                          handleSetMeetingBackground(selectedMeeting._id, preset.id)
+                        }
+                        className={`p-1.5 rounded-xl border text-left transition-all ${
+                          isActive
+                            ? "border-blue-600 ring-2 ring-blue-500/30 bg-white shadow-xs"
+                            : "border-slate-200 bg-white hover:border-slate-300"
+                        }`}
+                      >
+                        <div
+                          className="w-full aspect-[4/3] rounded-md border border-slate-200 relative overflow-hidden mb-1"
+                          style={{ background: preset.previewBg }}
                         >
                           <div
-                            className="w-full aspect-[4/3] rounded-md border border-slate-200 relative overflow-hidden mb-1"
-                            style={{ background: preset.previewBg }}
+                            className="absolute inset-x-0 top-0 h-1.5"
+                            style={{ backgroundColor: preset.accentColor }}
+                          />
+                        </div>
+                        <div className="text-[10px] font-semibold text-slate-700 truncate">
+                          {preset.label}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+          {/* Açılır Fotoğraf Çerçevesi Seçici */}
+          {isSuperAdmin &&
+            selectedMeeting.status === "open" &&
+            isFramePickerOpen && (
+              <div className="px-4 py-3 bg-indigo-50/40 border-b border-indigo-200/80 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+                      <Frame className="w-3.5 h-3.5 text-indigo-600" />
+                      Toplu Kurumsal Fotoğraf Çerçevesi Seçimi
+                    </span>
+                    <p className="text-[11px] text-slate-500">
+                      Seçilen çerçeve aktif toplantıdaki tüm sunu fotoğraflarına ve indirilecek PowerPoint (.pptx) dosyasına uygulanır.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setIsFramePickerOpen(false)}
+                    className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 border border-slate-200 text-xs font-bold text-slate-600"
+                  >
+                    Kapat
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
+                  {PHOTO_FRAME_PRESETS.map((frame) => {
+                    const isActive =
+                      (selectedMeeting.photoFramePreset || "none") === frame.id;
+                    const previewFrameStyle =
+                      frame.id === "none"
+                        ? { borderRadius: "6px" }
+                        : getPhotoFrameWebStyle(frame.id, true);
+
+                    return (
+                      <button
+                        key={frame.id}
+                        type="button"
+                        onClick={() =>
+                          handleSetMeetingPhotoFrame(selectedMeeting._id, frame.id)
+                        }
+                        className={`p-2 rounded-xl border text-left transition-all flex flex-col justify-between gap-1 ${
+                          isActive
+                            ? "border-indigo-600 ring-2 ring-indigo-500/30 bg-white shadow-sm"
+                            : "border-slate-200/90 bg-white hover:border-indigo-300"
+                        }`}
+                      >
+                        <div className="w-full aspect-[4/3] rounded-lg bg-gradient-to-br from-slate-200 via-slate-300 to-slate-400 p-1.5 flex items-center justify-center overflow-visible relative">
+                          {frame.badge && (
+                            <span className="absolute top-1 right-1 z-10 px-1.5 py-0.5 rounded-full bg-slate-900/75 text-white text-[8px] font-extrabold leading-none">
+                              {frame.badge}
+                            </span>
+                          )}
+                          <div
+                            style={previewFrameStyle}
+                            className="w-[78%] h-[78%] bg-gradient-to-tr from-sky-600 via-blue-500 to-indigo-400 flex items-center justify-center overflow-hidden"
                           >
-                            <div
-                              className="absolute inset-x-0 top-0 h-1.5"
-                              style={{ backgroundColor: preset.accentColor }}
-                            />
+                            <ImageIcon className="w-3.5 h-3.5 text-white/90" />
                           </div>
-                          <div className="text-[10px] font-semibold text-slate-700 truncate">
-                            {preset.label}
+                        </div>
+
+                        <div>
+                          <div className="text-[11px] font-extrabold text-slate-800 truncate">
+                            {frame.label}
                           </div>
-                        </button>
-                      );
-                    })}
-                  </div>
+                          <div className="text-[9.5px] text-slate-500 line-clamp-1 leading-tight">
+                            {frame.description}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
-              )}
-
-            {isSuperAdmin &&
-              selectedMeeting.status === "open" &&
-              isFramePickerOpen && (
-                <div className="p-4 rounded-2xl bg-gradient-to-br from-indigo-50/70 via-white to-slate-50 border border-indigo-200/80 space-y-3 shadow-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <span className="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
-                        <Frame className="w-4 h-4 text-indigo-600" />
-                        Toplu Kurumsal Fotoğraf Çerçevesi Seçimi
-                      </span>
-                      <p className="text-[11px] text-slate-500 mt-0.5">
-                        Seçtiğiniz veya değiştirdiğiniz çerçeve, aktif toplantı dosyasındaki tüm sunu fotoğraflarına ve indirilecek PowerPoint (.pptx) dosyasına toplu olarak uygulanır.
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setIsFramePickerOpen(false)}
-                      className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-600"
-                    >
-                      Kapat
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5">
-                    {PHOTO_FRAME_PRESETS.map((frame) => {
-                      const isActive =
-                        (selectedMeeting.photoFramePreset || "none") === frame.id;
-                      const previewFrameStyle =
-                        frame.id === "none"
-                          ? { borderRadius: "6px" }
-                          : getPhotoFrameWebStyle(frame.id, true);
-
-                      return (
-                        <button
-                          key={frame.id}
-                          type="button"
-                          onClick={() =>
-                            handleSetMeetingPhotoFrame(selectedMeeting._id, frame.id)
-                          }
-                          className={`p-2 rounded-2xl border text-left transition-all flex flex-col justify-between gap-1.5 ${
-                            isActive
-                              ? "border-indigo-600 ring-2 ring-indigo-500/30 bg-white shadow-md"
-                              : "border-slate-200/90 bg-white hover:border-indigo-300 hover:shadow-sm"
-                          }`}
-                        >
-                          {/* Çerçeve Canlı Önizleme Sahnesi */}
-                          <div className="w-full aspect-[4/3] rounded-xl bg-gradient-to-br from-slate-200 via-slate-300 to-slate-400 p-2 flex items-center justify-center overflow-visible relative">
-                            {frame.badge && (
-                              <span className="absolute top-1 right-1 z-10 px-1.5 py-0.5 rounded-full bg-slate-900/75 text-white text-[8px] font-extrabold leading-none">
-                                {frame.badge}
-                              </span>
-                            )}
-                            <div
-                              style={previewFrameStyle}
-                              className="w-[78%] h-[78%] bg-gradient-to-tr from-sky-600 via-blue-500 to-indigo-400 flex items-center justify-center overflow-hidden"
-                            >
-                              <ImageIcon className="w-4 h-4 text-white/90" />
-                            </div>
-                          </div>
-
-                          <div>
-                            <div className="text-[11px] font-extrabold text-slate-800 truncate">
-                              {frame.label}
-                            </div>
-                            <div className="text-[9.5px] text-slate-500 line-clamp-2 leading-tight mt-0.5">
-                              {frame.description}
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
-            {selectedMeeting.status === "closed" && (
-              <div className="text-xs text-slate-700 bg-slate-100 border border-slate-200 rounded-2xl px-4 py-2.5 flex items-center gap-2">
-                <Lock className="w-4 h-4 text-slate-600 shrink-0" />
-                <span>
-                  Bu toplantı kapatılmıştır. Sistem üzerinde <strong>salt okunurdur</strong>; ekleme, silme veya düzenleme yapılamaz. Sadece birleştirilmiş sunu indirilip bilgisayarınızda düzenlenebilir.
-                </span>
               </div>
             )}
 
-            {selectedMeeting.status === "open" && selectedMeeting.isLocked && (
-              <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2.5 flex items-center gap-2">
-                <Lock className="w-4 h-4 text-amber-600 shrink-0" />
-                <span>
-                  Toplantı slaytları sıralama ve sonlandırma işlemi için <strong>kilitlenmiştir</strong>. Sadece Gökhan SUÇSUZ, Müdür ve Yetkili Kullanıcı işlem yapabilir.
-                </span>
-              </div>
-            )}
-
-            {selectedMeeting.downloadedAt && selectedMeeting.photosPurged && (
-              <div className="text-xs flex items-center gap-2 text-amber-700 bg-amber-50 border border-amber-200 rounded-2xl px-4 py-2">
-                <Clock className="w-4 h-4 shrink-0" />
-                <span>Bu toplantının fotoğrafları daha önce silinmiş.</span>
-              </div>
-            )}
-          </div>
-
-          {/* Toplantı İçindeki Tüm Slaytlar */}
+          {/* 3. Şerit & Liste Alanı: Toplantı İçindeki Tüm Slaytlar */}
           {(() => {
             const authorOptions = Array.from(
               new Map(
@@ -6554,182 +6863,168 @@ export default function PresentationsPage() {
             )?.name;
 
             return (
-              <div className="gov-card p-5 sm:p-6 rounded-3xl space-y-5">
-                {/* Dikkat Çekici Sunu Arama & Filtreleme Komuta Alanı */}
+              <div>
+                {/* Kompakt Arama, Filtre, Sıralama & Görünüm Araç Çubuğu */}
                 <search
                   aria-label="Toplantıdaki sunuları ara ve filtrele"
-                  className="p-4 sm:p-5 rounded-2xl bg-gradient-to-br from-blue-50/90 via-indigo-50/50 to-slate-50 border-2 border-blue-200/90 focus-within:border-blue-600 focus-within:ring-4 focus-within:ring-blue-500/15 shadow-sm transition-all space-y-3.5"
+                  className="px-4 py-2.5 bg-slate-50/90 border-b border-slate-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5"
                 >
-                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-600 text-white text-[11px] font-extrabold tracking-wide shadow-xs">
-                        <Search className="w-3.5 h-3.5" aria-hidden="true" />
-                        SUNU ARA-BUL
-                      </span>
-                      <h3 className="text-base sm:text-lg font-extrabold text-slate-900 flex items-center gap-2">
-                        <span>Toplantıdaki Sunular</span>
-                        <span className="px-2.5 py-0.5 rounded-full bg-white text-blue-700 text-xs font-extrabold border border-blue-200 shadow-2xs tabular-nums">
-                          {filteredPresentations.length}
-                        </span>
-                      </h3>
-                      {((session?.user as any)?.role === "superadmin" || canManageSelectedMeeting) &&
-                        selectedPersonnelId &&
-                        filteredPresentations.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => openBulkPreview(selectedMeeting, selectedAuthorName)}
-                            disabled={loadingMeetingSlides}
-                            className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold shadow-sm inline-flex items-center gap-1.5 transition-all active:scale-95"
-                          >
-                            <Eye className="w-3.5 h-3.5" />
-                            <span>{selectedAuthorName} Sunularını Toplu Önizle</span>
-                          </button>
-                        )}
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2">
-                      {/* Görünüm Seçici: Kart / Liste */}
-                      <div
-                        role="group"
-                        aria-label="Görünüm modu"
-                        className="inline-flex items-center bg-white p-1 rounded-xl border border-slate-200/90 shadow-2xs shrink-0"
-                      >
-                        <button
-                          type="button"
-                          aria-pressed={presViewMode === "card"}
-                          onClick={() => setPresViewMode("card")}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-all ${
-                            presViewMode === "card"
-                              ? "bg-blue-600 text-white shadow-xs"
-                              : "text-slate-600 hover:text-slate-900"
-                          }`}
-                        >
-                          <LayoutGrid className="w-3.5 h-3.5" />
-                          <span>Kart</span>
-                        </button>
-                        <button
-                          type="button"
-                          aria-pressed={presViewMode === "list"}
-                          onClick={() => setPresViewMode("list")}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-all ${
-                            presViewMode === "list"
-                              ? "bg-blue-600 text-white shadow-xs"
-                              : "text-slate-600 hover:text-slate-900"
-                          }`}
-                        >
-                          <List className="w-3.5 h-3.5" />
-                          <span>Liste</span>
-                        </button>
-                      </div>
-
-                      {/* Sıralama Seçici: Belirlenen Sıralama ve Diğer Sıralama Seçenekleri */}
-                      <div className="inline-flex items-center gap-1.5 h-9.5 px-3 rounded-xl border border-slate-200/90 bg-white hover:border-blue-300 shadow-2xs transition-colors">
-                        <ArrowUpDown className="w-3.5 h-3.5 text-blue-600 shrink-0" aria-hidden="true" />
-                        <select
-                          aria-label="Sunuları sırala"
-                          value={presSortBy}
-                          onChange={(e) => {
-                            setPresSortBy(e.target.value as any);
-                            setPresPage(1);
-                          }}
-                          className="bg-transparent text-xs sm:text-sm font-bold text-slate-700 outline-none cursor-pointer"
-                        >
-                          <option value="meeting_order">Sırala: Belirlenen Sıralamaya Göre (1 → N)</option>
-                          <option value="meeting_order_desc">Belirlenen Sıralama (Ters: N → 1)</option>
-                          <option value="newest">Eklenme Tarihi (En Yeni Üstte)</option>
-                          <option value="oldest">Eklenme Tarihi (En Eski Üstte)</option>
-                          <option value="name_asc">Ad Soyad / Hane (A → Z)</option>
-                          <option value="name_desc">Ad Soyad / Hane (Z → A)</option>
-                          <option value="author_asc">Hazırlayan Personel (A → Z)</option>
-                          <option value="slides_desc">Sayfa Sayısı (Çok → Az)</option>
-                        </select>
-                      </div>
-
-                      {canSaveCurrentSortAsOrder && (
-                        <button
-                          type="button"
-                          disabled={savingInlineOrder}
-                          onClick={() =>
-                            saveMainPagePresentationOrder(
-                              sortedPresentations,
-                              "Seçili sıralama toplantının resmi sunum sırası olarak kaydedildi."
-                            )
-                          }
-                          title="Şu an ekranda gördüğünüz sıralamayı toplantının resmi sunu sırası olarak kaydet"
-                          className="h-9.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs transition-all active:scale-95"
-                        >
-                          <Save className="w-3.5 h-3.5 shrink-0" />
-                          <span>Bu Sırayı Kaydet</span>
-                        </button>
-                      )}
-
-                      {authorOptions.length > 0 && (
-                        <select
-                          aria-label="Personele göre filtrele"
-                          value={selectedPersonnelId}
-                          onChange={(e) => {
-                            setSelectedPersonnelId(e.target.value);
-                            setPresPage(1);
-                          }}
-                          className="h-9.5 px-3.5 rounded-xl border border-slate-200/90 bg-white hover:border-blue-300 text-xs sm:text-sm font-bold text-slate-700 focus:ring-2 focus:ring-blue-500 outline-none shadow-2xs transition-colors"
-                        >
-                          <option value="">Tüm Personeller</option>
-                          {authorOptions.map((a) => (
-                            <option key={a.id} value={a.id}>
-                              Personel: {a.name}
-                            </option>
-                          ))}
-                        </select>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Yüksek Kontrastlı Büyük Arama Girişi */}
-                  <div className="relative">
-                    <label htmlFor="presentations-search-input" className="sr-only">
-                      Toplantıdaki sunularda ad soyad, mahalle veya personel ara
-                    </label>
-                    <Search
-                      aria-hidden="true"
-                      className="w-5 h-5 text-blue-600 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none"
-                    />
-                    <input
-                      id="presentations-search-input"
-                      name="presentationSearch"
-                      type="search"
-                      enterKeyHint="search"
-                      value={search}
-                      onChange={(e) => {
-                        setSearch(e.target.value);
-                        setPresPage(1);
-                      }}
-                      placeholder="Hızlı bulmak için vatandaş adı soyadı, mahalle/köy veya hazırlayan personel adı yazın..."
-                      className={`w-full h-12 pl-12 ${
-                        search ? "pr-28" : "pr-4"
-                      } rounded-xl text-sm sm:text-base font-semibold text-slate-900 placeholder:text-slate-400 placeholder:font-normal outline-none transition-all ${
-                        search.trim()
-                          ? "bg-white border-2 border-blue-600 ring-4 ring-blue-500/15 shadow-md"
-                          : "bg-white border-2 border-blue-200/90 hover:border-blue-400 focus:border-blue-600 shadow-xs"
-                      }`}
-                    />
-                    {search && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSearch("");
+                  {/* Sol: Kompakt Arama Kutusu + Kayıt Sayısı */}
+                  <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                    <div className="relative flex-1 min-w-[240px] max-w-xl">
+                      <label htmlFor="presentations-search-input" className="sr-only">
+                        Toplantıdaki sunularda ad soyad, mahalle veya personel ara
+                      </label>
+                      <Search
+                        aria-hidden="true"
+                        className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                      />
+                      <input
+                        id="presentations-search-input"
+                        name="presentationSearch"
+                        type="search"
+                        enterKeyHint="search"
+                        value={search}
+                        onChange={(e) => {
+                          setSearch(e.target.value);
                           setPresPage(1);
                         }}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-red-100 text-slate-700 hover:text-red-700 text-xs font-bold inline-flex items-center gap-1 transition-colors"
+                        placeholder="Toplantıdaki sunularda vatandaş adı soyadı, mahalle/köy veya personel ara..."
+                        className="w-full h-9 pl-9 pr-20 rounded-xl bg-white border border-slate-200/90 hover:border-blue-400 focus:border-blue-600 focus:ring-2 focus:ring-blue-500/15 text-xs sm:text-sm font-medium text-slate-900 placeholder:text-slate-400 outline-none transition-all"
+                      />
+                      {search && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSearch("");
+                            setPresPage(1);
+                          }}
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 px-2 py-1 rounded-lg bg-slate-100 hover:bg-red-100 text-slate-600 hover:text-red-700 text-[11px] font-bold inline-flex items-center gap-0.5 transition-colors"
+                        >
+                          <X className="w-3 h-3" />
+                          <span>Temizle</span>
+                        </button>
+                      )}
+                    </div>
+
+                    <span className="px-2.5 py-1 rounded-lg bg-white border border-slate-200/90 text-slate-700 text-xs font-extrabold tabular-nums shrink-0">
+                      {filteredPresentations.length} Kayıt
+                    </span>
+
+                    {((session?.user as any)?.role === "superadmin" || canManageSelectedMeeting) &&
+                      selectedPersonnelId &&
+                      filteredPresentations.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => openBulkPreview(selectedMeeting, selectedAuthorName)}
+                          disabled={loadingMeetingSlides}
+                          className="h-9 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold shadow-2xs inline-flex items-center gap-1.5 transition-all"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>{selectedAuthorName} Sunularını Önizle</span>
+                        </button>
+                      )}
+                  </div>
+
+                  {/* Sağ: Personel Filtresi + Sıralama + Görünüm Seçici */}
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                    {authorOptions.length > 0 && (
+                      <select
+                        aria-label="Personele göre filtrele"
+                        value={selectedPersonnelId}
+                        onChange={(e) => {
+                          setSelectedPersonnelId(e.target.value);
+                          setPresPage(1);
+                        }}
+                        className="h-9 px-2.5 rounded-xl border border-slate-200/90 bg-white hover:border-blue-300 text-xs font-bold text-slate-700 outline-none shadow-2xs transition-colors"
                       >
-                        <X className="w-3.5 h-3.5" />
-                        <span>Temizle</span>
+                        <option value="">Tüm Personeller</option>
+                        {authorOptions.map((a) => (
+                          <option key={a.id} value={a.id}>
+                            Personel: {a.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+
+                    <div className="inline-flex items-center gap-1.5 h-9 px-2.5 rounded-xl border border-slate-200/90 bg-white hover:border-blue-300 shadow-2xs transition-colors">
+                      <ArrowUpDown className="w-3.5 h-3.5 text-blue-600 shrink-0" aria-hidden="true" />
+                      <select
+                        aria-label="Sunuları sırala"
+                        value={presSortBy}
+                        onChange={(e) => {
+                          setPresSortBy(e.target.value as any);
+                          setPresPage(1);
+                        }}
+                        className="bg-transparent text-xs font-bold text-slate-700 outline-none cursor-pointer"
+                      >
+                        <option value="meeting_order">Sırala: Sunum Sırası (1 → N)</option>
+                        <option value="meeting_order_desc">Sunum Sırası (Ters: N → 1)</option>
+                        <option value="newest">Tarih (En Yeni Üstte)</option>
+                        <option value="oldest">Tarih (En Eski Üstte)</option>
+                        <option value="name_asc">Ad Soyad / Hane (A → Z)</option>
+                        <option value="name_desc">Ad Soyad / Hane (Z → A)</option>
+                        <option value="author_asc">Hazırlayan Personel (A → Z)</option>
+                        <option value="slides_desc">Sayfa Sayısı (Çok → Az)</option>
+                      </select>
+                    </div>
+
+                    {canSaveCurrentSortAsOrder && (
+                      <button
+                        type="button"
+                        disabled={savingInlineOrder}
+                        onClick={() =>
+                          saveMainPagePresentationOrder(
+                            sortedPresentations,
+                            "Seçili sıralama toplantının resmi sunum sırası olarak kaydedildi."
+                          )
+                        }
+                        title="Şu an ekranda gördüğünüz sıralamayı toplantının resmi sunu sırası olarak kaydet"
+                        className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs transition-all"
+                      >
+                        <Save className="w-3.5 h-3.5 shrink-0" />
+                        <span>Bu Sırayı Kaydet</span>
                       </button>
                     )}
+
+                    {/* Görünüm Seçici: Liste / Kart */}
+                    <div
+                      role="group"
+                      aria-label="Görünüm modu"
+                      className="inline-flex items-center bg-slate-200/70 p-0.5 rounded-xl border border-slate-200/90 shrink-0"
+                    >
+                      <button
+                        type="button"
+                        aria-pressed={presViewMode === "list"}
+                        onClick={() => setPresViewMode("list")}
+                        className={`h-8 px-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1 transition-all ${
+                          presViewMode === "list"
+                            ? "bg-white text-slate-900 shadow-2xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        <List className="w-3.5 h-3.5" />
+                        <span>Tablo</span>
+                      </button>
+                      <button
+                        type="button"
+                        aria-pressed={presViewMode === "card"}
+                        onClick={() => setPresViewMode("card")}
+                        className={`h-8 px-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1 transition-all ${
+                          presViewMode === "card"
+                            ? "bg-white text-slate-900 shadow-2xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        <LayoutGrid className="w-3.5 h-3.5" />
+                        <span>Kart</span>
+                      </button>
+                    </div>
                   </div>
                 </search>
 
                 {filteredPresentations.length === 0 ? (
-                  <div className="text-center py-12 text-sm text-slate-500 bg-slate-50 rounded-2xl border border-dashed border-slate-200">
+                  <div className="text-center py-10 text-xs sm:text-sm text-slate-500 bg-white">
                     {selectedPersonnelId
                       ? "Seçili personele ait sunu kaydı bulunmuyor."
                       : "Bu toplantı dosyasında henüz sunu bulunmuyor."}
@@ -6737,7 +7032,7 @@ export default function PresentationsPage() {
                 ) : (
                   <>
                     {presViewMode === "card" ? (
-                      <div className="perf-contained-list grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                      <div className="p-4 perf-contained-list grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                         {paginatedPresentations.map((item) => {
                           const isOwnRecord = String(item.createdBy?._id) === String(userId);
                           const canModify =
@@ -6750,9 +7045,9 @@ export default function PresentationsPage() {
                               onMouseEnter={() => prefetchRecordSlides(item)}
                               onClick={() => handleOpenRecord(item, "preview")}
                               title="Görüntülemek için tıklayın"
-                              className="p-4 rounded-2xl border border-slate-200/90 hover:border-blue-400 hover:shadow-xl hover:shadow-blue-900/8 hover:-translate-y-0.5 bg-white flex flex-col justify-between gap-3.5 transition-all cursor-pointer group"
+                              className="p-3 rounded-xl border border-slate-200/90 hover:border-blue-400 hover:shadow-md bg-white flex flex-col justify-between gap-2.5 transition-all cursor-pointer group"
                             >
-                              <div className="flex items-start gap-3.5">
+                              <div className="flex items-start gap-3">
                                 <div
                                   style={
                                     selectedMeeting.photoFramePreset &&
@@ -6763,7 +7058,7 @@ export default function PresentationsPage() {
                                         )
                                       : undefined
                                   }
-                                  className="relative w-24 h-18 rounded-xl overflow-hidden border border-slate-200 bg-slate-100 shrink-0 shadow-xs"
+                                  className="relative w-20 h-15 rounded-lg overflow-hidden border border-slate-200 bg-slate-100 shrink-0"
                                 >
                                   {item.firstPhoto ? (
                                     <ProtectedCanvasImage
@@ -6773,21 +7068,21 @@ export default function PresentationsPage() {
                                       className="w-full h-full group-hover:scale-105 transition-transform duration-300"
                                     />
                                   ) : (
-                                    <div className="w-full h-full flex items-center justify-center text-slate-400 bg-gradient-to-br from-slate-50 to-slate-100">
-                                      <PresentationIcon className="w-6 h-6" />
+                                    <div className="w-full h-full flex items-center justify-center text-slate-400 bg-slate-50">
+                                      <PresentationIcon className="w-5 h-5" />
                                     </div>
                                   )}
-                                  <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded-md bg-blue-600/95 text-white text-[10px] font-extrabold tabular-nums shadow-xs">
+                                  <span className="absolute top-1 left-1 px-1.5 py-0.2 rounded bg-blue-600/95 text-white text-[10px] font-extrabold tabular-nums">
                                     #{item.orderIndex ?? "-"}
                                   </span>
-                                  <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded-md bg-slate-900/80 backdrop-blur-xs text-white text-[10px] font-extrabold">
+                                  <span className="absolute bottom-1 right-1 px-1 py-0.2 rounded bg-slate-900/80 text-white text-[9.5px] font-extrabold">
                                     {item.slideCount} Sayfa
                                   </span>
                                 </div>
 
                                 <div className="min-w-0 flex-1">
                                   <div className="flex items-start justify-between gap-1.5">
-                                    <div className="font-extrabold text-slate-900 group-hover:text-blue-700 text-sm line-clamp-2 leading-snug transition-colors">
+                                    <div className="font-extrabold text-slate-900 group-hover:text-blue-700 text-xs sm:text-sm line-clamp-2 leading-snug transition-colors">
                                       {item.summaryTitle}
                                     </div>
                                     {canInlineReorder && (
@@ -6800,7 +7095,7 @@ export default function PresentationsPage() {
                                           disabled={savingInlineOrder || (item.orderIndex ?? 1) <= 1}
                                           onClick={() => moveMainPageItemByStep(item._id, -1)}
                                           title="Sıralamada 1 yukarı taşı"
-                                          className="p-1 rounded-lg bg-slate-100 hover:bg-blue-100 text-slate-600 hover:text-blue-700 disabled:opacity-35 transition-colors"
+                                          className="p-1 rounded bg-slate-100 hover:bg-blue-100 text-slate-600 hover:text-blue-700 disabled:opacity-35 transition-colors"
                                         >
                                           <ArrowUp className="w-3 h-3" />
                                         </button>
@@ -6813,24 +7108,26 @@ export default function PresentationsPage() {
                                           }
                                           onClick={() => moveMainPageItemByStep(item._id, 1)}
                                           title="Sıralamada 1 aşağı taşı"
-                                          className="p-1 rounded-lg bg-slate-100 hover:bg-blue-100 text-slate-600 hover:text-blue-700 disabled:opacity-35 transition-colors"
+                                          className="p-1 rounded bg-slate-100 hover:bg-blue-100 text-slate-600 hover:text-blue-700 disabled:opacity-35 transition-colors"
                                         >
                                           <ArrowDown className="w-3 h-3" />
                                         </button>
                                       </div>
                                     )}
                                   </div>
-                                  <div className="inline-flex items-center gap-1.5 mt-1.5 px-2 py-0.5 rounded-md bg-blue-50/80 text-[11px] font-bold text-blue-700">
-                                    <span>{formatStaffDisplayName(item.createdBy?.name)}</span>
-                                  </div>
-                                  <div className="text-[11px] text-slate-400 mt-1">
-                                    {new Date(item.createdAt).toLocaleDateString("tr-TR")}
+                                  <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                                    <span className="px-1.5 py-0.5 rounded bg-blue-50 text-[10.5px] font-bold text-blue-700">
+                                      {formatStaffDisplayName(item.createdBy?.name)}
+                                    </span>
+                                    <span className="text-[10.5px] text-slate-400 tabular-nums">
+                                      {new Date(item.createdAt).toLocaleDateString("tr-TR")}
+                                    </span>
                                   </div>
                                 </div>
                               </div>
 
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 text-slate-600">
+                              <div className="flex flex-wrap items-center gap-1">
+                                <span className="px-1.5 py-0.5 rounded text-[10.5px] font-semibold bg-slate-100 text-slate-600">
                                   {item.totalPhotos} Fotoğraf
                                   {(item.photoBytes || 0) > 0
                                     ? ` (${formatBytesLabel(item.photoBytes)})`
@@ -6838,50 +7135,50 @@ export default function PresentationsPage() {
                                 </span>
                                 {typeof item.presentationBytes === "number" && (
                                   <span
-                                    className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-sky-50 text-sky-700"
+                                    className="px-1.5 py-0.5 rounded text-[10.5px] font-semibold bg-sky-50 text-sky-700"
                                     title="Sununun sistemdeki toplam boyutu"
                                   >
                                     {formatBytesLabel(item.presentationBytes)}
                                   </span>
                                 )}
                                 {!canModify && (
-                                  <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-500 border border-slate-200/80">
+                                  <span className="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-500 border border-slate-200/80">
                                     Salt Görüntüleme
                                   </span>
                                 )}
                                 {item.lockedBy && String(item.lockedBy._id) !== String(userId) && (
-                                  <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                                  <span className="px-1.5 py-0.5 rounded text-[10.5px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
                                     Düzenleniyor: {formatStaffDisplayName(item.lockedBy.name)}
                                   </span>
                                 )}
                               </div>
 
                               <div
-                                className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-slate-100"
+                                className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-100"
                                 onClick={(e) => e.stopPropagation()}
                               >
-                                <div className="flex items-center gap-1.5">
+                                <div className="flex items-center gap-1">
                                   <button
                                     type="button"
                                     onClick={() => handleOpenRecord(item, "preview")}
                                     title="Sunuyu Görüntüle"
-                                    className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1 transition-colors"
+                                    className="h-7 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
                                   >
-                                    <Eye className="w-3.5 h-3.5 text-slate-600" />
-                                    Görüntüle
+                                    <Eye className="w-3 h-3 text-slate-600" />
+                                    <span>Görüntüle</span>
                                   </button>
                                   <button
                                     type="button"
                                     onClick={() => handleOpenRecord(item, "download")}
                                     title=".pptx Olarak İndir"
                                     aria-label={`${item.summaryTitle} sunusunu .pptx olarak indir`}
-                                    className="p-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/70 transition-colors"
+                                    className="h-7 w-7 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/70 inline-flex items-center justify-center transition-colors"
                                   >
-                                    <Download aria-hidden="true" className="w-4 h-4" />
+                                    <Download aria-hidden="true" className="w-3.5 h-3.5" />
                                   </button>
                                 </div>
 
-                                <div className="flex items-center gap-1.5">
+                                <div className="flex items-center gap-1">
                                   {canCopyItemToOpenMeeting(item) && (
                                     <>
                                       {!canModify && (
@@ -6890,9 +7187,9 @@ export default function PresentationsPage() {
                                           disabled={copyingRecordId === item._id}
                                           onClick={() => handleCopyToOpenMeetingDirect(item)}
                                           title="Bu sunuyu olduğu gibi açık toplantı dosyasına kopyala"
-                                          className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-extrabold inline-flex items-center gap-1 shadow-2xs transition-colors"
+                                          className="h-7 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-[11px] font-extrabold inline-flex items-center gap-1 transition-colors"
                                         >
-                                          <CopyPlus className="w-3.5 h-3.5 shrink-0" />
+                                          <CopyPlus className="w-3 h-3 shrink-0" />
                                           <span>Aynen Kopyala</span>
                                         </button>
                                       )}
@@ -6904,8 +7201,8 @@ export default function PresentationsPage() {
                                         aria-label={`${item.summaryTitle} sunusunu yeni sunuya kopyala ve düzenle`}
                                         className={
                                           canModify
-                                            ? "p-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-200/80 hover:border-indigo-600 transition-colors"
-                                            : "px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200/80 hover:border-blue-600 text-xs font-extrabold inline-flex items-center gap-1 transition-colors"
+                                            ? "h-7 w-7 rounded-lg bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-200/80 hover:border-indigo-600 inline-flex items-center justify-center transition-colors"
+                                            : "h-7 px-2 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200/80 hover:border-blue-600 text-[11px] font-extrabold inline-flex items-center gap-1 transition-colors"
                                         }
                                       >
                                         <Copy aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
@@ -6921,18 +7218,18 @@ export default function PresentationsPage() {
                                         onClick={() => handleOpenRecord(item, "edit")}
                                         title="Sunuyu Düzenle"
                                         aria-label={`${item.summaryTitle} sunusunu düzenle`}
-                                        className="p-1.5 rounded-xl bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white border border-blue-200/80 hover:border-blue-600 transition-colors"
+                                        className="h-7 w-7 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white border border-blue-200/80 hover:border-blue-600 inline-flex items-center justify-center transition-colors"
                                       >
-                                        <Edit3 aria-hidden="true" className="w-4 h-4" />
+                                        <Edit3 aria-hidden="true" className="w-3.5 h-3.5" />
                                       </button>
                                       <button
                                         type="button"
                                         onClick={() => setDeleteTarget(item)}
                                         title="Sunuyu Sil"
                                         aria-label={`${item.summaryTitle} sunusunu sil`}
-                                        className="p-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 border border-red-200/70 transition-colors"
+                                        className="h-7 w-7 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 border border-red-200/70 inline-flex items-center justify-center transition-colors"
                                       >
-                                        <Trash2 aria-hidden="true" className="w-4 h-4" />
+                                        <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
                                       </button>
                                     </>
                                   )}
@@ -6943,9 +7240,9 @@ export default function PresentationsPage() {
                         })}
                       </div>
                     ) : (
-                      <div className="rounded-2xl border border-slate-200/90 bg-white overflow-hidden">
+                      <div className="bg-white overflow-hidden">
                         {/* Mobil Kompakt Liste Satırları */}
-                        <div className="md:hidden divide-y divide-slate-100">
+                        <div className="md:hidden divide-y divide-slate-200/70">
                           {paginatedPresentations.map((item, rowIdx) => {
                             const globalIdx = (safePresPage - 1) * presPageSize + rowIdx + 1;
                             const isOwnRecord = String(item.createdBy?._id) === String(userId);
@@ -6958,17 +7255,19 @@ export default function PresentationsPage() {
                               <div
                                 key={`mob-list-${item._id}`}
                                 onClick={() => handleOpenRecord(item, "preview")}
-                                className="p-3.5 flex items-center justify-between gap-3 hover:bg-blue-50/40 cursor-pointer"
+                                className={`p-3 flex items-center justify-between gap-2.5 ${
+                                  rowIdx % 2 === 1 ? "bg-slate-50/90" : "bg-white"
+                                } hover:bg-blue-50/50 cursor-pointer`}
                               >
-                                <div className="flex items-center gap-2.5 min-w-0">
+                                <div className="flex items-center gap-2 min-w-0">
                                   <span
                                     title="Belirlenen Toplantı Sırası"
-                                    className="w-6 h-6 rounded-lg bg-blue-50 text-blue-700 border border-blue-200/80 text-[11px] font-extrabold flex items-center justify-center shrink-0 tabular-nums"
+                                    className="w-6 h-6 rounded-md bg-blue-50 text-blue-700 border border-blue-200/80 text-[11px] font-extrabold flex items-center justify-center shrink-0 tabular-nums"
                                   >
                                     {item.orderIndex ?? globalIdx}
                                   </span>
                                   <div className="min-w-0">
-                                    <div className="text-sm font-extrabold text-slate-900 truncate">
+                                    <div className="text-xs font-extrabold text-slate-900 truncate">
                                       {item.summaryTitle}
                                     </div>
                                     <div className="text-[11px] text-slate-500 flex items-center gap-1.5 flex-wrap mt-0.5">
@@ -6988,7 +7287,7 @@ export default function PresentationsPage() {
                                     type="button"
                                     onClick={() => handleOpenRecord(item, "download")}
                                     aria-label="PPTX indir"
-                                    className="p-2 rounded-xl bg-emerald-50 text-emerald-700"
+                                    className="p-1.5 rounded-lg bg-emerald-50 text-emerald-700"
                                   >
                                     <Download className="w-3.5 h-3.5" />
                                   </button>
@@ -6998,7 +7297,7 @@ export default function PresentationsPage() {
                                       onClick={() => handleCopyToEditorAndModify(item)}
                                       aria-label="Yeni sunuya kopyala ve düzenle"
                                       title="Yeni sunuya kopyala ve düzenle"
-                                      className="p-2 rounded-xl bg-indigo-50 text-indigo-700"
+                                      className="p-1.5 rounded-lg bg-indigo-50 text-indigo-700"
                                     >
                                       <Copy className="w-3.5 h-3.5" />
                                     </button>
@@ -7009,7 +7308,7 @@ export default function PresentationsPage() {
                                         type="button"
                                         onClick={() => handleOpenRecord(item, "edit")}
                                         aria-label="Düzenle"
-                                        className="p-2 rounded-xl bg-blue-600 text-white"
+                                        className="p-1.5 rounded-lg bg-blue-600 text-white"
                                       >
                                         <Edit3 className="w-3.5 h-3.5" />
                                       </button>
@@ -7017,7 +7316,7 @@ export default function PresentationsPage() {
                                         type="button"
                                         onClick={() => setDeleteTarget(item)}
                                         aria-label="Sil"
-                                        className="p-2 rounded-xl bg-red-50 text-red-600"
+                                        className="p-1.5 rounded-lg bg-red-50 text-red-600"
                                       >
                                         <Trash2 className="w-3.5 h-3.5" />
                                       </button>
@@ -7029,6 +7328,7 @@ export default function PresentationsPage() {
                           })}
                         </div>
 
+                        {/* Masaüstü Resmi Kurum Zebra Tablo */}
                         <div
                           tabIndex={0}
                           role="region"
@@ -7036,73 +7336,73 @@ export default function PresentationsPage() {
                           className="hidden md:block overflow-x-auto max-w-full"
                           style={{ containerType: "inline-size" }}
                         >
-                          <table className="w-full table-fixed text-left border-separate border-spacing-0">
+                          <table className="w-full table-fixed text-left border-collapse">
                             <thead className="sticky top-0 z-10">
-                              <tr className="bg-slate-50 text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+                              <tr className="bg-slate-800 text-white text-[11px] font-bold uppercase tracking-wider">
                                 <th
                                   scope="col"
                                   onClick={() => toggleListColumnSort("order")}
                                   title="Belirlenen sıralamaya göre sırala"
-                                  className="py-3 pl-4 pr-2 w-20 border-b border-slate-200/80 cursor-pointer hover:text-blue-700 select-none"
+                                  className="py-2.5 pl-4 pr-2 w-20 cursor-pointer hover:text-blue-200 select-none"
                                 >
                                   <span className="inline-flex items-center gap-1">
                                     <span>Sıra</span>
-                                    <ArrowUpDown className="w-3 h-3 opacity-60" />
+                                    <ArrowUpDown className="w-3 h-3 opacity-75" />
                                   </span>
                                 </th>
                                 <th
                                   scope="col"
                                   onClick={() => toggleListColumnSort("name")}
                                   title="Ad soyad / hane bilgisine göre sırala"
-                                  className="py-3 px-3 border-b border-slate-200/80 cursor-pointer hover:text-blue-700 select-none"
+                                  className="py-2.5 px-3 cursor-pointer hover:text-blue-200 select-none"
                                 >
                                   <span className="inline-flex items-center gap-1">
                                     <span>Sunu / Hane Bilgisi</span>
-                                    <ArrowUpDown className="w-3 h-3 opacity-60" />
+                                    <ArrowUpDown className="w-3 h-3 opacity-75" />
                                   </span>
                                 </th>
                                 <th
                                   scope="col"
                                   onClick={() => toggleListColumnSort("author")}
                                   title="Hazırlayan personele göre sırala"
-                                  className="py-3 px-2.5 w-40 xl:w-44 border-b border-slate-200/80 cursor-pointer hover:text-blue-700 select-none"
+                                  className="py-2.5 px-2.5 w-44 cursor-pointer hover:text-blue-200 select-none"
                                 >
                                   <span className="inline-flex items-center gap-1">
-                                    <span>Hazırlayan</span>
-                                    <ArrowUpDown className="w-3 h-3 opacity-60" />
+                                    <span>Hazırlayan Personel</span>
+                                    <ArrowUpDown className="w-3 h-3 opacity-75" />
                                   </span>
                                 </th>
                                 <th
                                   scope="col"
                                   onClick={() => toggleListColumnSort("slides")}
                                   title="Sayfa sayısına göre sırala"
-                                  className="py-3 px-2.5 w-44 xl:w-52 border-b border-slate-200/80 cursor-pointer hover:text-blue-700 select-none"
+                                  className="py-2.5 px-2.5 w-48 cursor-pointer hover:text-blue-200 select-none"
                                 >
                                   <span className="inline-flex items-center gap-1">
                                     <span>İçerik & Boyut</span>
-                                    <ArrowUpDown className="w-3 h-3 opacity-60" />
+                                    <ArrowUpDown className="w-3 h-3 opacity-75" />
                                   </span>
                                 </th>
                                 <th
                                   scope="col"
                                   onClick={() => toggleListColumnSort("date")}
                                   title="Eklenme tarihine göre sırala"
-                                  className="hidden xl:table-cell py-3 px-2.5 w-28 border-b border-slate-200/80 cursor-pointer hover:text-blue-700 select-none"
+                                  className="hidden xl:table-cell py-2.5 px-2.5 w-28 cursor-pointer hover:text-blue-200 select-none"
                                 >
                                   <span className="inline-flex items-center gap-1">
                                     <span>Tarih</span>
-                                    <ArrowUpDown className="w-3 h-3 opacity-60" />
+                                    <ArrowUpDown className="w-3 h-3 opacity-75" />
                                   </span>
                                 </th>
                                 <th
                                   scope="col"
-                                  className="py-3 pl-2.5 pr-4 w-[248px] text-right border-b border-slate-200/80 sticky right-0 bg-slate-50 z-10"
+                                  className="py-2.5 pl-2.5 pr-4 w-[240px] text-right"
                                 >
                                   İşlemler
                                 </th>
                               </tr>
                             </thead>
-                            <tbody className="divide-y divide-slate-100">
+                            <tbody className="divide-y divide-slate-200/70">
                               {paginatedPresentations.map((item, rowIdx) => {
                                 const globalIdx = (safePresPage - 1) * presPageSize + rowIdx + 1;
                                 const isOwnRecord = String(item.createdBy?._id) === String(userId);
@@ -7116,10 +7416,12 @@ export default function PresentationsPage() {
                                     key={item._id}
                                     onMouseEnter={() => prefetchRecordSlides(item)}
                                     onClick={() => handleOpenRecord(item, "preview")}
-                                    className="even:bg-slate-50/50 odd:bg-white hover:bg-blue-50/50 transition-colors cursor-pointer group"
+                                    className={`${
+                                      rowIdx % 2 === 1 ? "bg-slate-50/90" : "bg-white"
+                                    } hover:bg-blue-50/60 transition-colors cursor-pointer group`}
                                   >
                                     <td
-                                      className="py-3 pl-4 pr-2 text-xs font-bold tabular-nums border-b border-slate-100"
+                                      className="py-2 pl-4 pr-2 text-xs font-bold tabular-nums"
                                       onClick={(e) => {
                                         if (canInlineReorder) e.stopPropagation();
                                       }}
@@ -7127,7 +7429,7 @@ export default function PresentationsPage() {
                                       <div className="inline-flex items-center gap-1">
                                         <span
                                           title="Belirlenen Toplantı Sırası"
-                                          className="inline-flex items-center justify-center min-w-6 h-6 px-1.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200/80 text-[11px] font-extrabold"
+                                          className="inline-flex items-center justify-center min-w-6 h-6 px-1.5 rounded-md bg-blue-50 text-blue-700 border border-blue-200/80 text-[11px] font-extrabold"
                                         >
                                           {item.orderIndex ?? globalIdx}
                                         </span>
@@ -7159,7 +7461,7 @@ export default function PresentationsPage() {
                                         )}
                                       </div>
                                     </td>
-                                    <td className="py-3 px-3 min-w-0 border-b border-slate-100">
+                                    <td className="py-2 px-3 min-w-0">
                                       <div className="flex items-center gap-2.5 min-w-0">
                                         <div
                                           style={
@@ -7171,7 +7473,7 @@ export default function PresentationsPage() {
                                                 )
                                               : undefined
                                           }
-                                          className="w-12 h-9 rounded-lg overflow-hidden border border-slate-200 bg-slate-100 shrink-0"
+                                          className="w-11 h-8 rounded-md overflow-hidden border border-slate-200 bg-slate-100 shrink-0"
                                         >
                                           {item.firstPhoto ? (
                                             <ProtectedCanvasImage
@@ -7182,65 +7484,65 @@ export default function PresentationsPage() {
                                             />
                                           ) : (
                                             <div className="w-full h-full flex items-center justify-center text-slate-400">
-                                              <PresentationIcon className="w-4 h-4" />
+                                              <PresentationIcon className="w-3.5 h-3.5" />
                                             </div>
                                           )}
                                         </div>
                                         <div className="min-w-0 flex-1">
                                           <div
                                             title={item.summaryTitle}
-                                            className="text-sm font-extrabold text-slate-900 group-hover:text-blue-700 truncate transition-colors"
+                                            className="text-xs sm:text-sm font-extrabold text-slate-900 group-hover:text-blue-700 truncate transition-colors"
                                           >
                                             {item.summaryTitle}
                                           </div>
-                                          <div className="xl:hidden text-[11px] text-slate-400 tabular-nums mt-0.5">
+                                          <div className="xl:hidden text-[10.5px] text-slate-400 tabular-nums">
                                             {new Date(item.createdAt).toLocaleDateString("tr-TR")}
                                           </div>
                                           {item.lockedBy &&
                                             String(item.lockedBy._id) !== String(userId) && (
-                                              <span className="inline-block mt-0.5 px-2 py-0.5 rounded-md text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200 truncate max-w-full">
+                                              <span className="inline-block mt-0.5 px-1.5 py-0.2 rounded text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200 truncate max-w-full">
                                                 Düzenleniyor: {formatStaffDisplayName(item.lockedBy.name)}
                                               </span>
                                             )}
                                         </div>
                                       </div>
                                     </td>
-                                    <td className="py-3 px-2.5 min-w-0 border-b border-slate-100">
+                                    <td className="py-2 px-2.5 min-w-0">
                                       <span
                                         title={formatStaffDisplayName(item.createdBy?.name)}
-                                        className="inline-block max-w-full truncate px-2.5 py-1 rounded-lg bg-blue-50/80 text-xs font-bold text-blue-700 align-middle"
+                                        className="inline-block max-w-full truncate px-2 py-0.5 rounded-md bg-blue-50/80 text-[11px] font-bold text-blue-700 align-middle"
                                       >
                                         {formatStaffDisplayName(item.createdBy?.name)}
                                       </span>
                                     </td>
-                                    <td className="py-3 px-2.5 whitespace-nowrap border-b border-slate-100">
+                                    <td className="py-2 px-2.5 whitespace-nowrap">
                                       <div className="flex items-center gap-1 flex-wrap">
-                                        <span className="px-2 py-0.5 rounded-md text-[11px] font-bold bg-indigo-50 text-indigo-700">
+                                        <span className="px-1.5 py-0.5 rounded text-[11px] font-bold bg-indigo-50 text-indigo-700 tabular-nums">
                                           {item.slideCount} Sayfa
                                         </span>
-                                        <span className="px-2 py-0.5 rounded-md text-[11px] font-semibold bg-slate-100 text-slate-600">
+                                        <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-slate-100 text-slate-600 tabular-nums">
                                           {item.totalPhotos} Foto
                                         </span>
                                         {typeof item.presentationBytes === "number" && (
-                                          <span className="px-1.5 py-0.5 rounded-md text-[10.5px] font-semibold bg-sky-50 text-sky-700">
+                                          <span className="px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sky-50 text-sky-700 tabular-nums">
                                             {formatBytesLabel(item.presentationBytes)}
                                           </span>
                                         )}
                                       </div>
                                     </td>
-                                    <td className="hidden xl:table-cell py-3 px-2.5 whitespace-nowrap text-xs font-medium text-slate-500 tabular-nums border-b border-slate-100">
+                                    <td className="hidden xl:table-cell py-2 px-2.5 whitespace-nowrap text-xs font-medium text-slate-500 tabular-nums">
                                       {new Date(item.createdAt).toLocaleDateString("tr-TR")}
                                     </td>
                                     <td
-                                      className="py-3 pl-2.5 pr-4 whitespace-nowrap text-right border-b border-slate-100 sticky right-0 group-odd:bg-white group-even:bg-slate-50 group-hover:bg-blue-50 transition-colors"
+                                      className="py-2 pl-2.5 pr-4 whitespace-nowrap text-right"
                                       onClick={(e) => e.stopPropagation()}
                                     >
-                                      <div className="inline-flex items-center justify-end gap-1.5">
+                                      <div className="inline-flex items-center justify-end gap-1">
                                         <button
                                           type="button"
                                           onClick={() => handleOpenRecord(item, "preview")}
                                           title="Sunuyu Görüntüle"
-                                          className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1 transition-colors"
+                                          className="h-7 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
                                         >
                                           <Eye className="w-3.5 h-3.5 text-slate-600 shrink-0" />
                                           <span>Görüntüle</span>
@@ -7250,9 +7552,9 @@ export default function PresentationsPage() {
                                           onClick={() => handleOpenRecord(item, "download")}
                                           title=".pptx Olarak İndir"
                                           aria-label={`${item.summaryTitle} sunusunu .pptx olarak indir`}
-                                          className="p-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/70 transition-colors shrink-0"
+                                          className="h-7 w-7 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/70 inline-flex items-center justify-center transition-colors shrink-0"
                                         >
-                                          <Download aria-hidden="true" className="w-4 h-4" />
+                                          <Download aria-hidden="true" className="w-3.5 h-3.5" />
                                         </button>
                                         {canCopyItemToOpenMeeting(item) && (
                                           <button
@@ -7261,9 +7563,9 @@ export default function PresentationsPage() {
                                             onClick={() => handleCopyToEditorAndModify(item)}
                                             title="Yeni sunuya bir örnek kopyala ve üzerinde değişiklik yap"
                                             aria-label={`${item.summaryTitle} sunusunu yeni sunuya kopyala ve düzenle`}
-                                            className="p-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-200/80 hover:border-indigo-600 transition-colors shrink-0"
+                                            className="h-7 w-7 rounded-lg bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-200/80 hover:border-indigo-600 inline-flex items-center justify-center transition-colors shrink-0"
                                           >
-                                            <Copy aria-hidden="true" className="w-4 h-4" />
+                                            <Copy aria-hidden="true" className="w-3.5 h-3.5" />
                                           </button>
                                         )}
                                         {canModify ? (
@@ -7273,18 +7575,18 @@ export default function PresentationsPage() {
                                               onClick={() => handleOpenRecord(item, "edit")}
                                               title="Sunuyu Düzenle"
                                               aria-label={`${item.summaryTitle} sunusunu düzenle`}
-                                              className="p-1.5 rounded-xl bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white border border-blue-200/80 hover:border-blue-600 transition-colors shrink-0"
+                                              className="h-7 w-7 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-600 hover:text-white border border-blue-200/80 hover:border-blue-600 inline-flex items-center justify-center transition-colors shrink-0"
                                             >
-                                              <Edit3 aria-hidden="true" className="w-4 h-4" />
+                                              <Edit3 aria-hidden="true" className="w-3.5 h-3.5" />
                                             </button>
                                             <button
                                               type="button"
                                               onClick={() => setDeleteTarget(item)}
                                               title="Sunuyu Sil"
                                               aria-label={`${item.summaryTitle} sunusunu sil`}
-                                              className="p-1.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-600 border border-red-200/70 transition-colors shrink-0"
+                                              className="h-7 w-7 rounded-lg bg-red-50 hover:bg-red-100 text-red-600 border border-red-200/70 inline-flex items-center justify-center transition-colors shrink-0"
                                             >
-                                              <Trash2 aria-hidden="true" className="w-4 h-4" />
+                                              <Trash2 aria-hidden="true" className="w-3.5 h-3.5" />
                                             </button>
                                           </>
                                         ) : canCopyItemToOpenMeeting(item) ? (
@@ -7294,13 +7596,13 @@ export default function PresentationsPage() {
                                             onClick={() => handleCopyToOpenMeetingDirect(item)}
                                             title="Bu sunuyu olduğu gibi aktif açık toplantıya kopyala"
                                             aria-label={`${item.summaryTitle} sunusunu aynen açık toplantıya kopyala`}
-                                            className="px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-xs font-extrabold inline-flex items-center gap-1 transition-colors shrink-0"
+                                            className="h-7 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-[11px] font-extrabold inline-flex items-center gap-1 transition-colors shrink-0"
                                           >
-                                            <CopyPlus aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
+                                            <CopyPlus aria-hidden="true" className="w-3 h-3 shrink-0" />
                                             <span>Kopyala</span>
                                           </button>
                                         ) : (
-                                          <span className="px-2 py-1 rounded-lg text-[10px] font-bold bg-slate-100 text-slate-500 border border-slate-200/80">
+                                          <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-500 border border-slate-200/80">
                                             Salt Görüntüleme
                                           </span>
                                         )}
@@ -7314,23 +7616,26 @@ export default function PresentationsPage() {
                         </div>
                       </div>
                     )}
-                  <PaginationControls
-                    currentPage={safePresPage}
-                    totalPages={presTotalPages}
-                    totalRecords={filteredPresentations.length}
-                    pageSize={presPageSize}
-                    onPageChange={setPresPage}
-                    onPageSizeChange={(s) => {
-                      setPresPageSize(s);
-                      setPresPage(1);
-                    }}
-                    pageSizeOptions={[9, 12, 24, 48]}
-                  />
-                </>
-              )}
-            </div>
-          );
-        })()}
+
+                    <div className="px-4 py-2.5 bg-slate-50/70 border-t border-slate-200/80">
+                      <PaginationControls
+                        currentPage={safePresPage}
+                        totalPages={presTotalPages}
+                        totalRecords={filteredPresentations.length}
+                        pageSize={presPageSize}
+                        onPageChange={setPresPage}
+                        onPageSizeChange={(s) => {
+                          setPresPageSize(s);
+                          setPresPage(1);
+                        }}
+                        pageSizeOptions={[12, 24, 50, 100]}
+                      />
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })()}
         </div>
       )}
 
