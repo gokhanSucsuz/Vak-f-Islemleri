@@ -6125,20 +6125,20 @@ export default function PresentationsPage() {
                                 disabled={isCopyingThis}
                                 onClick={() => handleCopyToOpenMeetingDirect(item)}
                                 title="Bu sununun tüm slaytlarını olduğu gibi aktif açık toplantıya kopyala"
-                                className="h-7 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-[11px] font-extrabold inline-flex items-center gap-1 transition-colors"
+                                aria-label={`${item.summaryTitle} sunusunu aynen açık toplantıya kopyala`}
+                                className="h-7 w-7 rounded-lg bg-teal-50 hover:bg-teal-600 disabled:opacity-60 text-teal-700 hover:text-white border border-teal-200/80 hover:border-teal-600 inline-flex items-center justify-center transition-colors shrink-0"
                               >
-                                <CopyPlus className="w-3 h-3 shrink-0" />
-                                <span>Aynen Kopyala</span>
+                                <CopyPlus className="w-3.5 h-3.5 shrink-0" />
                               </button>
                               <button
                                 type="button"
                                 disabled={isCopyingThis}
                                 onClick={() => handleCopyToEditorAndModify(item)}
                                 title="Yeni toplantıya bir kopyasını aktar ve üzerinde değişiklik yaparak kaydet"
-                                className="h-7 px-2 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200/90 hover:border-blue-600 text-[11px] font-extrabold inline-flex items-center gap-1 transition-colors"
+                                aria-label={`${item.summaryTitle} sunusunu kopyala ve düzenle`}
+                                className="h-7 w-7 rounded-lg bg-indigo-50 hover:bg-indigo-600 disabled:opacity-60 text-indigo-700 hover:text-white border border-indigo-200/80 hover:border-indigo-600 inline-flex items-center justify-center transition-colors shrink-0"
                               >
-                                <Copy className="w-3 h-3 shrink-0" />
-                                <span>Kopyala & Düzenle</span>
+                                <Copy className="w-3.5 h-3.5 shrink-0" />
                               </button>
                             </div>
                           )}
@@ -7187,10 +7187,10 @@ export default function PresentationsPage() {
                                           disabled={copyingRecordId === item._id}
                                           onClick={() => handleCopyToOpenMeetingDirect(item)}
                                           title="Bu sunuyu olduğu gibi açık toplantı dosyasına kopyala"
-                                          className="h-7 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-[11px] font-extrabold inline-flex items-center gap-1 transition-colors"
+                                          aria-label={`${item.summaryTitle} sunusunu aynen açık toplantıya kopyala`}
+                                          className="h-7 w-7 rounded-lg bg-teal-50 hover:bg-teal-600 disabled:opacity-60 text-teal-700 hover:text-white border border-teal-200/80 hover:border-teal-600 inline-flex items-center justify-center transition-colors shrink-0"
                                         >
-                                          <CopyPlus className="w-3 h-3 shrink-0" />
-                                          <span>Aynen Kopyala</span>
+                                          <CopyPlus aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
                                         </button>
                                       )}
                                       <button
@@ -7199,14 +7199,9 @@ export default function PresentationsPage() {
                                         onClick={() => handleCopyToEditorAndModify(item)}
                                         title="Yeni sunuya bir örnek kopyala ve üzerinde değişiklik yap"
                                         aria-label={`${item.summaryTitle} sunusunu yeni sunuya kopyala ve düzenle`}
-                                        className={
-                                          canModify
-                                            ? "h-7 w-7 rounded-lg bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-200/80 hover:border-indigo-600 inline-flex items-center justify-center transition-colors"
-                                            : "h-7 px-2 rounded-lg bg-blue-50 hover:bg-blue-600 text-blue-700 hover:text-white border border-blue-200/80 hover:border-blue-600 text-[11px] font-extrabold inline-flex items-center gap-1 transition-colors"
-                                        }
+                                        className="h-7 w-7 rounded-lg bg-indigo-50 hover:bg-indigo-600 disabled:opacity-60 text-indigo-700 hover:text-white border border-indigo-200/80 hover:border-indigo-600 inline-flex items-center justify-center transition-colors shrink-0"
                                       >
                                         <Copy aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
-                                        {!canModify && <span>Kopyala & Düzenle</span>}
                                       </button>
                                     </>
                                   )}
@@ -7287,20 +7282,36 @@ export default function PresentationsPage() {
                                     type="button"
                                     onClick={() => handleOpenRecord(item, "download")}
                                     aria-label="PPTX indir"
+                                    title=".pptx Olarak İndir"
                                     className="p-1.5 rounded-lg bg-emerald-50 text-emerald-700"
                                   >
                                     <Download className="w-3.5 h-3.5" />
                                   </button>
                                   {canCopyItemToOpenMeeting(item) && (
-                                    <button
-                                      type="button"
-                                      onClick={() => handleCopyToEditorAndModify(item)}
-                                      aria-label="Yeni sunuya kopyala ve düzenle"
-                                      title="Yeni sunuya kopyala ve düzenle"
-                                      className="p-1.5 rounded-lg bg-indigo-50 text-indigo-700"
-                                    >
-                                      <Copy className="w-3.5 h-3.5" />
-                                    </button>
+                                    <>
+                                      {!canModify && (
+                                        <button
+                                          type="button"
+                                          disabled={copyingRecordId === item._id}
+                                          onClick={() => handleCopyToOpenMeetingDirect(item)}
+                                          aria-label="Aynen açık toplantıya kopyala"
+                                          title="Bu sunuyu olduğu gibi açık toplantıya kopyala"
+                                          className="p-1.5 rounded-lg bg-teal-50 text-teal-700"
+                                        >
+                                          <CopyPlus className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        disabled={copyingRecordId === item._id}
+                                        onClick={() => handleCopyToEditorAndModify(item)}
+                                        aria-label="Yeni sunuya kopyala ve düzenle"
+                                        title="Yeni sunuya kopyala ve düzenle"
+                                        className="p-1.5 rounded-lg bg-indigo-50 text-indigo-700"
+                                      >
+                                        <Copy className="w-3.5 h-3.5" />
+                                      </button>
+                                    </>
                                   )}
                                   {canModify && (
                                     <>
@@ -7343,7 +7354,7 @@ export default function PresentationsPage() {
                                   scope="col"
                                   onClick={() => toggleListColumnSort("order")}
                                   title="Belirlenen sıralamaya göre sırala"
-                                  className="py-2.5 pl-4 pr-2 w-20 cursor-pointer hover:text-blue-200 select-none"
+                                  className="py-2.5 pl-3 pr-1.5 w-16 cursor-pointer hover:text-blue-200 select-none"
                                 >
                                   <span className="inline-flex items-center gap-1">
                                     <span>Sıra</span>
@@ -7354,7 +7365,7 @@ export default function PresentationsPage() {
                                   scope="col"
                                   onClick={() => toggleListColumnSort("name")}
                                   title="Ad soyad / hane bilgisine göre sırala"
-                                  className="py-2.5 px-3 cursor-pointer hover:text-blue-200 select-none"
+                                  className="py-2.5 px-2.5 cursor-pointer hover:text-blue-200 select-none"
                                 >
                                   <span className="inline-flex items-center gap-1">
                                     <span>Sunu / Hane Bilgisi</span>
@@ -7365,10 +7376,10 @@ export default function PresentationsPage() {
                                   scope="col"
                                   onClick={() => toggleListColumnSort("author")}
                                   title="Hazırlayan personele göre sırala"
-                                  className="py-2.5 px-2.5 w-44 cursor-pointer hover:text-blue-200 select-none"
+                                  className="py-2.5 px-2 w-36 xl:w-40 cursor-pointer hover:text-blue-200 select-none"
                                 >
                                   <span className="inline-flex items-center gap-1">
-                                    <span>Hazırlayan Personel</span>
+                                    <span>Hazırlayan</span>
                                     <ArrowUpDown className="w-3 h-3 opacity-75" />
                                   </span>
                                 </th>
@@ -7376,7 +7387,7 @@ export default function PresentationsPage() {
                                   scope="col"
                                   onClick={() => toggleListColumnSort("slides")}
                                   title="Sayfa sayısına göre sırala"
-                                  className="py-2.5 px-2.5 w-48 cursor-pointer hover:text-blue-200 select-none"
+                                  className="py-2.5 px-2 w-44 cursor-pointer hover:text-blue-200 select-none"
                                 >
                                   <span className="inline-flex items-center gap-1">
                                     <span>İçerik & Boyut</span>
@@ -7387,7 +7398,7 @@ export default function PresentationsPage() {
                                   scope="col"
                                   onClick={() => toggleListColumnSort("date")}
                                   title="Eklenme tarihine göre sırala"
-                                  className="hidden xl:table-cell py-2.5 px-2.5 w-28 cursor-pointer hover:text-blue-200 select-none"
+                                  className="hidden xl:table-cell py-2.5 px-2 w-24 cursor-pointer hover:text-blue-200 select-none"
                                 >
                                   <span className="inline-flex items-center gap-1">
                                     <span>Tarih</span>
@@ -7396,7 +7407,7 @@ export default function PresentationsPage() {
                                 </th>
                                 <th
                                   scope="col"
-                                  className="py-2.5 pl-2.5 pr-4 w-[240px] text-right"
+                                  className="py-2.5 pl-2 pr-3 w-[206px] text-right"
                                 >
                                   İşlemler
                                 </th>
@@ -7421,7 +7432,7 @@ export default function PresentationsPage() {
                                     } hover:bg-blue-50/60 transition-colors cursor-pointer group`}
                                   >
                                     <td
-                                      className="py-2 pl-4 pr-2 text-xs font-bold tabular-nums"
+                                      className="py-2 pl-3 pr-1.5 text-xs font-bold tabular-nums"
                                       onClick={(e) => {
                                         if (canInlineReorder) e.stopPropagation();
                                       }}
@@ -7461,7 +7472,7 @@ export default function PresentationsPage() {
                                         )}
                                       </div>
                                     </td>
-                                    <td className="py-2 px-3 min-w-0">
+                                    <td className="py-2 px-2.5 min-w-0">
                                       <div className="flex items-center gap-2.5 min-w-0">
                                         <div
                                           style={
@@ -7507,7 +7518,7 @@ export default function PresentationsPage() {
                                         </div>
                                       </div>
                                     </td>
-                                    <td className="py-2 px-2.5 min-w-0">
+                                    <td className="py-2 px-2 min-w-0">
                                       <span
                                         title={formatStaffDisplayName(item.createdBy?.name)}
                                         className="inline-block max-w-full truncate px-2 py-0.5 rounded-md bg-blue-50/80 text-[11px] font-bold text-blue-700 align-middle"
@@ -7515,7 +7526,7 @@ export default function PresentationsPage() {
                                         {formatStaffDisplayName(item.createdBy?.name)}
                                       </span>
                                     </td>
-                                    <td className="py-2 px-2.5 whitespace-nowrap">
+                                    <td className="py-2 px-2 whitespace-nowrap">
                                       <div className="flex items-center gap-1 flex-wrap">
                                         <span className="px-1.5 py-0.5 rounded text-[11px] font-bold bg-indigo-50 text-indigo-700 tabular-nums">
                                           {item.slideCount} Sayfa
@@ -7530,11 +7541,11 @@ export default function PresentationsPage() {
                                         )}
                                       </div>
                                     </td>
-                                    <td className="hidden xl:table-cell py-2 px-2.5 whitespace-nowrap text-xs font-medium text-slate-500 tabular-nums">
+                                    <td className="hidden xl:table-cell py-2 px-2 whitespace-nowrap text-xs font-medium text-slate-500 tabular-nums">
                                       {new Date(item.createdAt).toLocaleDateString("tr-TR")}
                                     </td>
                                     <td
-                                      className="py-2 pl-2.5 pr-4 whitespace-nowrap text-right"
+                                      className="py-2 pl-2 pr-3 whitespace-nowrap text-right"
                                       onClick={(e) => e.stopPropagation()}
                                     >
                                       <div className="inline-flex items-center justify-end gap-1">
@@ -7542,7 +7553,7 @@ export default function PresentationsPage() {
                                           type="button"
                                           onClick={() => handleOpenRecord(item, "preview")}
                                           title="Sunuyu Görüntüle"
-                                          className="h-7 px-2.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
+                                          className="h-7 px-2 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
                                         >
                                           <Eye className="w-3.5 h-3.5 text-slate-600 shrink-0" />
                                           <span>Görüntüle</span>
@@ -7563,7 +7574,7 @@ export default function PresentationsPage() {
                                             onClick={() => handleCopyToEditorAndModify(item)}
                                             title="Yeni sunuya bir örnek kopyala ve üzerinde değişiklik yap"
                                             aria-label={`${item.summaryTitle} sunusunu yeni sunuya kopyala ve düzenle`}
-                                            className="h-7 w-7 rounded-lg bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-200/80 hover:border-indigo-600 inline-flex items-center justify-center transition-colors shrink-0"
+                                            className="h-7 w-7 rounded-lg bg-indigo-50 hover:bg-indigo-600 disabled:opacity-60 text-indigo-700 hover:text-white border border-indigo-200/80 hover:border-indigo-600 inline-flex items-center justify-center transition-colors shrink-0"
                                           >
                                             <Copy aria-hidden="true" className="w-3.5 h-3.5" />
                                           </button>
@@ -7596,10 +7607,9 @@ export default function PresentationsPage() {
                                             onClick={() => handleCopyToOpenMeetingDirect(item)}
                                             title="Bu sunuyu olduğu gibi aktif açık toplantıya kopyala"
                                             aria-label={`${item.summaryTitle} sunusunu aynen açık toplantıya kopyala`}
-                                            className="h-7 px-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white text-[11px] font-extrabold inline-flex items-center gap-1 transition-colors shrink-0"
+                                            className="h-7 w-7 rounded-lg bg-teal-50 hover:bg-teal-600 disabled:opacity-60 text-teal-700 hover:text-white border border-teal-200/80 hover:border-teal-600 inline-flex items-center justify-center transition-colors shrink-0"
                                           >
-                                            <CopyPlus aria-hidden="true" className="w-3 h-3 shrink-0" />
-                                            <span>Kopyala</span>
+                                            <CopyPlus aria-hidden="true" className="w-3.5 h-3.5 shrink-0" />
                                           </button>
                                         ) : (
                                           <span className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-500 border border-slate-200/80">
