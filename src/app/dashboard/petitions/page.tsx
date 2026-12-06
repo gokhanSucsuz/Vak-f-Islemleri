@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback, useMemo } from "react";
+import { Fragment, useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useSession } from "next-auth/react";
 import toast from "react-hot-toast";
 import {
@@ -47,6 +47,9 @@ import {
   Lock,
   BarChart3,
   Plus,
+  ChevronDown,
+  ChevronUp,
+  RotateCcw,
 } from "lucide-react";
 import ModernConfirmDialog, { DialogType } from "@/components/ModernConfirmDialog";
 import PaginationControls from "@/components/PaginationControls";
@@ -354,6 +357,35 @@ export default function PetitionsPage() {
   const [saving, setSaving] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const editorRef = useRef<HTMLDivElement>(null);
+  const coalSheetRef = useRef<HTMLDivElement>(null);
+  const [activeExcelCell, setActiveExcelCell] = useState<string>("A1");
+  const [expandedCoalIds, setExpandedCoalIds] = useState<Record<string, boolean>>({});
+
+  const toggleCoalRowExpand = useCallback((id: string) => {
+    setExpandedCoalIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  }, []);
+
+  const handleExcelGridKeyDown = useCallback((e: React.KeyboardEvent<HTMLElement>) => {
+    if (e.key !== "Enter") return;
+    const target = e.target as HTMLElement;
+    if (!target || target.tagName === "TEXTAREA") return;
+    e.preventDefault();
+    const container = coalSheetRef.current;
+    if (!container) return;
+    const cells = Array.from(
+      container.querySelectorAll<HTMLElement>('[data-excel-nav="true"]:not(:disabled)')
+    );
+    const idx = cells.indexOf(target);
+    if (idx === -1) return;
+    const nextIdx = e.shiftKey ? Math.max(0, idx - 1) : Math.min(cells.length - 1, idx + 1);
+    const nextEl = cells[nextIdx];
+    if (nextEl) {
+      nextEl.focus();
+      if (nextEl instanceof HTMLInputElement) {
+        nextEl.select();
+      }
+    }
+  }, []);
 
   // Preview Modal State
   const [previewPetition, setPreviewPetition] = useState<
@@ -2180,12 +2212,6 @@ export default function PetitionsPage() {
       const tableBody = records.map((rec, idx) => {
         const cd = rec.coalData;
         const hhSize = cd?.householdSize ?? 1;
-        const totalInc = cd?.totalHouseholdIncome ?? 0;
-        const perCapita = cd?.perCapitaIncome ?? 0;
-        const isEligible = perCapita <= threshold;
-        const isRenter = Boolean(cd?.isRenter);
-        const rentAmt = isRenter ? cd?.rentAmount ?? 0 : 0;
-        const debtAmt = cd?.debtAmount ?? 0;
         const fullAddr =
           [cd?.neighborhood, cd?.address].filter(Boolean).join(" - ") || "-";
 
@@ -2196,14 +2222,6 @@ export default function PetitionsPage() {
           cd?.phone || "-",
           fullAddr,
           `${hhSize} KİŞİ`,
-          `${formatCurrencyTR(totalInc)} TL`,
-          `${formatCurrencyTR(perCapita)} TL\n(${isEligible ? "UYGUN" : "SINIR ÜSTÜ"})`,
-          isRenter
-            ? `KİRACI\n(${formatCurrencyTR(rentAmt)} TL)`
-            : `${(cd?.housingStatus || "EV SAHİBİ").toLocaleUpperCase("tr-TR")}\n(0 TL)`,
-          debtAmt > 0 || cd?.hasDebt
-            ? `${formatCurrencyTR(debtAmt)} TL${cd?.debtDescription ? `\n(${cd.debtDescription})` : ""}`
-            : "YOK",
           cd?.householdNotes || rec.subject || "-",
           `${formatStaffDisplayName(rec.createdBy?.name, undefined, rec.createdBy?.email, "-")}\n${formatDateDotTR(rec.createdAt)}`,
         ];
@@ -2220,10 +2238,6 @@ export default function PetitionsPage() {
             "TELEFON",
             "ADRES / MAHALLE",
             "KİŞİ",
-            "HANE GELİRİ",
-            "KİŞİ BAŞI MUHTAÇLIK",
-            "KONUT / KİRA",
-            "BORÇ DURUMU",
             "HANE BİLGİLERİ",
             "PERSONEL / TARİH",
           ],
@@ -2231,12 +2245,13 @@ export default function PetitionsPage() {
         body: tableBody,
         styles: {
           font: fontName,
-          fontSize: 7.5,
-          cellPadding: 2,
+          fontSize: 8.2,
+          cellPadding: 2.4,
           textColor: [15, 23, 42],
           lineColor: [203, 213, 225],
           lineWidth: 0.2,
           valign: "middle",
+          overflow: "linebreak",
         },
         headStyles: {
           font: fontName,
@@ -2249,28 +2264,14 @@ export default function PetitionsPage() {
           fillColor: [241, 245, 249],
         },
         columnStyles: {
-          0: { cellWidth: 9, halign: "center" },
-          1: { cellWidth: 28, fontStyle: "bold" },
-          2: { cellWidth: 21, halign: "center" },
-          3: { cellWidth: 20, halign: "center" },
-          4: { cellWidth: 42 },
-          5: { cellWidth: 12, halign: "center" },
-          6: { cellWidth: 21, halign: "right" },
-          7: { cellWidth: 26, halign: "right", fontStyle: "bold" },
-          8: { cellWidth: 22, halign: "center" },
-          9: { cellWidth: 22, halign: "center" },
-          10: { cellWidth: 32 },
-          11: { cellWidth: 22, halign: "center" },
-        },
-        didParseCell: (hookData) => {
-          if (hookData.section === "body" && hookData.column.index === 7) {
-            const rawText = String(hookData.cell.raw || "");
-            if (rawText.includes("UYGUN")) {
-              hookData.cell.styles.textColor = [5, 150, 105];
-            } else {
-              hookData.cell.styles.textColor = [220, 38, 38];
-            }
-          }
+          0: { cellWidth: 10, halign: "center" },
+          1: { cellWidth: 32, fontStyle: "bold" },
+          2: { cellWidth: 23, halign: "center" },
+          3: { cellWidth: 22, halign: "center" },
+          4: { cellWidth: 46 },
+          5: { cellWidth: 14, halign: "center" },
+          6: { cellWidth: 106, valign: "top" },
+          7: { cellWidth: 24, halign: "center" },
         },
         didDrawPage: (hookData) => {
           const pageCount = (doc as any).internal.getNumberOfPages();
@@ -2435,119 +2436,326 @@ export default function PetitionsPage() {
             </div>
           </div>
 
-          {/* Dilekçe Sahibi Bilgileri (Tüm Harfler Büyük) */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-slate-100">
-            <div>
-              <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                Dilekçe Sahibi Adı Soyadı *
-              </label>
-              <input
-                type="text"
-                value={citizenName}
-                onChange={(e) => {
-                  const val = e.target.value.toLocaleUpperCase("tr-TR");
-                  setCitizenName(val);
-                  syncLiveFieldsToEditor(val, tcNo, subject, editorDateStr);
-                }}
-                placeholder="ÖRN: AHMET YILMAZ"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-blue-500 focus:outline-none text-sm font-semibold text-slate-900 uppercase"
-              />
+          {/* Detaylı ve Matbu Dilekçeler İçin Standart Üst Kimlik Alanı */}
+          {editorType !== "komur" && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-slate-100">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                  Dilekçe Sahibi Adı Soyadı *
+                </label>
+                <input
+                  type="text"
+                  value={citizenName}
+                  onChange={(e) => {
+                    const val = e.target.value.toLocaleUpperCase("tr-TR");
+                    setCitizenName(val);
+                    syncLiveFieldsToEditor(val, tcNo, subject, editorDateStr);
+                  }}
+                  placeholder="ÖRN: AHMET YILMAZ"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-blue-500 focus:outline-none text-sm font-semibold text-slate-900 uppercase"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                  T.C. Kimlik No (Sadece Rakam) *
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={11}
+                  value={tcNo}
+                  onChange={(e) => {
+                    const val = e.target.value.replace(/\D/g, "").slice(0, 11);
+                    setTcNo(val);
+                    syncLiveFieldsToEditor(citizenName, val, subject, editorDateStr);
+                  }}
+                  placeholder="11 haneli T.C. No"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-blue-500 focus:outline-none text-sm font-mono font-bold text-slate-900"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                  Dilekçe Konusu / Kısa Not
+                </label>
+                <input
+                  type="text"
+                  value={subject}
+                  onChange={(e) => {
+                    const val = e.target.value.toLocaleUpperCase("tr-TR");
+                    setSubject(val);
+                    syncLiveFieldsToEditor(citizenName, tcNo, val, editorDateStr);
+                  }}
+                  placeholder="ÖRN: NAKDİ YARDIM TALEBİ"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-blue-500 focus:outline-none text-sm text-slate-900 uppercase"
+                />
+              </div>
             </div>
-            <div>
-              <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                T.C. Kimlik No (Sadece Rakam) *
-              </label>
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={11}
-                value={tcNo}
-                onChange={(e) => {
-                  const val = e.target.value.replace(/\D/g, "").slice(0, 11);
-                  setTcNo(val);
-                  syncLiveFieldsToEditor(citizenName, val, subject, editorDateStr);
-                }}
-                placeholder="11 haneli T.C. No"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-blue-500 focus:outline-none text-sm font-mono font-bold text-slate-900"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                Dilekçe Konusu / Kısa Not
-              </label>
-              <input
-                type="text"
-                value={subject}
-                onChange={(e) => {
-                  const val = e.target.value.toLocaleUpperCase("tr-TR");
-                  setSubject(val);
-                  syncLiveFieldsToEditor(citizenName, tcNo, val, editorDateStr);
-                }}
-                placeholder="ÖRN: KÖMÜR YARDIMI"
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-blue-500 focus:outline-none text-sm text-slate-900 uppercase"
-              />
-            </div>
-          </div>
+          )}
 
-          {/* KÖMÜR YARDIMI DİLEKÇESİ ÖZEL VERİLERİ, HANE BİLGİLERİ VE MUHTAÇLIK HESABI */}
+          {/* KÖMÜR YARDIMI DİLEKÇESİ — EXCEL ÇALIŞMA SAYFASI GÖRÜNÜMÜ */}
           {editorType === "komur" && (
-            <div className="p-4 rounded-2xl bg-gradient-to-br from-amber-50/80 via-orange-50/40 to-stone-50 border border-amber-200/90 space-y-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-amber-200/70">
-                <div className="flex items-center gap-2">
-                  <span className="p-1.5 rounded-lg bg-amber-600 text-white">
-                    <Flame className="w-4 h-4" />
+            <div
+              ref={coalSheetRef}
+              onKeyDown={handleExcelGridKeyDown}
+              className="mt-2 rounded-xl border border-slate-300 bg-white shadow-xs overflow-hidden"
+            >
+              {/* 1. Excel Üst Şerit (Workbook Başlığı & Anlık Durum) */}
+              <div className="px-3.5 py-2.5 bg-[#107c41] text-white flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span className="w-8 h-8 rounded-lg bg-white/15 border border-white/25 flex items-center justify-center shrink-0">
+                    <FileSpreadsheet className="w-4.5 h-4.5 text-white" />
                   </span>
-                  <div>
-                    <h3 className="text-xs sm:text-sm font-extrabold text-slate-900">
-                      Kömür Yardımı Dilekçe Verileri & Kişi Başı Muhtaçlık Hesabı
-                    </h3>
-                    <p className="text-[11px] text-slate-600">
-                      Kişi başı muhtaçlık tutarı yalnızca <strong>Toplam Hane Geliri ÷ Hanedeki Kişi Sayısı</strong> ile hesaplanır (Kira ve borç hesaba dahil edilmez).
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <h3 className="text-xs sm:text-sm font-extrabold tracking-tight text-white">
+                        KÖMÜR YARDIMI DİLEKÇESİ — VERİ GİRİŞ TABLOSU
+                      </h3>
+                      <span className="px-2 py-0.5 rounded bg-emerald-950/50 border border-white/20 text-[10px] font-mono font-bold text-emerald-100">
+                        Enter / Tab: Sonraki Hücre
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-emerald-100 truncate">
+                      Hücrelere girilen tüm veriler aşağıdaki resmi dilekçe metnine anlık olarak işlenir.
                     </p>
                   </div>
                 </div>
 
-                {/* Canlı Kişi Başı Muhtaçlık Rozeti (Yeşil / Kırmızı) */}
-                <div
-                  className={`px-3.5 py-2 rounded-xl border-2 flex items-center gap-2.5 shadow-2xs ${
-                    computedEditorCoalMetrics.isBelowThreshold
-                      ? "bg-emerald-50 border-emerald-400 text-emerald-900"
-                      : "bg-red-50 border-red-400 text-red-900"
-                  }`}
-                >
-                  <div className="text-right">
-                    <div className="text-[10px] font-bold uppercase tracking-wider opacity-80">
-                      Kişi Başı Muhtaçlık (Sınır: {formatCurrencyTR(povertyThreshold)} ₺)
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const resetSubject = "KÖMÜR YARDIMI";
+                      setCitizenName("");
+                      setTcNo("");
+                      setSubject(resetSubject);
+                      setCoalForm(DEFAULT_COAL_FORM);
+                      syncLiveFieldsToEditor("", "", resetSubject, editorDateStr);
+                      syncCoalFieldsToEditor(DEFAULT_COAL_FORM, editorDateStr);
+                      toast.success("Tablo hücreleri temizlendi.");
+                    }}
+                    className="h-8 px-2.5 rounded-lg bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                    title="Tablodaki tüm hücreleri sıfırla"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Hücreleri Temizle</span>
+                  </button>
+
+                  <div className="px-3 py-1 rounded-lg bg-white text-slate-900 flex items-center gap-2 shadow-2xs">
+                    <div className="text-right leading-tight">
+                      <div className="text-[9px] font-extrabold uppercase tracking-wider text-slate-500">
+                        Kişi Başı (Sınır: {formatCurrencyTR(povertyThreshold)} ₺)
+                      </div>
+                      <div className="text-xs sm:text-sm font-black tabular-nums text-slate-900">
+                        {formatCurrencyTR(computedEditorCoalMetrics.perCapitaIncome)} ₺ / Kişi
+                      </div>
                     </div>
-                    <div className="text-sm sm:text-base font-black tabular-nums">
-                      {formatCurrencyTR(computedEditorCoalMetrics.perCapitaIncome)} ₺ / Kişi
-                    </div>
+                    <span
+                      className={`px-2 py-1 rounded-md text-[10px] font-black text-white whitespace-nowrap ${
+                        computedEditorCoalMetrics.isBelowThreshold
+                          ? "bg-[#107c41]"
+                          : "bg-red-600"
+                      }`}
+                    >
+                      {computedEditorCoalMetrics.isBelowThreshold
+                        ? "SINIR ALTINDA (UYGUN)"
+                        : "SINIR ÜSTÜNDE"}
+                    </span>
                   </div>
+                </div>
+              </div>
+
+              {/* 2. Excel Formül Çubuğu (fx) */}
+              <div className="bg-[#f8fafc] border-b border-slate-300 flex flex-wrap sm:flex-nowrap items-center text-xs">
+                <div className="w-14 shrink-0 py-1.5 px-2 bg-white border-r border-slate-300 font-mono font-extrabold text-center text-[#107c41] select-none">
+                  {activeExcelCell}
+                </div>
+                <div className="px-2.5 py-1.5 border-r border-slate-200 font-serif italic font-black text-slate-500 select-none shrink-0">
+                  fx
+                </div>
+                <div className="px-3 py-1.5 text-[11px] sm:text-xs text-slate-700 font-mono flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+                  <span className="font-semibold text-slate-900 tabular-nums">
+                    = TOPLAM_GELİR ({formatCurrencyTR(computedEditorCoalMetrics.totalHouseholdIncome)} ₺) ÷ KİŞİ_SAYISI ({computedEditorCoalMetrics.householdSize})
+                  </span>
+                  <span className="text-slate-400">→</span>
                   <span
-                    className={`px-2.5 py-1 rounded-lg text-[11px] font-extrabold text-white ${
-                      computedEditorCoalMetrics.isBelowThreshold ? "bg-emerald-600" : "bg-red-600"
+                    className={`font-extrabold tabular-nums ${
+                      computedEditorCoalMetrics.isBelowThreshold
+                        ? "text-emerald-700"
+                        : "text-red-700"
                     }`}
                   >
-                    {computedEditorCoalMetrics.isBelowThreshold
-                      ? "SINIR ALTINDA (UYGUN)"
-                      : "SINIR ÜSTÜNDE"}
+                    {formatCurrencyTR(computedEditorCoalMetrics.perCapitaIncome)} ₺ / Kişi
+                  </span>
+                  <span className="text-[11px] font-sans text-slate-500">
+                    (Kira ve borç tutarları muhtaçlık hesabına dahil edilmez)
                   </span>
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                {/* Hanedeki Kişi Sayısı (Sadece Sayı) */}
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
-                    Hanedeki Kişi Sayısı (Sadece Sayı) *
-                  </label>
-                  <div className="relative">
-                    <Users className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              {/* 3. Masaüstü Sütun Harf Başlıkları (A | B | C | D) */}
+              <div
+                aria-hidden="true"
+                className="hidden lg:grid lg:grid-cols-[36px_repeat(4,minmax(0,1fr))] bg-[#f1f5f9] border-b border-slate-300 text-[11px] font-extrabold text-slate-600 select-none"
+              >
+                <div className="py-1 border-r border-slate-300 text-center text-slate-400">#</div>
+                <div className="py-1 border-r border-slate-300 text-center">A</div>
+                <div className="py-1 border-r border-slate-300 text-center">B</div>
+                <div className="py-1 border-r border-slate-300 text-center">C</div>
+                <div className="py-1 text-center">D</div>
+              </div>
+
+              {/* SATIR 1: A1 Ad Soyad | B1 T.C. Kimlik No | C1 Telefon No | D1 Dilekçe Konusu */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[36px_repeat(4,minmax(0,1fr))] border-b border-slate-300">
+                <div
+                  aria-hidden="true"
+                  className="hidden lg:flex items-center justify-center bg-[#f1f5f9] border-r border-slate-300 font-mono text-xs font-bold text-slate-500 select-none"
+                >
+                  1
+                </div>
+
+                {/* A1: Dilekçe Sahibi Adı Soyadı */}
+                <div className="bg-white focus-within:bg-emerald-50/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41] transition-colors border-b sm:border-b lg:border-b-0 sm:border-r border-slate-300">
+                  <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
+                    <label
+                      htmlFor="excel-cell-a1"
+                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer"
+                    >
+                      Dilekçe Sahibi Adı Soyadı <span className="text-red-600">*</span>
+                    </label>
+                    <span className="font-mono text-[10px] font-bold text-slate-400">A1</span>
+                  </div>
+                  <input
+                    id="excel-cell-a1"
+                    data-excel-nav="true"
+                    type="text"
+                    value={citizenName}
+                    onFocus={() => setActiveExcelCell("A1")}
+                    onChange={(e) => {
+                      const val = e.target.value.toLocaleUpperCase("tr-TR");
+                      setCitizenName(val);
+                      syncLiveFieldsToEditor(val, tcNo, subject, editorDateStr);
+                    }}
+                    placeholder="ÖRN: AHMET YILMAZ"
+                    className="w-full px-2.5 py-2 bg-transparent text-sm font-extrabold text-slate-900 placeholder:text-slate-300 placeholder:font-normal focus:outline-none uppercase"
+                  />
+                </div>
+
+                {/* B1: T.C. Kimlik No */}
+                <div className="bg-white focus-within:bg-emerald-50/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41] transition-colors border-b sm:border-b lg:border-b-0 lg:border-r border-slate-300">
+                  <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
+                    <label
+                      htmlFor="excel-cell-b1"
+                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer"
+                    >
+                      T.C. Kimlik No (11 Hane) <span className="text-red-600">*</span>
+                    </label>
+                    <span className="font-mono text-[10px] font-bold text-slate-400">B1</span>
+                  </div>
+                  <input
+                    id="excel-cell-b1"
+                    data-excel-nav="true"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={11}
+                    value={tcNo}
+                    onFocus={() => setActiveExcelCell("B1")}
+                    onChange={(e) => {
+                      const val = e.target.value.replace(/\D/g, "").slice(0, 11);
+                      setTcNo(val);
+                      syncLiveFieldsToEditor(citizenName, val, subject, editorDateStr);
+                    }}
+                    placeholder="11 haneli T.C. No"
+                    className="w-full px-2.5 py-2 bg-transparent text-sm font-mono font-extrabold text-slate-900 tabular-nums placeholder:font-sans placeholder:text-slate-300 placeholder:font-normal focus:outline-none"
+                  />
+                </div>
+
+                {/* C1: Telefon Numarası */}
+                <div className="bg-white focus-within:bg-emerald-50/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41] transition-colors border-b sm:border-b-0 sm:border-r border-slate-300">
+                  <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
+                    <label
+                      htmlFor="excel-cell-c1"
+                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer"
+                    >
+                      Telefon No (Sadece Rakam)
+                    </label>
+                    <span className="font-mono text-[10px] font-bold text-slate-400">C1</span>
+                  </div>
+                  <input
+                    id="excel-cell-c1"
+                    data-excel-nav="true"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={11}
+                    value={coalForm.phone}
+                    onFocus={() => setActiveExcelCell("C1")}
+                    onChange={(e) => {
+                      const digitsOnly = e.target.value.replace(/\D/g, "").slice(0, 11);
+                      const next = { ...coalForm, phone: digitsOnly };
+                      setCoalForm(next);
+                      syncCoalFieldsToEditor(next, editorDateStr);
+                    }}
+                    placeholder="05XXXXXXXXX"
+                    className="w-full px-2.5 py-2 bg-transparent text-sm font-mono font-bold text-slate-900 tabular-nums placeholder:font-sans placeholder:text-slate-300 placeholder:font-normal focus:outline-none"
+                  />
+                </div>
+
+                {/* D1: Dilekçe Konusu */}
+                <div className="bg-white focus-within:bg-emerald-50/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41] transition-colors">
+                  <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
+                    <label
+                      htmlFor="excel-cell-d1"
+                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer"
+                    >
+                      Dilekçe Konusu / Kısa Not
+                    </label>
+                    <span className="font-mono text-[10px] font-bold text-slate-400">D1</span>
+                  </div>
+                  <input
+                    id="excel-cell-d1"
+                    data-excel-nav="true"
+                    type="text"
+                    value={subject}
+                    onFocus={() => setActiveExcelCell("D1")}
+                    onChange={(e) => {
+                      const val = e.target.value.toLocaleUpperCase("tr-TR");
+                      setSubject(val);
+                      syncLiveFieldsToEditor(citizenName, tcNo, val, editorDateStr);
+                    }}
+                    placeholder="KÖMÜR YARDIMI"
+                    className="w-full px-2.5 py-2 bg-transparent text-sm font-bold text-slate-900 placeholder:text-slate-300 placeholder:font-normal focus:outline-none uppercase"
+                  />
+                </div>
+              </div>
+
+              {/* SATIR 2: A2 Kişi Sayısı | B2 Toplam Hane Geliri | C2 Kişi Başı Gelir (fx) | D2 Muhtaçlık Sonucu (fx) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[36px_repeat(4,minmax(0,1fr))] border-b border-slate-300">
+                <div
+                  aria-hidden="true"
+                  className="hidden lg:flex items-center justify-center bg-[#f1f5f9] border-r border-slate-300 font-mono text-xs font-bold text-slate-500 select-none"
+                >
+                  2
+                </div>
+
+                {/* A2: Hanedeki Kişi Sayısı */}
+                <div className="bg-white focus-within:bg-emerald-50/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41] transition-colors border-b sm:border-b lg:border-b-0 sm:border-r border-slate-300">
+                  <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
+                    <label
+                      htmlFor="excel-cell-a2"
+                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer"
+                    >
+                      Hanedeki Kişi Sayısı <span className="text-red-600">*</span>
+                    </label>
+                    <span className="font-mono text-[10px] font-bold text-slate-400">A2</span>
+                  </div>
+                  <div className="flex items-center px-2.5 py-2">
                     <input
+                      id="excel-cell-a2"
+                      data-excel-nav="true"
                       type="text"
                       inputMode="numeric"
                       maxLength={2}
                       value={coalForm.householdSize}
+                      onFocus={() => setActiveExcelCell("A2")}
                       onChange={(e) => {
                         const digitsOnly = e.target.value.replace(/\D/g, "").slice(0, 2);
                         const next = { ...coalForm, householdSize: digitsOnly };
@@ -2555,237 +2763,378 @@ export default function PetitionsPage() {
                         syncCoalFieldsToEditor(next, editorDateStr);
                       }}
                       placeholder="1"
-                      className="w-full pl-9 pr-3 py-2 rounded-xl border border-amber-300 bg-white focus:border-amber-600 focus:outline-none text-sm font-extrabold text-slate-900 tabular-nums"
+                      className="w-full bg-transparent text-sm font-black text-slate-900 tabular-nums focus:outline-none"
                     />
+                    <span className="text-[11px] font-bold text-slate-400 shrink-0 select-none">
+                      Kişi
+                    </span>
                   </div>
                 </div>
 
-                {/* Toplam Hane Geliri (Sadece Tutar) */}
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
-                    Toplam Hane Geliri (₺) *
-                  </label>
-                  <div className="relative">
-                    <Wallet className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                {/* B2: Toplam Hane Geliri */}
+                <div className="bg-white focus-within:bg-emerald-50/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41] transition-colors border-b sm:border-b lg:border-b-0 lg:border-r border-slate-300">
+                  <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
+                    <label
+                      htmlFor="excel-cell-b2"
+                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer"
+                    >
+                      Toplam Hane Geliri (₺) <span className="text-red-600">*</span>
+                    </label>
+                    <span className="font-mono text-[10px] font-bold text-slate-400">B2</span>
+                  </div>
+                  <div className="flex items-center px-2.5 py-2">
                     <input
+                      id="excel-cell-b2"
+                      data-excel-nav="true"
                       type="text"
                       inputMode="decimal"
                       value={coalForm.totalHouseholdIncome}
+                      onFocus={() => setActiveExcelCell("B2")}
                       onChange={(e) => {
                         const sanitized = sanitizeCurrencyInputString(e.target.value);
                         const next = { ...coalForm, totalHouseholdIncome: sanitized };
                         setCoalForm(next);
                         syncCoalFieldsToEditor(next, editorDateStr);
                       }}
-                      placeholder="Örn: 17002"
-                      className="w-full pl-9 pr-8 py-2 rounded-xl border border-amber-300 bg-white focus:border-amber-600 focus:outline-none text-sm font-extrabold text-slate-900 tabular-nums"
+                      placeholder="0"
+                      className="w-full bg-transparent text-sm font-black text-slate-900 tabular-nums focus:outline-none"
                     />
-                    <span className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-500">
+                    <span className="text-xs font-extrabold text-slate-500 shrink-0 select-none">
                       ₺
                     </span>
                   </div>
                 </div>
 
-                {/* Ev / Kira Durumu (Ev Sahibi veya Akraba Yanı seçildiğinde Kira = 0 TL ve kilitli) */}
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
-                    Ev / Konut Durumu & Kira (₺)
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <div className="relative flex-1">
-                      <Home className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <select
-                        value={coalForm.housingStatus}
-                        onChange={(e) => {
-                          const statusVal = e.target.value as CoalFormState["housingStatus"];
-                          const next: CoalFormState = {
-                            ...coalForm,
-                            housingStatus: statusVal,
-                            rentAmount: statusVal === "Kiracı" ? coalForm.rentAmount : "0",
-                          };
-                          setCoalForm(next);
-                          syncCoalFieldsToEditor(next, editorDateStr);
-                        }}
-                        className="w-full pl-9 pr-2 py-2 rounded-xl border border-amber-300 bg-white focus:border-amber-600 focus:outline-none text-xs font-bold text-slate-900"
-                      >
-                        <option value="Ev Sahibi">Ev Sahibi</option>
-                        <option value="Kiracı">Kiracı</option>
-                        <option value="Akraba Yanı / Kira Ödemiyor">Akraba Yanı</option>
-                      </select>
-                    </div>
-                    <div className="relative w-28 shrink-0">
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        disabled={coalForm.housingStatus !== "Kiracı"}
-                        readOnly={coalForm.housingStatus !== "Kiracı"}
-                        value={coalForm.housingStatus === "Kiracı" ? coalForm.rentAmount : "0"}
-                        onChange={(e) => {
-                          if (coalForm.housingStatus !== "Kiracı") return;
-                          const sanitized = sanitizeCurrencyInputString(e.target.value);
-                          const next: CoalFormState = {
-                            ...coalForm,
-                            rentAmount: sanitized,
-                          };
-                          setCoalForm(next);
-                          syncCoalFieldsToEditor(next, editorDateStr);
-                        }}
-                        placeholder="0"
-                        title={
-                          coalForm.housingStatus !== "Kiracı"
-                            ? "Ev sahibi veya akraba yanı seçildiğinde kira tutarı 0 TL olarak sabittir"
-                            : "Aylık Kira Tutarı (₺)"
-                        }
-                        className={`w-full px-2.5 pr-6 py-2 rounded-xl border text-xs font-extrabold tabular-nums focus:outline-none ${
-                          coalForm.housingStatus !== "Kiracı"
-                            ? "border-slate-200 bg-slate-100 text-slate-400 cursor-not-allowed select-none"
-                            : "border-amber-300 bg-white text-slate-900 focus:border-amber-600"
-                        }`}
-                      />
-                      <span className="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">
-                        ₺
-                      </span>
-                    </div>
+                {/* C2: Otomatik Kişi Başı Gelir Hücresi (Formül) */}
+                <div className="bg-slate-50/90 border-b sm:border-b-0 sm:border-r border-slate-300 select-none">
+                  <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-100/90 border-b border-slate-200/70">
+                    <span className="text-[10px] font-extrabold text-slate-600 uppercase tracking-wider">
+                      Kişi Başı Gelir (Otomatik)
+                    </span>
+                    <span className="font-mono text-[10px] font-bold text-emerald-700">
+                      C2 • =B2/A2
+                    </span>
+                  </div>
+                  <div className="px-2.5 py-2 flex items-center justify-between">
+                    <span className="text-sm font-black text-slate-900 tabular-nums">
+                      {formatCurrencyTR(computedEditorCoalMetrics.perCapitaIncome)} ₺
+                    </span>
+                    <span className="text-[10px] font-bold text-slate-500">/ Kişi</span>
                   </div>
                 </div>
 
-                {/* Borç Durumu (Sadece Tutar + Büyük Harf Açıklama) */}
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 uppercase tracking-wider mb-1">
-                    Borç Tutarı (₺) & Açıklama
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <div className="relative w-28 shrink-0">
-                      <CreditCard className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="text"
-                        inputMode="decimal"
-                        value={coalForm.debtAmount}
-                        onChange={(e) => {
-                          const sanitized = sanitizeCurrencyInputString(e.target.value);
-                          const amt = parseTurkishCurrencyInput(sanitized);
-                          const next: CoalFormState = {
-                            ...coalForm,
-                            debtAmount: sanitized,
-                            hasDebt: amt > 0 || Boolean(coalForm.debtDescription.trim()),
-                          };
-                          setCoalForm(next);
-                          syncCoalFieldsToEditor(next, editorDateStr);
-                        }}
-                        placeholder="0"
-                        className="w-full pl-7 pr-5 py-2 rounded-xl border border-amber-300 bg-white focus:border-amber-600 focus:outline-none text-xs font-extrabold text-slate-900 tabular-nums"
-                      />
-                      <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-slate-400">
-                        ₺
-                      </span>
-                    </div>
-                    <input
-                      type="text"
-                      value={coalForm.debtDescription}
-                      onChange={(e) => {
-                        const val = e.target.value.toLocaleUpperCase("tr-TR");
-                        const next: CoalFormState = {
-                          ...coalForm,
-                          debtDescription: val,
-                          hasDebt:
-                            Boolean(val.trim()) ||
-                            parseTurkishCurrencyInput(coalForm.debtAmount) > 0,
-                        };
-                        setCoalForm(next);
-                        syncCoalFieldsToEditor(next, editorDateStr);
-                      }}
-                      placeholder="KREDİ / FATURA VB."
-                      className="flex-1 min-w-0 px-2.5 py-2 rounded-xl border border-amber-300 bg-white focus:border-amber-600 focus:outline-none text-xs text-slate-900 uppercase"
-                    />
+                {/* D2: Otomatik Muhtaçlık Sonucu Hücresi (Formül) */}
+                <div
+                  className={`select-none ${
+                    computedEditorCoalMetrics.isBelowThreshold
+                      ? "bg-emerald-50/80 text-emerald-950"
+                      : "bg-red-50/80 text-red-950"
+                  }`}
+                >
+                  <div
+                    className={`px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 border-b ${
+                      computedEditorCoalMetrics.isBelowThreshold
+                        ? "bg-emerald-100/70 border-emerald-200/80"
+                        : "bg-red-100/70 border-red-200/80"
+                    }`}
+                  >
+                    <span className="text-[10px] font-extrabold uppercase tracking-wider">
+                      Muhtaçlık Durumu
+                    </span>
+                    <span className="font-mono text-[10px] font-bold opacity-75">D2 • fx</span>
+                  </div>
+                  <div className="px-2.5 py-2 flex items-center justify-between gap-1">
+                    <span
+                      className={`text-xs font-black uppercase tracking-wide ${
+                        computedEditorCoalMetrics.isBelowThreshold
+                          ? "text-emerald-800"
+                          : "text-red-700"
+                      }`}
+                    >
+                      {computedEditorCoalMetrics.isBelowThreshold
+                        ? "✓ SINIR ALTINDA (UYGUN)"
+                        : "✕ SINIR ÜSTÜNDE"}
+                    </span>
                   </div>
                 </div>
               </div>
 
-              {/* İletişim & Adres Satırı */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">
-                    Telefon No (Sadece Rakam)
-                  </label>
-                  <div className="relative">
-                    <Phone className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              {/* SATIR 3: A3 Konut Durumu | B3 Aylık Kira Tutarı | C3 Borç Tutarı | D3 Borç Açıklaması */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[36px_repeat(4,minmax(0,1fr))] border-b border-slate-300">
+                <div
+                  aria-hidden="true"
+                  className="hidden lg:flex items-center justify-center bg-[#f1f5f9] border-r border-slate-300 font-mono text-xs font-bold text-slate-500 select-none"
+                >
+                  3
+                </div>
+
+                {/* A3: Ev / Konut Durumu */}
+                <div className="bg-white focus-within:bg-emerald-50/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41] transition-colors border-b sm:border-b lg:border-b-0 sm:border-r border-slate-300">
+                  <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
+                    <label
+                      htmlFor="excel-cell-a3"
+                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer"
+                    >
+                      Ev / Konut Durumu
+                    </label>
+                    <span className="font-mono text-[10px] font-bold text-slate-400">A3</span>
+                  </div>
+                  <select
+                    id="excel-cell-a3"
+                    data-excel-nav="true"
+                    value={coalForm.housingStatus}
+                    onFocus={() => setActiveExcelCell("A3")}
+                    onChange={(e) => {
+                      const statusVal = e.target.value as CoalFormState["housingStatus"];
+                      const next: CoalFormState = {
+                        ...coalForm,
+                        housingStatus: statusVal,
+                        rentAmount: statusVal === "Kiracı" ? coalForm.rentAmount : "0",
+                      };
+                      setCoalForm(next);
+                      syncCoalFieldsToEditor(next, editorDateStr);
+                    }}
+                    className="w-full px-2 py-2 bg-transparent text-sm font-bold text-slate-900 focus:outline-none cursor-pointer"
+                  >
+                    <option value="Ev Sahibi">Ev Sahibi</option>
+                    <option value="Kiracı">Kiracı</option>
+                    <option value="Akraba Yanı / Kira Ödemiyor">Akraba Yanı (Kira Yok)</option>
+                  </select>
+                </div>
+
+                {/* B3: Aylık Kira Tutarı */}
+                <div
+                  className={`transition-colors border-b sm:border-b lg:border-b-0 lg:border-r border-slate-300 ${
+                    coalForm.housingStatus !== "Kiracı"
+                      ? "bg-slate-100/80"
+                      : "bg-white focus-within:bg-emerald-50/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41]"
+                  }`}
+                >
+                  <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
+                    <label
+                      htmlFor="excel-cell-b3"
+                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer"
+                    >
+                      Aylık Kira Tutarı (₺)
+                    </label>
+                    <span className="font-mono text-[10px] font-bold text-slate-400">B3</span>
+                  </div>
+                  <div className="flex items-center px-2.5 py-2">
                     <input
+                      id="excel-cell-b3"
+                      data-excel-nav="true"
                       type="text"
-                      inputMode="numeric"
-                      maxLength={11}
-                      value={coalForm.phone}
+                      inputMode="decimal"
+                      disabled={coalForm.housingStatus !== "Kiracı"}
+                      readOnly={coalForm.housingStatus !== "Kiracı"}
+                      value={coalForm.housingStatus === "Kiracı" ? coalForm.rentAmount : "0"}
+                      onFocus={() => setActiveExcelCell("B3")}
                       onChange={(e) => {
-                        const digitsOnly = e.target.value.replace(/\D/g, "").slice(0, 11);
-                        const next = { ...coalForm, phone: digitsOnly };
+                        if (coalForm.housingStatus !== "Kiracı") return;
+                        const sanitized = sanitizeCurrencyInputString(e.target.value);
+                        const next: CoalFormState = {
+                          ...coalForm,
+                          rentAmount: sanitized,
+                        };
                         setCoalForm(next);
                         syncCoalFieldsToEditor(next, editorDateStr);
                       }}
-                      placeholder="05XXXXXXXXX"
-                      className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 bg-white focus:border-amber-600 focus:outline-none text-xs font-mono font-semibold text-slate-900"
+                      placeholder="0"
+                      title={
+                        coalForm.housingStatus !== "Kiracı"
+                          ? "Ev sahibi veya akraba yanı seçildiğinde kira 0 TL olarak sabittir"
+                          : "Aylık Kira Tutarı (₺)"
+                      }
+                      className={`w-full bg-transparent text-sm font-extrabold tabular-nums focus:outline-none ${
+                        coalForm.housingStatus !== "Kiracı"
+                          ? "text-slate-400 cursor-not-allowed select-none"
+                          : "text-slate-900"
+                      }`}
                     />
+                    <span className="text-xs font-bold text-slate-400 shrink-0 select-none">
+                      {coalForm.housingStatus !== "Kiracı" ? "₺ (Sabit)" : "₺"}
+                    </span>
                   </div>
                 </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">
-                    Mahalle / Köy
-                  </label>
-                  <div className="relative">
-                    <MapPin className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+
+                {/* C3: Toplam Borç Tutarı */}
+                <div className="bg-white focus-within:bg-emerald-50/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41] transition-colors border-b sm:border-b-0 sm:border-r border-slate-300">
+                  <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
+                    <label
+                      htmlFor="excel-cell-c3"
+                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer"
+                    >
+                      Borç Tutarı (₺)
+                    </label>
+                    <span className="font-mono text-[10px] font-bold text-slate-400">C3</span>
+                  </div>
+                  <div className="flex items-center px-2.5 py-2">
                     <input
+                      id="excel-cell-c3"
+                      data-excel-nav="true"
                       type="text"
-                      value={coalForm.neighborhood}
+                      inputMode="decimal"
+                      value={coalForm.debtAmount}
+                      onFocus={() => setActiveExcelCell("C3")}
                       onChange={(e) => {
-                        const val = e.target.value.toLocaleUpperCase("tr-TR");
-                        const next = { ...coalForm, neighborhood: val };
+                        const sanitized = sanitizeCurrencyInputString(e.target.value);
+                        const amt = parseTurkishCurrencyInput(sanitized);
+                        const next: CoalFormState = {
+                          ...coalForm,
+                          debtAmount: sanitized,
+                          hasDebt: amt > 0 || Boolean(coalForm.debtDescription.trim()),
+                        };
                         setCoalForm(next);
                         syncCoalFieldsToEditor(next, editorDateStr);
                       }}
-                      placeholder="ÖRN: BABADEMİRTAŞ MAH."
-                      className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-200 bg-white focus:border-amber-600 focus:outline-none text-xs font-semibold text-slate-900 uppercase"
+                      placeholder="0"
+                      className="w-full bg-transparent text-sm font-extrabold text-slate-900 tabular-nums focus:outline-none"
                     />
+                    <span className="text-xs font-bold text-slate-500 shrink-0 select-none">₺</span>
                   </div>
                 </div>
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-600 uppercase tracking-wider mb-1">
-                    Açık Adres
-                  </label>
+
+                {/* D3: Borç Açıklaması */}
+                <div className="bg-white focus-within:bg-emerald-50/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41] transition-colors">
+                  <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
+                    <label
+                      htmlFor="excel-cell-d3"
+                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer"
+                    >
+                      Borç Açıklaması
+                    </label>
+                    <span className="font-mono text-[10px] font-bold text-slate-400">D3</span>
+                  </div>
                   <input
+                    id="excel-cell-d3"
+                    data-excel-nav="true"
+                    type="text"
+                    value={coalForm.debtDescription}
+                    onFocus={() => setActiveExcelCell("D3")}
+                    onChange={(e) => {
+                      const val = e.target.value.toLocaleUpperCase("tr-TR");
+                      const next: CoalFormState = {
+                        ...coalForm,
+                        debtDescription: val,
+                        hasDebt:
+                          Boolean(val.trim()) ||
+                          parseTurkishCurrencyInput(coalForm.debtAmount) > 0,
+                      };
+                      setCoalForm(next);
+                      syncCoalFieldsToEditor(next, editorDateStr);
+                    }}
+                    placeholder="KREDİ, ELEKTRİK/SU FATURASI VB."
+                    className="w-full px-2.5 py-2 bg-transparent text-sm font-semibold text-slate-900 placeholder:text-slate-300 placeholder:font-normal focus:outline-none uppercase"
+                  />
+                </div>
+              </div>
+
+              {/* SATIR 4: A4 Mahalle / Köy | B4:D4 Açık Adres */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[36px_repeat(4,minmax(0,1fr))] border-b border-slate-300">
+                <div
+                  aria-hidden="true"
+                  className="hidden lg:flex items-center justify-center bg-[#f1f5f9] border-r border-slate-300 font-mono text-xs font-bold text-slate-500 select-none"
+                >
+                  4
+                </div>
+
+                {/* A4: Mahalle / Köy */}
+                <div className="bg-white focus-within:bg-emerald-50/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41] transition-colors border-b sm:border-b-0 sm:border-r border-slate-300">
+                  <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
+                    <label
+                      htmlFor="excel-cell-a4"
+                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer"
+                    >
+                      Mahalle / Köy
+                    </label>
+                    <span className="font-mono text-[10px] font-bold text-slate-400">A4</span>
+                  </div>
+                  <input
+                    id="excel-cell-a4"
+                    data-excel-nav="true"
+                    type="text"
+                    value={coalForm.neighborhood}
+                    onFocus={() => setActiveExcelCell("A4")}
+                    onChange={(e) => {
+                      const val = e.target.value.toLocaleUpperCase("tr-TR");
+                      const next = { ...coalForm, neighborhood: val };
+                      setCoalForm(next);
+                      syncCoalFieldsToEditor(next, editorDateStr);
+                    }}
+                    placeholder="ÖRN: BABADEMİRTAŞ MAH."
+                    className="w-full px-2.5 py-2 bg-transparent text-sm font-bold text-slate-900 placeholder:text-slate-300 placeholder:font-normal focus:outline-none uppercase"
+                  />
+                </div>
+
+                {/* B4:D4: Açık Adres */}
+                <div className="lg:col-span-3 bg-white focus-within:bg-emerald-50/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41] transition-colors">
+                  <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
+                    <label
+                      htmlFor="excel-cell-b4"
+                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer"
+                    >
+                      Açık Adres (Cadde, Sokak, Bina / Kapı No, Daire)
+                    </label>
+                    <span className="font-mono text-[10px] font-bold text-slate-400">B4:D4</span>
+                  </div>
+                  <input
+                    id="excel-cell-b4"
+                    data-excel-nav="true"
                     type="text"
                     value={coalForm.address}
+                    onFocus={() => setActiveExcelCell("B4")}
                     onChange={(e) => {
                       const val = e.target.value.toLocaleUpperCase("tr-TR");
                       const next = { ...coalForm, address: val };
                       setCoalForm(next);
                       syncCoalFieldsToEditor(next, editorDateStr);
                     }}
-                    placeholder="SOKAK, KAPI NO, DAİRE..."
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white focus:border-amber-600 focus:outline-none text-xs text-slate-900 uppercase"
+                    placeholder="CADDE, SOKAK, BİNA NO, DAİRE..."
+                    className="w-full px-2.5 py-2 bg-transparent text-sm font-semibold text-slate-900 placeholder:text-slate-300 placeholder:font-normal focus:outline-none uppercase"
                   />
                 </div>
               </div>
 
-              {/* HANE BİLGİLERİ (Hane Açıklaması / Özel Bilgiler RichTextBox Alanı) */}
-              <div className="pt-1">
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-[11px] font-extrabold text-amber-900 uppercase tracking-wider">
-                    Hane Bilgileri (Hane Açıklaması ve Özel Bilgiler)
-                  </label>
-                  <span className="text-[11px] text-slate-500">
-                    Buraya yazılan açıklamalar dilekçedeki <strong>HANE BİLGİLERİ</strong> bölümünde görüntülenir
-                  </span>
+              {/* SATIR 5: A5:D5 Hane Bilgileri (Çok Satırlı Geniş Hücre) */}
+              <div className="grid grid-cols-1 lg:grid-cols-[36px_minmax(0,1fr)]">
+                <div
+                  aria-hidden="true"
+                  className="hidden lg:flex items-center justify-center bg-[#f1f5f9] border-r border-slate-300 font-mono text-xs font-bold text-slate-500 select-none"
+                >
+                  5
                 </div>
-                <textarea
-                  rows={3}
-                  value={coalForm.householdNotes}
-                  onChange={(e) => {
-                    const val = e.target.value.toLocaleUpperCase("tr-TR");
-                    const next = { ...coalForm, householdNotes: val };
-                    setCoalForm(next);
-                    syncCoalFieldsToEditor(next, editorDateStr);
-                  }}
-                  placeholder="HANENİN ÖZEL DURUMU, SAĞLIK, ENGEL, EĞİTİM VEYA EK AÇIKLAMALARI BURAYA YAZABİLİRSİNİZ (DİLEKÇEDE HANE BİLGİLERİ BÖLÜMÜNE OTOMATİK YANSIR)..."
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-amber-300 bg-white focus:border-amber-600 focus:ring-2 focus:ring-amber-500/20 focus:outline-none text-xs sm:text-sm text-slate-900 uppercase leading-relaxed"
-                />
+
+                <div className="bg-white focus-within:bg-emerald-50/35 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41] transition-colors">
+                  <div className="px-2.5 pt-1.5 pb-1 flex flex-wrap items-center justify-between gap-1 bg-amber-50/70 border-b border-slate-200/80">
+                    <label
+                      htmlFor="excel-cell-a5"
+                      className="text-[10px] font-black text-amber-950 uppercase tracking-wider cursor-pointer"
+                    >
+                      Hane Bilgileri (Hane Açıklaması, Sağlık, Engel, Eğitim ve Özel Durum Notları)
+                    </label>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-medium text-slate-500">
+                        Dilekçedeki <strong>HANE BİLGİLERİ</strong> bölümüne otomatik yansır
+                      </span>
+                      <span className="font-mono text-[10px] font-bold text-slate-400">A5:D5</span>
+                    </div>
+                  </div>
+                  <textarea
+                    id="excel-cell-a5"
+                    data-excel-nav="true"
+                    rows={3}
+                    value={coalForm.householdNotes}
+                    onFocus={() => setActiveExcelCell("A5")}
+                    onChange={(e) => {
+                      const val = e.target.value.toLocaleUpperCase("tr-TR");
+                      const next = { ...coalForm, householdNotes: val };
+                      setCoalForm(next);
+                      syncCoalFieldsToEditor(next, editorDateStr);
+                    }}
+                    placeholder="HANENİN ÖZEL DURUMU, KRONİK HASTALIK, ENGEL, ÖĞRENCİ DURUMU VEYA EK AÇIKLAMALARI BURAYA YAZINIZ..."
+                    className="w-full px-2.5 py-2 bg-transparent text-xs sm:text-sm font-medium text-slate-900 placeholder:text-slate-300 placeholder:font-normal focus:outline-none uppercase leading-relaxed"
+                  />
+                </div>
               </div>
             </div>
           )}
@@ -3898,6 +4247,42 @@ export default function PetitionsPage() {
                     Muhtaçlık Sınırı: {formatCurrencyTR(povertyThreshold)} ₺
                   </span>
                 )}
+
+                {(() => {
+                  const accessibleCoalIds = petitions
+                    .filter((r) => canAccessPetitionRecord(r))
+                    .map((r) => r._id);
+                  if (accessibleCoalIds.length === 0) return null;
+                  const allExpanded = accessibleCoalIds.every((id) => Boolean(expandedCoalIds[id]));
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (allExpanded) {
+                          setExpandedCoalIds({});
+                        } else {
+                          const nextMap: Record<string, boolean> = {};
+                          for (const id of accessibleCoalIds) nextMap[id] = true;
+                          setExpandedCoalIds(nextMap);
+                        }
+                      }}
+                      className="h-7.5 px-2.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap shadow-2xs transition-colors"
+                      title="Listedeki tüm satırların hane detaylarını aç veya kapat"
+                    >
+                      {allExpanded ? (
+                        <>
+                          <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                          <span>Tümünü Daralt</span>
+                        </>
+                      ) : (
+                        <>
+                          <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                          <span>Tüm Detayları Aç</span>
+                        </>
+                      )}
+                    </button>
+                  );
+                })()}
               </div>
             </div>
           )}
@@ -3920,6 +4305,7 @@ export default function PetitionsPage() {
                 const isBusy = loadingContentId === rec._id;
                 const cd = rec.coalData;
                 const isBelowLimit = (cd?.perCapitaIncome ?? 0) <= povertyThreshold;
+                const isMobExpanded = Boolean(expandedCoalIds[rec._id]);
 
                 return (
                   <div
@@ -3941,44 +4327,107 @@ export default function PetitionsPage() {
                     </div>
 
                     {activeTab === "komur" && cd && (
-                      <div className="grid grid-cols-2 gap-2 pt-1">
-                        <div
-                          className={`p-2 rounded-xl border text-xs ${
-                            isBelowLimit
-                              ? "bg-emerald-50 border-emerald-300 text-emerald-900"
-                              : "bg-red-50 border-red-300 text-red-900"
-                          }`}
-                        >
-                          <div className="text-[10px] font-bold uppercase">Kişi Başı Muhtaçlık</div>
-                          <div className="font-black tabular-nums">
-                            {formatCurrencyTR(cd.perCapitaIncome)} ₺
+                      <div className="space-y-2 pt-1">
+                        <div className="grid grid-cols-2 gap-2">
+                          <div
+                            className={`p-2 rounded-xl border text-xs ${
+                              isBelowLimit
+                                ? "bg-emerald-50 border-emerald-300 text-emerald-900"
+                                : "bg-red-50 border-red-300 text-red-900"
+                            }`}
+                          >
+                            <div className="text-[10px] font-bold uppercase">Kişi Başı Muhtaçlık</div>
+                            <div className="font-black tabular-nums">
+                              {formatCurrencyTR(cd.perCapitaIncome)} ₺
+                            </div>
+                            <div className="text-[10px] font-extrabold">
+                              {isBelowLimit ? "Sınır Altında (Uygun)" : "Sınır Üstünde"}
+                            </div>
                           </div>
-                          <div className="text-[10px] font-extrabold">
-                            {isBelowLimit ? "Sınır Altında (Uygun)" : "Sınır Üstünde"}
+                          <div className="p-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-700 space-y-0.5 tabular-nums">
+                            <div>
+                              Gelir: <strong>{formatCurrencyTR(cd.totalHouseholdIncome)} ₺</strong> (
+                              {cd.householdSize} Kişi)
+                            </div>
+                            <div>
+                              Kira:{" "}
+                              <strong>
+                                {cd.isRenter
+                                  ? `${formatCurrencyTR(cd.rentAmount)} ₺`
+                                  : `${cd.housingStatus || "Ev Sahibi"} (0 ₺)`}
+                              </strong>
+                            </div>
+                            <div>
+                              Borç:{" "}
+                              <strong>
+                                {cd.hasDebt || cd.debtAmount > 0
+                                  ? `${formatCurrencyTR(cd.debtAmount)} ₺`
+                                  : "Yok"}
+                              </strong>
+                            </div>
                           </div>
                         </div>
-                        <div className="p-2 rounded-xl border border-slate-200 bg-white text-xs text-slate-700 space-y-0.5 tabular-nums">
+
+                        {hasAccess && (
                           <div>
-                            Gelir: <strong>{formatCurrencyTR(cd.totalHouseholdIncome)} ₺</strong> (
-                            {cd.householdSize} Kişi)
+                            <button
+                              type="button"
+                              aria-expanded={isMobExpanded}
+                              onClick={() => toggleCoalRowExpand(rec._id)}
+                              className="w-full px-3 py-1.5 rounded-xl border border-amber-300/90 bg-amber-50/80 hover:bg-amber-100/80 text-amber-950 text-xs font-extrabold flex items-center justify-between transition-colors"
+                            >
+                              <span>Hane Bilgileri & Ayrıntılı Detaylar</span>
+                              {isMobExpanded ? (
+                                <ChevronUp className="w-4 h-4 text-amber-800 shrink-0" />
+                              ) : (
+                                <ChevronDown className="w-4 h-4 text-amber-800 shrink-0" />
+                              )}
+                            </button>
+
+                            {isMobExpanded && (
+                              <div className="mt-2 p-3 rounded-xl border border-amber-200 bg-amber-50/40 space-y-2.5 text-xs">
+                                <div>
+                                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-amber-900 mb-1">
+                                    Hane Bilgileri & Özel Durum Açıklaması
+                                  </div>
+                                  <div className="p-2.5 rounded-lg bg-white border border-amber-200/80 text-slate-800 whitespace-pre-wrap break-words leading-relaxed">
+                                    {cd.householdNotes ? (
+                                      highlightMatch(cd.householdNotes, debouncedSearch)
+                                    ) : (
+                                      <span className="text-slate-400 italic">
+                                        Hane açıklaması / özel durum notu girilmemiş.
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="grid grid-cols-1 gap-1.5 text-[11px] text-slate-700 bg-white p-2.5 rounded-lg border border-slate-200">
+                                  <div>
+                                    <span className="font-bold text-slate-500">Telefon: </span>
+                                    <span className="font-mono font-semibold tabular-nums">
+                                      {cd.phone || "-"}
+                                    </span>
+                                  </div>
+                                  <div>
+                                    <span className="font-bold text-slate-500">Mahalle / Adres: </span>
+                                    <span className="font-semibold">
+                                      {[cd.neighborhood, cd.address].filter(Boolean).join(" — ") || "-"}
+                                    </span>
+                                  </div>
+                                  {(cd.debtDescription || cd.debtAmount > 0) && (
+                                    <div>
+                                      <span className="font-bold text-slate-500">Borç Detayı: </span>
+                                      <span className="font-semibold text-purple-900">
+                                        {formatCurrencyTR(cd.debtAmount)} ₺
+                                        {cd.debtDescription ? ` (${cd.debtDescription})` : ""}
+                                      </span>
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            )}
                           </div>
-                          <div>
-                            Kira:{" "}
-                            <strong>
-                              {cd.isRenter
-                                ? `${formatCurrencyTR(cd.rentAmount)} ₺`
-                                : `${cd.housingStatus || "Ev Sahibi"} (0 ₺)`}
-                            </strong>
-                          </div>
-                          <div>
-                            Borç:{" "}
-                            <strong>
-                              {cd.hasDebt || cd.debtAmount > 0
-                                ? `${formatCurrencyTR(cd.debtAmount)} ₺`
-                                : "Yok"}
-                            </strong>
-                          </div>
-                        </div>
+                        )}
                       </div>
                     )}
 
@@ -4052,9 +4501,10 @@ export default function PetitionsPage() {
 
           {/* Masaüstü Görünüm: Kompakt Resmi Zebra Desenli Tablo */}
           <div
+            tabIndex={0}
             role="region"
             aria-labelledby="petitions-list-heading"
-            className="hidden md:block w-full overflow-x-auto"
+            className="hidden md:block w-full overflow-x-auto focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/40"
           >
             {activeTab === "komur" ? (
               /* ============================================================= */
@@ -4063,7 +4513,7 @@ export default function PetitionsPage() {
               <table className="w-full text-left border-collapse text-xs sm:text-sm">
                 <thead>
                   <tr className="bg-slate-800 text-white border-b border-slate-700 text-[11px] font-extrabold uppercase tracking-wider">
-                    <th scope="col" className="py-2.5 px-3 w-[48px] text-center">
+                    <th scope="col" className="py-2.5 px-3 w-[68px] text-center">
                       No
                     </th>
                     <th scope="col" className="py-2.5 px-3">
@@ -4175,225 +4625,455 @@ export default function PetitionsPage() {
                         ((prevCd && prevCd.perCapitaIncome === cd.perCapitaIncome) ||
                           (nextCd && nextCd.perCapitaIncome === cd.perCapitaIncome));
 
+                      const isExpanded = Boolean(expandedCoalIds[rec._id]);
+                      const fullAddressText =
+                        [cd.neighborhood, cd.address].filter(Boolean).join(" — ") || "Belirtilmemiş";
+
                       return (
-                        <tr
-                          key={rec._id}
-                          onClick={() => {
-                            if (!hasAccess) {
-                              toast.error(
-                                "Diğer personellerin aldığı dilekçeleri görüntüleyemez ve müdahale edemezsiniz."
-                              );
-                              return;
-                            }
-                            handleOpenPetition(rec, "preview");
-                          }}
-                          className={`${
-                            idx % 2 === 1 ? "bg-slate-50/95" : "bg-white"
-                          } hover:bg-amber-50/70 transition-colors ${
-                            hasAccess ? "cursor-pointer" : "cursor-default"
-                          } group`}
-                        >
-                          <td className="py-2.5 px-3 align-middle text-center font-mono text-xs font-bold text-slate-500 tabular-nums">
-                            {rowNumber}
-                          </td>
-
-                          <td className="py-2.5 px-3 align-middle">
-                            <div className="font-bold text-slate-900 group-hover:text-amber-900 transition-colors uppercase">
-                              {highlightMatch(rec.citizenName, debouncedSearch)}
-                            </div>
-                            <div className="font-mono text-xs font-semibold text-slate-500 mt-0.5 tabular-nums">
-                              TC: {highlightMatch(rec.tcNo, debouncedSearch)}
-                            </div>
-                            {(cd.neighborhood || cd.address || cd.phone) && (
-                              <div className="text-[11px] text-slate-600 mt-0.5 flex flex-wrap items-center gap-2">
-                                {(cd.neighborhood || cd.address) && (
-                                  <span className="inline-flex items-center gap-0.5 max-w-[230px] truncate">
-                                    <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
-                                    {highlightMatch(
-                                      [cd.neighborhood, cd.address].filter(Boolean).join(" "),
-                                      debouncedSearch
+                        <Fragment key={rec._id}>
+                          <tr
+                            onClick={() => {
+                              if (!hasAccess) {
+                                toast.error(
+                                  "Diğer personellerin aldığı dilekçeleri görüntüleyemez ve müdahale edemezsiniz."
+                                );
+                                return;
+                              }
+                              toggleCoalRowExpand(rec._id);
+                            }}
+                            className={`${
+                              isExpanded
+                                ? "bg-amber-50/85"
+                                : idx % 2 === 1
+                                  ? "bg-slate-50/95"
+                                  : "bg-white"
+                            } hover:bg-amber-50/70 transition-colors ${
+                              hasAccess ? "cursor-pointer" : "cursor-default"
+                            } group`}
+                          >
+                            <td className="py-2.5 px-2.5 align-middle text-center">
+                              <div className="inline-flex items-center justify-center gap-1">
+                                {hasAccess && (
+                                  <button
+                                    type="button"
+                                    aria-expanded={isExpanded}
+                                    aria-label={
+                                      isExpanded
+                                        ? `${rec.citizenName} hane detaylarını daralt`
+                                        : `${rec.citizenName} hane detaylarını genişlet`
+                                    }
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleCoalRowExpand(rec._id);
+                                    }}
+                                    className={`w-6 h-6 rounded-md inline-flex items-center justify-center border transition-colors ${
+                                      isExpanded
+                                        ? "bg-amber-600 border-amber-600 text-white shadow-2xs"
+                                        : "bg-slate-100 border-slate-200 text-slate-600 group-hover:border-amber-400 group-hover:bg-amber-100/80 group-hover:text-amber-900"
+                                    }`}
+                                    title={
+                                      isExpanded
+                                        ? "Ayrıntılı hane bilgisini kapat"
+                                        : "Aşağı genişleterek ayrıntılı hane bilgisini göster"
+                                    }
+                                  >
+                                    {isExpanded ? (
+                                      <ChevronUp className="w-3.5 h-3.5" />
+                                    ) : (
+                                      <ChevronDown className="w-3.5 h-3.5" />
                                     )}
-                                  </span>
+                                  </button>
                                 )}
-                                {cd.phone && (
-                                  <span className="inline-flex items-center gap-0.5 font-mono tabular-nums">
-                                    <Phone className="w-3 h-3 text-slate-400 shrink-0" />
-                                    {highlightMatch(cd.phone, debouncedSearch)}
-                                  </span>
-                                )}
+                                <span className="font-mono text-xs font-bold text-slate-500 tabular-nums">
+                                  {rowNumber}
+                                </span>
                               </div>
-                            )}
-                          </td>
+                            </td>
 
-                          <td className="py-2.5 px-3 align-middle">
-                            <div className="font-extrabold text-slate-900 tabular-nums">
-                              {formatCurrencyTR(cd.totalHouseholdIncome)} ₺
-                            </div>
-                            <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 mt-0.5 tabular-nums">
-                              <Users className="w-3 h-3 text-slate-400" />
-                              {cd.householdSize} Kişi
-                            </span>
-                          </td>
-
-                          <td className="py-2.5 px-3 align-middle">
-                            <div
-                              className={`inline-flex flex-col px-2.5 py-1 rounded-xl border ${
-                                isBelowLimit
-                                  ? "bg-emerald-50 border-emerald-400 text-emerald-900"
-                                  : "bg-red-50 border-red-400 text-red-900"
-                              }`}
-                            >
-                              <div className="text-xs sm:text-sm font-black tabular-nums">
-                                {formatCurrencyTR(cd.perCapitaIncome)} ₺ / Kişi
+                            <td className="py-2.5 px-3 align-middle">
+                              <div className="font-bold text-slate-900 group-hover:text-amber-900 transition-colors uppercase">
+                                {highlightMatch(rec.citizenName, debouncedSearch)}
                               </div>
-                              <span
-                                className={`text-[10px] font-extrabold uppercase tracking-wider ${
-                                  isBelowLimit ? "text-emerald-700" : "text-red-700"
+                              <div className="font-mono text-xs font-semibold text-slate-500 mt-0.5 tabular-nums">
+                                TC: {highlightMatch(rec.tcNo, debouncedSearch)}
+                              </div>
+                              {(cd.neighborhood || cd.address || cd.phone) && (
+                                <div className="text-[11px] text-slate-600 mt-0.5 flex flex-wrap items-center gap-2">
+                                  {(cd.neighborhood || cd.address) && (
+                                    <span className="inline-flex items-center gap-0.5 max-w-[230px] truncate">
+                                      <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
+                                      {highlightMatch(
+                                        [cd.neighborhood, cd.address].filter(Boolean).join(" "),
+                                        debouncedSearch
+                                      )}
+                                    </span>
+                                  )}
+                                  {cd.phone && (
+                                    <span className="inline-flex items-center gap-0.5 font-mono tabular-nums">
+                                      <Phone className="w-3 h-3 text-slate-400 shrink-0" />
+                                      {highlightMatch(cd.phone, debouncedSearch)}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="py-2.5 px-3 align-middle">
+                              <div className="font-extrabold text-slate-900 tabular-nums">
+                                {formatCurrencyTR(cd.totalHouseholdIncome)} ₺
+                              </div>
+                              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-600 mt-0.5 tabular-nums">
+                                <Users className="w-3 h-3 text-slate-400" />
+                                {cd.householdSize} Kişi
+                              </span>
+                            </td>
+
+                            <td className="py-2.5 px-3 align-middle">
+                              <div
+                                className={`inline-flex flex-col px-2.5 py-1 rounded-xl border ${
+                                  isBelowLimit
+                                    ? "bg-emerald-50 border-emerald-400 text-emerald-900"
+                                    : "bg-red-50 border-red-400 text-red-900"
                                 }`}
                               >
-                                {isBelowLimit ? "Sınır Altında (Uygun)" : "Sınır Üstünde"}
-                              </span>
-                              {hasEqualOverThresholdTie && (
-                                <span className="mt-0.5 text-[10px] font-extrabold text-purple-800">
-                                  Borç Önceliği (Sınıra Yakın)
-                                </span>
-                              )}
-                            </div>
-                          </td>
-
-                          <td className="py-2.5 px-3 align-middle">
-                            {cd.isRenter ? (
-                              <div>
-                                <span className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-900">
-                                  <Home className="w-3 h-3 text-amber-700" />
-                                  Kiracı
-                                </span>
-                                <div className="text-xs font-extrabold text-slate-800 tabular-nums">
-                                  {formatCurrencyTR(cd.rentAmount)} ₺ / Ay
+                                <div className="text-xs sm:text-sm font-black tabular-nums">
+                                  {formatCurrencyTR(cd.perCapitaIncome)} ₺ / Kişi
                                 </div>
+                                <span
+                                  className={`text-[10px] font-extrabold uppercase tracking-wider ${
+                                    isBelowLimit ? "text-emerald-700" : "text-red-700"
+                                  }`}
+                                >
+                                  {isBelowLimit ? "Sınır Altında (Uygun)" : "Sınır Üstünde"}
+                                </span>
+                                {hasEqualOverThresholdTie && (
+                                  <span className="mt-0.5 text-[10px] font-extrabold text-purple-800">
+                                    Borç Önceliği (Sınıra Yakın)
+                                  </span>
+                                )}
                               </div>
-                            ) : (
-                              <div>
-                                <span className="text-xs font-semibold text-slate-700">
-                                  {cd.housingStatus || "Ev Sahibi"}
-                                </span>
-                                <div className="text-[11px] font-bold text-slate-400 tabular-nums">
-                                  0 ₺
-                                </div>
-                              </div>
-                            )}
-                          </td>
+                            </td>
 
-                          <td className="py-2.5 px-3 align-middle max-w-[230px]">
-                            {cd.hasDebt || cd.debtAmount > 0 ? (
-                              <div>
-                                <div className="text-xs font-extrabold text-purple-900 tabular-nums">
-                                  Borç: {formatCurrencyTR(cd.debtAmount)} ₺
-                                </div>
-                                {cd.debtDescription && (
-                                  <div className="text-[11px] text-slate-600 truncate">
-                                    {cd.debtDescription}
+                            <td className="py-2.5 px-3 align-middle">
+                              {cd.isRenter ? (
+                                <div>
+                                  <span className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-900">
+                                    <Home className="w-3 h-3 text-amber-700" />
+                                    Kiracı
+                                  </span>
+                                  <div className="text-xs font-extrabold text-slate-800 tabular-nums">
+                                    {formatCurrencyTR(cd.rentAmount)} ₺ / Ay
                                   </div>
-                                )}
-                              </div>
-                            ) : (
-                              <div className="text-xs text-slate-400 font-medium">Borç Yok</div>
-                            )}
-                            {cd.householdNotes && (
-                              <div
-                                className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200/80 rounded-lg px-2 py-0.5 mt-1 truncate"
-                                title={cd.householdNotes}
-                              >
-                                {highlightMatch(cd.householdNotes, debouncedSearch)}
-                              </div>
-                            )}
-                          </td>
-
-                          <td className="py-2.5 px-3 align-middle">
-                            <div className="text-xs font-semibold text-slate-700 truncate">
-                              {formatStaffDisplayName(
-                                rec.createdBy?.name,
-                                undefined,
-                                rec.createdBy?.email,
-                                "-"
+                                </div>
+                              ) : (
+                                <div>
+                                  <span className="text-xs font-semibold text-slate-700">
+                                    {cd.housingStatus || "Ev Sahibi"}
+                                  </span>
+                                  <div className="text-[11px] font-bold text-slate-400 tabular-nums">
+                                    0 ₺
+                                  </div>
+                                </div>
                               )}
-                            </div>
-                            <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
-                              {formatDateDotTR(rec.createdAt)}
-                            </div>
-                          </td>
+                            </td>
 
-                          <td
-                            className="py-2.5 px-3 align-middle text-right"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            {hasAccess ? (
-                              <div className="inline-flex items-center justify-end gap-1">
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => handleOpenPetition(rec, "preview")}
-                                  aria-label="Dilekçeyi görüntüle ve yazdır"
-                                  className="w-7.5 h-7.5 rounded-lg bg-slate-100 hover:bg-blue-600 text-slate-700 hover:text-white inline-flex items-center justify-center transition-colors shrink-0"
-                                  title="Görüntüle / Yazdır / Word İndir"
-                                >
-                                  <Eye className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={isBusy}
-                                  onClick={() => handleOpenPetition(rec, "useAsTemplate")}
-                                  className="h-7.5 px-2 rounded-lg text-[11px] font-extrabold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
-                                  title="Bu dilekçeyi şablon olarak kullanıp yeni dilekçe oluştur"
-                                >
-                                  <CopyPlus className="w-3 h-3 shrink-0" />
-                                  <span>Şablon</span>
-                                </button>
-                                {isSuperAdmin && (
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => handleSetAsDefaultTemplate(rec)}
-                                    aria-label="Varsayılan şablon yap"
-                                    className="w-7.5 h-7.5 rounded-lg text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors inline-flex items-center justify-center shrink-0"
-                                    title="Bu dilekçeyi tüm özellikleri ile varsayılan şablon yap"
-                                  >
-                                    <Sparkles className="w-3.5 h-3.5" />
-                                  </button>
+                            <td className="py-2.5 px-3 align-middle max-w-[240px]">
+                              {cd.hasDebt || cd.debtAmount > 0 ? (
+                                <div>
+                                  <div className="text-xs font-extrabold text-purple-900 tabular-nums">
+                                    Borç: {formatCurrencyTR(cd.debtAmount)} ₺
+                                  </div>
+                                  {cd.debtDescription && (
+                                    <div className="text-[11px] text-slate-600 truncate">
+                                      {cd.debtDescription}
+                                    </div>
+                                  )}
+                                </div>
+                              ) : (
+                                <div className="text-xs text-slate-400 font-medium">Borç Yok</div>
+                              )}
+                              {cd.householdNotes && (
+                                <div className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200/80 rounded-lg px-2 py-0.5 mt-1 truncate">
+                                  {highlightMatch(cd.householdNotes, debouncedSearch)}
+                                </div>
+                              )}
+                              {hasAccess && (
+                                <div className="mt-1 inline-flex items-center gap-0.5 text-[10px] font-extrabold text-amber-800 group-hover:underline">
+                                  <span>{isExpanded ? "Detayı Gizle" : "Detayı Göster"}</span>
+                                  {isExpanded ? (
+                                    <ChevronUp className="w-3 h-3" />
+                                  ) : (
+                                    <ChevronDown className="w-3 h-3" />
+                                  )}
+                                </div>
+                              )}
+                            </td>
+
+                            <td className="py-2.5 px-3 align-middle">
+                              <div className="text-xs font-semibold text-slate-700 truncate">
+                                {formatStaffDisplayName(
+                                  rec.createdBy?.name,
+                                  undefined,
+                                  rec.createdBy?.email,
+                                  "-"
                                 )}
-                                {canEdit && (
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => handleOpenPetition(rec, "edit")}
-                                    aria-label="Dilekçeyi düzenle"
-                                    className="w-7.5 h-7.5 rounded-lg text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 transition-colors inline-flex items-center justify-center shrink-0"
-                                    title="Düzenle"
-                                  >
-                                    <Edit3 className="w-3.5 h-3.5" />
-                                  </button>
-                                )}
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeletePetition(rec)}
-                                  aria-label="Dilekçeyi sil"
-                                  className="w-7.5 h-7.5 rounded-lg text-red-600 bg-red-50 hover:bg-red-100 border border-red-200/80 transition-colors inline-flex items-center justify-center shrink-0"
-                                  title="Sil"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
                               </div>
-                            ) : (
-                              <span
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-400 text-[11px] font-semibold select-none"
-                                title="Diğer personellerin aldığı dilekçeleri görüntüleyemez ve müdahale edemezsiniz"
-                              >
-                                <Lock className="w-3 h-3" />
-                                <span>Başka Personel</span>
-                              </span>
-                            )}
-                          </td>
-                        </tr>
+                              <div className="text-[11px] font-mono text-slate-500 mt-0.5 tabular-nums">
+                                {formatDateDotTR(rec.createdAt)}
+                              </div>
+                            </td>
+
+                            <td
+                              className="py-2.5 px-3 align-middle text-right"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {hasAccess ? (
+                                <div className="inline-flex items-center justify-end gap-1">
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => handleOpenPetition(rec, "preview")}
+                                    aria-label="Dilekçeyi görüntüle ve yazdır"
+                                    className="w-7.5 h-7.5 rounded-lg bg-slate-100 hover:bg-blue-600 text-slate-700 hover:text-white inline-flex items-center justify-center transition-colors shrink-0"
+                                    title="Dilekçe Metnini Görüntüle / Yazdır / Word İndir"
+                                  >
+                                    <Eye className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => handleOpenPetition(rec, "useAsTemplate")}
+                                    className="h-7.5 px-2 rounded-lg text-[11px] font-extrabold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+                                    title="Bu dilekçeyi şablon olarak kullanıp yeni dilekçe oluştur"
+                                  >
+                                    <CopyPlus className="w-3 h-3 shrink-0" />
+                                    <span>Şablon</span>
+                                  </button>
+                                  {isSuperAdmin && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => handleSetAsDefaultTemplate(rec)}
+                                      aria-label="Varsayılan şablon yap"
+                                      className="w-7.5 h-7.5 rounded-lg text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors inline-flex items-center justify-center shrink-0"
+                                      title="Bu dilekçeyi tüm özellikleri ile varsayılan şablon yap"
+                                    >
+                                      <Sparkles className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                  {canEdit && (
+                                    <button
+                                      type="button"
+                                      disabled={isBusy}
+                                      onClick={() => handleOpenPetition(rec, "edit")}
+                                      aria-label="Dilekçeyi düzenle"
+                                      className="w-7.5 h-7.5 rounded-lg text-blue-700 bg-blue-50 hover:bg-blue-100 border border-blue-200/80 transition-colors inline-flex items-center justify-center shrink-0"
+                                      title="Düzenle"
+                                    >
+                                      <Edit3 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => handleDeletePetition(rec)}
+                                    aria-label="Dilekçeyi sil"
+                                    className="w-7.5 h-7.5 rounded-lg text-red-600 bg-red-50 hover:bg-red-100 border border-red-200/80 transition-colors inline-flex items-center justify-center shrink-0"
+                                    title="Sil"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <span
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-400 text-[11px] font-semibold select-none"
+                                  title="Diğer personellerin aldığı dilekçeleri görüntüleyemez ve müdahale edemezsiniz"
+                                >
+                                  <Lock className="w-3 h-3" />
+                                  <span>Başka Personel</span>
+                                </span>
+                              )}
+                            </td>
+                          </tr>
+
+                          {isExpanded && hasAccess && (
+                            <tr className="bg-gradient-to-b from-amber-50/75 via-amber-50/30 to-slate-50/60 border-b-2 border-amber-300/80">
+                              <td colSpan={8} className="p-4 sm:p-5">
+                                <div className="rounded-2xl border border-amber-200/90 bg-white shadow-xs overflow-hidden">
+                                  {/* Detay Başlık Şeridi */}
+                                  <div className="px-4 py-2.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2">
+                                    <div className="flex items-center gap-2 min-w-0">
+                                      <span className="px-2 py-0.5 rounded-md bg-amber-500 text-slate-950 text-[11px] font-black tabular-nums">
+                                        #{rowNumber}
+                                      </span>
+                                      <span className="font-extrabold text-xs sm:text-sm uppercase truncate">
+                                        {rec.citizenName}
+                                      </span>
+                                      <span className="text-xs font-mono text-slate-300 tabular-nums">
+                                        (T.C.: {rec.tcNo})
+                                      </span>
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => handleOpenPetition(rec, "preview")}
+                                        className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[11px] font-extrabold inline-flex items-center gap-1 transition-colors"
+                                      >
+                                        <Eye className="w-3.5 h-3.5" />
+                                        <span>Dilekçe Metnini Görüntüle / Yazdır</span>
+                                      </button>
+                                      {canEdit && (
+                                        <button
+                                          type="button"
+                                          disabled={isBusy}
+                                          onClick={() => handleOpenPetition(rec, "edit")}
+                                          className="px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-white text-[11px] font-extrabold inline-flex items-center gap-1 transition-colors"
+                                        >
+                                          <Edit3 className="w-3.5 h-3.5" />
+                                          <span>Kaydı Düzenle</span>
+                                        </button>
+                                      )}
+                                      <button
+                                        type="button"
+                                        onClick={() => toggleCoalRowExpand(rec._id)}
+                                        className="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
+                                      >
+                                        <ChevronUp className="w-3.5 h-3.5" />
+                                        <span>Kapat</span>
+                                      </button>
+                                    </div>
+                                  </div>
+
+                                  <div className="p-4 space-y-3.5">
+                                    {/* Geniş Hane Bilgileri ve Özel Durum Kutusu */}
+                                    <div className="rounded-xl border-l-4 border-l-amber-500 border border-amber-200/90 bg-amber-50/45 p-3.5">
+                                      <div className="flex items-center justify-between gap-2 mb-1.5">
+                                        <span className="text-[11px] font-black uppercase tracking-wider text-amber-950 flex items-center gap-1.5">
+                                          <FileText className="w-3.5 h-3.5 text-amber-700" />
+                                          Hane Bilgileri & Özel Durum Açıklaması
+                                        </span>
+                                        {rec.subject && (
+                                          <span className="text-[11px] font-bold text-slate-500 uppercase">
+                                            Konu: {rec.subject}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="text-xs sm:text-sm font-medium text-slate-900 whitespace-pre-wrap break-words leading-relaxed">
+                                        {cd.householdNotes ? (
+                                          highlightMatch(cd.householdNotes, debouncedSearch)
+                                        ) : (
+                                          <span className="text-slate-400 italic">
+                                            Bu başvuru için ek hane bilgisi / özel durum açıklaması girilmemiştir.
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      {cd.extractedFields && cd.extractedFields.length > 0 && (
+                                        <div className="mt-3 pt-2.5 border-t border-amber-200/70 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                                          {cd.extractedFields.map((ef) => (
+                                            <div
+                                              key={ef.key}
+                                              className="px-2.5 py-1.5 rounded-lg bg-white border border-amber-200/80 text-xs"
+                                            >
+                                              <span className="font-bold text-slate-500">{ef.label}: </span>
+                                              <span className="font-bold text-slate-900">{ef.value || "-"}</span>
+                                            </div>
+                                          ))}
+                                        </div>
+                                      )}
+                                    </div>
+
+                                    {/* 4 Sütunlu Yapılandırılmış Hane Detay Kartları */}
+                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                                      <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1">
+                                        <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                                          <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                                          İletişim & Açık Adres
+                                        </div>
+                                        <div className="font-bold text-slate-900 break-words">
+                                          {fullAddressText}
+                                        </div>
+                                        <div className="text-slate-600 font-mono font-semibold tabular-nums pt-0.5">
+                                          Tel: {cd.phone || "Belirtilmemiş"}
+                                        </div>
+                                      </div>
+
+                                      <div
+                                        className={`p-3 rounded-xl border space-y-1 tabular-nums ${
+                                          isBelowLimit
+                                            ? "border-emerald-300 bg-emerald-50/60 text-emerald-950"
+                                            : "border-red-300 bg-red-50/60 text-red-950"
+                                        }`}
+                                      >
+                                        <div className="text-[10px] font-extrabold uppercase tracking-wider opacity-80 flex items-center gap-1">
+                                          <Wallet className="w-3.5 h-3.5" />
+                                          Gelir & Muhtaçlık Hesabı
+                                        </div>
+                                        <div className="font-black text-sm">
+                                          {formatCurrencyTR(cd.perCapitaIncome)} ₺ / Kişi
+                                        </div>
+                                        <div className="text-[11px] font-semibold">
+                                          Toplam Gelir: {formatCurrencyTR(cd.totalHouseholdIncome)} ₺ ÷{" "}
+                                          {cd.householdSize} Kişi
+                                        </div>
+                                        <div className="text-[10px] font-extrabold uppercase">
+                                          Sınır ({formatCurrencyTR(povertyThreshold)} ₺):{" "}
+                                          {isBelowLimit ? "SINIR ALTINDA (UYGUN)" : "SINIR ÜSTÜNDE"}
+                                        </div>
+                                      </div>
+
+                                      <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1 tabular-nums">
+                                        <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                                          <Home className="w-3.5 h-3.5 text-slate-400" />
+                                          Konut & Kira Bilgisi
+                                        </div>
+                                        <div className="font-extrabold text-slate-900">
+                                          {cd.isRenter
+                                            ? "Kiracı"
+                                            : cd.housingStatus || "Ev Sahibi"}
+                                        </div>
+                                        <div className="text-slate-600 font-semibold">
+                                          Aylık Kira:{" "}
+                                          {cd.isRenter
+                                            ? `${formatCurrencyTR(cd.rentAmount)} ₺`
+                                            : "0 ₺"}
+                                        </div>
+                                      </div>
+
+                                      <div className="p-3 rounded-xl border border-slate-200 bg-slate-50/70 space-y-1 tabular-nums">
+                                        <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                                          <CreditCard className="w-3.5 h-3.5 text-slate-400" />
+                                          Borç Durumu & Kayıt
+                                        </div>
+                                        <div className="font-extrabold text-purple-950">
+                                          {cd.hasDebt || cd.debtAmount > 0
+                                            ? `${formatCurrencyTR(cd.debtAmount)} ₺ Borç`
+                                            : "Beyan Edilen Borç Yok"}
+                                        </div>
+                                        {cd.debtDescription && (
+                                          <div className="text-[11px] font-semibold text-slate-700 break-words">
+                                            Açıklama: {cd.debtDescription}
+                                          </div>
+                                        )}
+                                        <div className="text-[11px] text-slate-500 pt-0.5">
+                                          Personel:{" "}
+                                          {formatStaffDisplayName(
+                                            rec.createdBy?.name,
+                                            undefined,
+                                            rec.createdBy?.email,
+                                            "-"
+                                          )}{" "}
+                                          • {formatDateDotTR(rec.createdAt)}
+                                        </div>
+                                      </div>
+                                    </div>
+                                  </div>
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </Fragment>
                       );
                     })
                   )}
