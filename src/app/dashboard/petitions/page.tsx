@@ -86,6 +86,7 @@ export interface CoalExtractedField {
 }
 
 export interface CoalPetitionData {
+  householdNo?: string;
   householdSize: number;
   totalHouseholdIncome: number;
   perCapitaIncome: number;
@@ -104,6 +105,7 @@ export interface CoalPetitionData {
 }
 
 interface CoalFormState {
+  householdNo: string;
   householdSize: string;
   totalHouseholdIncome: string;
   housingStatus: "Ev Sahibi" | "Kiracı" | "Akraba Yanı / Kira Ödemiyor";
@@ -118,6 +120,7 @@ interface CoalFormState {
 }
 
 const DEFAULT_COAL_FORM: CoalFormState = {
+  householdNo: "",
   householdSize: "1",
   totalHouseholdIncome: "0",
   housingStatus: "Ev Sahibi",
@@ -177,6 +180,25 @@ function formatDateDotTR(dateInput: Date | string | undefined | null): string {
     2,
     "0"
   )}.${valid.getFullYear()}`;
+}
+
+/**
+ * Hane numarasını boşluklardan, '#' işaretinden ve tamamen rakamsa baştaki sıfırlardan
+ * arındırarak tekil karşılaştırma ve kayıt için standartlaştırır.
+ */
+function normalizeHouseholdNoClient(raw: string | undefined | null): string {
+  if (!raw) return "";
+  const cleaned = String(raw)
+    .replace(/[\r\n\t]+/g, "")
+    .replace(/^#+/, "")
+    .replace(/\s+/g, "")
+    .toLocaleUpperCase("tr-TR")
+    .slice(0, 32);
+  if (!cleaned) return "";
+  if (/^\d+$/.test(cleaned)) {
+    return cleaned.replace(/^0+(?=\d)/, "");
+  }
+  return cleaned;
 }
 
 /**
@@ -395,6 +417,13 @@ export default function PetitionsPage() {
   const [tcNo, setTcNo] = useState("");
   const [subject, setSubject] = useState("");
   const [coalForm, setCoalForm] = useState<CoalFormState>(DEFAULT_COAL_FORM);
+  const [savedHouseholdNo, setSavedHouseholdNo] = useState<string>("");
+  const [householdNoCheck, setHouseholdNoCheck] = useState<{
+    status: "idle" | "checking" | "available" | "duplicate";
+    checkedNo: string;
+    dateStr?: string;
+    staffName?: string;
+  }>({ status: "idle", checkedNo: "" });
   const [editorInitialHtml, setEditorInitialHtml] = useState("");
   const [editorStaffInfo, setEditorStaffInfo] = useState<{ name: string; title: string }>({
     name: "",
@@ -410,6 +439,52 @@ export default function PetitionsPage() {
   const toggleCoalRowExpand = useCallback((id: string) => {
     setExpandedCoalIds((prev) => ({ ...prev, [id]: !prev[id] }));
   }, []);
+
+  // Kömür dilekçesi Hane No canlı mükerrer kontrolü
+  useEffect(() => {
+    if (!editorMode || editorType !== "komur") {
+      setHouseholdNoCheck({ status: "idle", checkedNo: "" });
+      return;
+    }
+    const cleanNo = normalizeHouseholdNoClient(coalForm.householdNo);
+    if (!cleanNo) {
+      setHouseholdNoCheck({ status: "idle", checkedNo: "" });
+      return;
+    }
+    setHouseholdNoCheck((prev) => ({ ...prev, status: "checking", checkedNo: cleanNo }));
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ checkHouseholdNo: cleanNo });
+        if (editingId) params.set("excludeId", editingId);
+        const res = await fetch(`/api/petitions?${params.toString()}`, {
+          signal: controller.signal,
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (data.available) {
+          setHouseholdNoCheck({
+            status: "available",
+            checkedNo: cleanNo,
+          });
+        } else {
+          setHouseholdNoCheck({
+            status: "duplicate",
+            checkedNo: cleanNo,
+            dateStr: data.duplicate?.dateStr || "",
+            staffName: data.duplicate?.staffName || "",
+          });
+        }
+      } catch (err: any) {
+        if (err?.name === "AbortError") return;
+      }
+    }, 260);
+
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [editorMode, editorType, coalForm.householdNo, editingId]);
 
   const handleExcelGridKeyDown = useCallback((e: React.KeyboardEvent<HTMLElement>) => {
     if (e.key !== "Enter") return;
@@ -1219,6 +1294,7 @@ export default function PetitionsPage() {
         ? "Akraba Yanı / Kira Ödemiyor"
         : "Ev Sahibi";
     return {
+      householdNo: normalizeHouseholdNoClient(cd.householdNo),
       householdSize: String(Math.max(1, cd.householdSize || 1)),
       totalHouseholdIncome: String(cd.totalHouseholdIncome ?? 0),
       housingStatus,
@@ -1242,9 +1318,15 @@ export default function PetitionsPage() {
     return String(rec.createdBy?._id || "") === String(userId || "");
   };
 
-  const isPetitionEditable = (rec: Pick<PetitionRecord, "createdAt" | "createdBy">) => {
+  const isPetitionEditable = (
+    rec: Pick<PetitionRecord, "createdAt" | "createdBy" | "petitionType" | "coalData">
+  ) => {
     if (!canAccessPetitionRecord(rec)) return false;
     if (isAdminOrManager) return true;
+    // Daha önce Hane No girilmeden alınmış eski kömür dilekçelerinde Hane No eklenebilmesi için düzenlemeye izin ver
+    if (rec.petitionType === "komur" && !normalizeHouseholdNoClient(rec.coalData?.householdNo)) {
+      return true;
+    }
     const ONE_DAY_MS = 24 * 60 * 60 * 1000;
     return Date.now() - new Date(rec.createdAt).getTime() < ONE_DAY_MS;
   };
@@ -1273,6 +1355,8 @@ export default function PetitionsPage() {
     setTcNo("");
     setSubject(type === "komur" ? "KÖMÜR YARDIMI" : "");
     setCoalForm(DEFAULT_COAL_FORM);
+    setSavedHouseholdNo("");
+    setHouseholdNoCheck({ status: "idle", checkedNo: "" });
     const currentStaffName = formatStaffDisplayName(
       session?.user?.name,
       userRole,
@@ -1335,7 +1419,10 @@ export default function PetitionsPage() {
         setCitizenName((full.citizenName || "").toLocaleUpperCase("tr-TR"));
         setTcNo(String(full.tcNo || "").replace(/\D/g, "").slice(0, 11));
         setSubject((full.subject || "").toLocaleUpperCase("tr-TR"));
-        setCoalForm(coalDataToFormState(full.coalData));
+        const loadedForm = coalDataToFormState(full.coalData);
+        setCoalForm(loadedForm);
+        setSavedHouseholdNo(loadedForm.householdNo);
+        setHouseholdNoCheck({ status: "idle", checkedNo: "" });
         const resolvedEditName = formatStaffDisplayName(
           full.createdBy?.name || session?.user?.name,
           full.createdBy ? undefined : userRole,
@@ -1357,6 +1444,15 @@ export default function PetitionsPage() {
           )
         );
         setEditorMode(true);
+        if (full.petitionType === "komur" && !loadedForm.householdNo) {
+          toast("Bu dilekçede Hane No kayıtlı değil. Kaydetmek için Hane No girişi zorunludur.", {
+            icon: "⚠️",
+          });
+          setTimeout(() => {
+            setActiveExcelCell("C1");
+            document.getElementById("excel-cell-c1")?.focus();
+          }, 120);
+        }
       } else if (action === "useAsTemplate") {
         const now = new Date();
         setPreviewPetition(null);
@@ -1371,6 +1467,8 @@ export default function PetitionsPage() {
           )
         );
         setCoalForm(DEFAULT_COAL_FORM);
+        setSavedHouseholdNo("");
+        setHouseholdNoCheck({ status: "idle", checkedNo: "" });
         const resolvedTplName = formatStaffDisplayName(
           session?.user?.name,
           userRole,
@@ -1796,6 +1894,7 @@ export default function PetitionsPage() {
     const extractedFields: CoalExtractedField[] = [];
     const extraValues: Record<string, string> = {};
 
+    const householdNo = normalizeHouseholdNoClient(coalForm.householdNo);
     let householdSize = Math.max(
       1,
       parseInt(String(coalForm.householdSize || "1").replace(/\D/g, ""), 10) || 1
@@ -1893,6 +1992,7 @@ export default function PetitionsPage() {
     const perCapitaIncome = Number((totalHouseholdIncome / Math.max(1, householdSize)).toFixed(2));
 
     return {
+      householdNo,
       householdSize,
       totalHouseholdIncome,
       perCapitaIncome,
@@ -1923,6 +2023,40 @@ export default function PetitionsPage() {
         "Lütfen dilekçe sahibinin Adı Soyadı ve 11 haneli T.C. Kimlik No bilgilerini eksiksiz girin."
       );
       return;
+    }
+
+    const cleanHouseholdNo =
+      editorType === "komur" ? normalizeHouseholdNoClient(coalForm.householdNo) : "";
+
+    if (editorType === "komur") {
+      if (!cleanHouseholdNo) {
+        setActiveExcelCell("C1");
+        document.getElementById("excel-cell-c1")?.focus();
+        toast.error(
+          editingId && !savedHouseholdNo
+            ? "Bu eski kömür dilekçesinde Hane No kayıtlı değildir! Değişiklikleri kaydedebilmek için C1 hücresindeki Hane No alanını doldurmanız zorunludur."
+            : "Kömür yardımı dilekçesinde Hane No girişi zorunludur! Lütfen C1 hücresine Hane No girin."
+        );
+        return;
+      }
+
+      if (
+        householdNoCheck.status === "duplicate" &&
+        householdNoCheck.checkedNo === cleanHouseholdNo
+      ) {
+        setActiveExcelCell("C1");
+        document.getElementById("excel-cell-c1")?.focus();
+        toast.error(
+          `Bu Hane No (#${cleanHouseholdNo}) sistemde zaten kayıtlıdır${
+            householdNoCheck.dateStr
+              ? ` (${householdNoCheck.dateStr}${
+                  householdNoCheck.staffName ? ` • ${householdNoCheck.staffName}` : ""
+                })`
+              : ""
+          }. Mükerrer başvuru kaydedilemez!`
+        );
+        return;
+      }
     }
 
     // Kayıt öncesi canlı alanları ve 3 satır yüksekliği son kez senkronize et
@@ -1962,12 +2096,20 @@ export default function PetitionsPage() {
       toast.dismiss();
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 2500);
+      if (editorType === "komur" && cleanHouseholdNo) {
+        setSavedHouseholdNo(cleanHouseholdNo);
+        setCoalForm((prev) => ({ ...prev, householdNo: cleanHouseholdNo }));
+      }
       if (data?.petition?._id && !editingId) {
         setEditingId(data.petition._id);
       }
       void fetchPetitions();
     } catch (err: any) {
       toast.error(err.message || "Kaydetme hatası");
+      if (editorType === "komur" && /hane\s*no/i.test(String(err.message || ""))) {
+        setActiveExcelCell("C1");
+        document.getElementById("excel-cell-c1")?.focus();
+      }
     } finally {
       setSaving(false);
     }
@@ -2110,6 +2252,7 @@ export default function PetitionsPage() {
         [],
         [
           "SIRA NO",
+          "HANE NO",
           "ADI SOYADI",
           "T.C. KİMLİK NO",
           "TELEFON NO",
@@ -2142,6 +2285,7 @@ export default function PetitionsPage() {
 
         rows.push([
           idx + 1,
+          cd?.householdNo || "-",
           (rec.citizenName || "").toLocaleUpperCase("tr-TR"),
           rec.tcNo || "",
           formatTurkishPhone(cd?.phone) || "-",
@@ -2164,6 +2308,7 @@ export default function PetitionsPage() {
       const ws = XLSX.utils.aoa_to_sheet(rows);
       ws["!cols"] = [
         { wch: 9 },
+        { wch: 14 },
         { wch: 26 },
         { wch: 15 },
         { wch: 15 },
@@ -2428,18 +2573,28 @@ export default function PetitionsPage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {!editingId && (
+              {(!editingId || (editorType === "komur" && !savedHouseholdNo)) && (
                 <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 text-[11px] font-semibold">
-                  Yazdırma ve Word indirme kayıt sonrası aktif olur
+                  {!editingId
+                    ? "Yazdırma ve Word indirme kayıt sonrası aktif olur"
+                    : "Yazdırma için önce zorunlu Hane No bilgisini kaydedin"}
                 </span>
               )}
               <button
                 type="button"
                 onClick={handlePrintCurrent}
-                disabled={!editingId}
-                title={!editingId ? "Önce dilekçeyi sisteme kaydedin" : "Yazdır / PDF"}
+                disabled={!editingId || (editorType === "komur" && !savedHouseholdNo)}
+                title={
+                  !editingId
+                    ? "Önce dilekçeyi sisteme kaydedin"
+                    : editorType === "komur" && !savedHouseholdNo
+                      ? "Önce zorunlu Hane No bilgisini girip dilekçeyi kaydedin"
+                      : "Yazdır / PDF"
+                }
                 className={`px-4 py-2.5 rounded-xl bg-slate-800 text-white text-xs sm:text-sm font-bold flex items-center gap-2 transition-all shadow-sm ${
-                  !editingId ? "opacity-45 cursor-not-allowed" : "hover:bg-slate-900"
+                  !editingId || (editorType === "komur" && !savedHouseholdNo)
+                    ? "opacity-45 cursor-not-allowed"
+                    : "hover:bg-slate-900"
                 }`}
               >
                 <Printer className="w-4 h-4" />
@@ -2448,10 +2603,18 @@ export default function PetitionsPage() {
               <button
                 type="button"
                 onClick={handleDownloadEditorDocx}
-                disabled={!editingId}
-                title={!editingId ? "Önce dilekçeyi sisteme kaydedin" : "Word (.docx) İndir"}
+                disabled={!editingId || (editorType === "komur" && !savedHouseholdNo)}
+                title={
+                  !editingId
+                    ? "Önce dilekçeyi sisteme kaydedin"
+                    : editorType === "komur" && !savedHouseholdNo
+                      ? "Önce zorunlu Hane No bilgisini girip dilekçeyi kaydedin"
+                      : "Word (.docx) İndir"
+                }
                 className={`px-4 py-2.5 rounded-xl bg-indigo-600 text-white text-xs sm:text-sm font-bold flex items-center gap-2 transition-all shadow-sm ${
-                  !editingId ? "opacity-45 cursor-not-allowed" : "hover:bg-indigo-700"
+                  !editingId || (editorType === "komur" && !savedHouseholdNo)
+                    ? "opacity-45 cursor-not-allowed"
+                    : "hover:bg-indigo-700"
                 }`}
               >
                 <Download className="w-4 h-4" />
@@ -2638,6 +2801,35 @@ export default function PetitionsPage() {
                 </div>
               </div>
 
+              {/* Eski Dilekçelerde Eksik Hane No Zorunluluk Uyarısı */}
+              {editingId && !savedHouseholdNo && (
+                <div className="px-3.5 py-2.5 bg-amber-50 border-b border-amber-300 text-amber-950 flex items-start sm:items-center gap-2.5 text-xs">
+                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+                  <div className="font-semibold">
+                    <span className="font-extrabold">Zorunlu Alan Uyarısı:</span> Bu dilekçe daha önce{" "}
+                    <strong>Hane No</strong> girilmeden kaydedilmiştir. Düzenlemeyi kaydedebilmek için{" "}
+                    <strong>C1</strong> hücresindeki <strong>Hane No</strong> alanını doldurmanız zorunludur (dilekçe çıktısında görünmez).
+                  </div>
+                </div>
+              )}
+
+              {/* Canlı Mükerrer Hane No Engelleme Uyarısı */}
+              {householdNoCheck.status === "duplicate" && (
+                <div className="px-3.5 py-2.5 bg-red-50 border-b border-red-300 text-red-950 flex items-start sm:items-center gap-2.5 text-xs">
+                  <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5 sm:mt-0" />
+                  <div className="font-semibold">
+                    <span className="font-extrabold">Mükerrer Başvuru Engeli:</span>{" "}
+                    <strong>#{householdNoCheck.checkedNo}</strong> Hane Numarası sistemde zaten kayıtlıdır
+                    {householdNoCheck.dateStr
+                      ? ` (Kayıt Tarihi: ${householdNoCheck.dateStr}${
+                          householdNoCheck.staffName ? ` • Personel: ${householdNoCheck.staffName}` : ""
+                        })`
+                      : ""}
+                    . Aynı Hane No ile ikinci kez kömür yardımı dilekçesi kaydedilemez!
+                  </div>
+                </div>
+              )}
+
               {/* 3. Masaüstü Sütun Harf Başlıkları (A | B | C | D) */}
               <div
                 aria-hidden="true"
@@ -2714,25 +2906,106 @@ export default function PetitionsPage() {
                   />
                 </div>
 
-                {/* C1: Telefon Numarası */}
-                <div className="bg-white focus-within:bg-emerald-50/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41] transition-colors border-b sm:border-b-0 sm:border-r border-slate-300">
+                {/* C1: Hane No (Zorunlu • Tekil • Dilekçe Çıktısında Görünmez) */}
+                <div
+                  className={`transition-colors border-b sm:border-b-0 sm:border-r border-slate-300 ${
+                    householdNoCheck.status === "duplicate"
+                      ? "bg-red-50/80 ring-2 ring-inset ring-red-600"
+                      : editingId && !savedHouseholdNo && !coalForm.householdNo.trim()
+                        ? "bg-amber-50/70 focus-within:bg-amber-50 focus-within:ring-2 focus-within:ring-inset focus-within:ring-amber-600"
+                        : "bg-white focus-within:bg-emerald-50/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41]"
+                  }`}
+                >
                   <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
                     <label
                       htmlFor="excel-cell-c1"
+                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer flex items-center gap-1 flex-wrap"
+                    >
+                      <span>
+                        Hane No <span className="text-red-600">*</span>
+                      </span>
+                      <span
+                        className="px-1.5 py-0.2 rounded bg-slate-200/80 text-[9px] font-bold text-slate-600 normal-case tracking-normal"
+                        title="Bu alan yalnızca mükerrer başvuru kontrolü içindir; yazdırılan veya indirilen dilekçe üzerinde kesinlikle görünmez."
+                      >
+                        Dilekçede Görünmez
+                      </span>
+                    </label>
+                    <span className="font-mono text-[10px] font-bold text-slate-400 shrink-0">C1</span>
+                  </div>
+                  <div className="flex items-center gap-1.5 px-2.5 py-2">
+                    <input
+                      id="excel-cell-c1"
+                      data-excel-nav="true"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      value={coalForm.householdNo}
+                      onFocus={() => setActiveExcelCell("C1")}
+                      onBlur={() => {
+                        const normalized = normalizeHouseholdNoClient(coalForm.householdNo);
+                        if (normalized !== coalForm.householdNo) {
+                          setCoalForm((prev) => ({ ...prev, householdNo: normalized }));
+                        }
+                      }}
+                      onChange={(e) => {
+                        const cleaned = e.target.value
+                          .replace(/[\r\n\t\s#]+/g, "")
+                          .toLocaleUpperCase("tr-TR")
+                          .slice(0, 32);
+                        setCoalForm((prev) => ({ ...prev, householdNo: cleaned }));
+                      }}
+                      placeholder="ÖRN: 14520 (Zorunlu)"
+                      className={`w-full bg-transparent text-sm font-mono font-extrabold tabular-nums placeholder:font-sans placeholder:text-slate-300 placeholder:font-normal focus:outline-none ${
+                        householdNoCheck.status === "duplicate"
+                          ? "text-red-700"
+                          : "text-slate-900"
+                      }`}
+                    />
+                    {householdNoCheck.status === "checking" && (
+                      <span
+                        className="w-3.5 h-3.5 border-2 border-emerald-600 border-t-transparent rounded-full animate-spin shrink-0"
+                        title="Hane No kontrol ediliyor..."
+                      />
+                    )}
+                    {householdNoCheck.status === "available" && (
+                      <span
+                        className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 text-[9.5px] font-extrabold whitespace-nowrap shrink-0"
+                        title="Bu Hane No ile daha önce kayıt açılmamış (Uygun)"
+                      >
+                        ✓ Tekil
+                      </span>
+                    )}
+                    {householdNoCheck.status === "duplicate" && (
+                      <span
+                        className="px-1.5 py-0.5 rounded bg-red-600 text-white text-[9.5px] font-extrabold whitespace-nowrap shrink-0"
+                        title="Bu Hane No sistemde zaten kayıtlı!"
+                      >
+                        ✕ Mükerrer
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* D1: Telefon Numarası */}
+                <div className="bg-white focus-within:bg-emerald-50/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41] transition-colors">
+                  <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
+                    <label
+                      htmlFor="excel-cell-d1"
                       className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer"
                     >
                       Telefon No
                     </label>
-                    <span className="font-mono text-[10px] font-bold text-slate-400">C1</span>
+                    <span className="font-mono text-[10px] font-bold text-slate-400">D1</span>
                   </div>
                   <input
-                    id="excel-cell-c1"
+                    id="excel-cell-d1"
                     data-excel-nav="true"
                     type="tel"
                     inputMode="tel"
                     autoComplete="off"
                     value={formatTurkishPhone(coalForm.phone)}
-                    onFocus={() => setActiveExcelCell("C1")}
+                    onFocus={() => setActiveExcelCell("D1")}
                     onPaste={(e) => {
                       const pasted = e.clipboardData?.getData("text");
                       if (!pasted) return;
@@ -2808,33 +3081,6 @@ export default function PetitionsPage() {
                     }}
                     placeholder="0 5XX XXX XX XX"
                     className="w-full px-2.5 py-2 bg-transparent text-sm font-mono font-bold text-slate-900 tabular-nums placeholder:font-sans placeholder:text-slate-300 placeholder:font-normal focus:outline-none"
-                  />
-                </div>
-
-                {/* D1: Dilekçe Konusu */}
-                <div className="bg-white focus-within:bg-emerald-50/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41] transition-colors">
-                  <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
-                    <label
-                      htmlFor="excel-cell-d1"
-                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer"
-                    >
-                      Dilekçe Konusu / Kısa Not
-                    </label>
-                    <span className="font-mono text-[10px] font-bold text-slate-400">D1</span>
-                  </div>
-                  <input
-                    id="excel-cell-d1"
-                    data-excel-nav="true"
-                    type="text"
-                    value={subject}
-                    onFocus={() => setActiveExcelCell("D1")}
-                    onChange={(e) => {
-                      const val = e.target.value.toLocaleUpperCase("tr-TR");
-                      setSubject(val);
-                      syncLiveFieldsToEditor(citizenName, tcNo, val, editorDateStr);
-                    }}
-                    placeholder="KÖMÜR YARDIMI"
-                    className="w-full px-2.5 py-2 bg-transparent text-sm font-bold text-slate-900 placeholder:text-slate-300 placeholder:font-normal focus:outline-none uppercase"
                   />
                 </div>
               </div>
@@ -3178,8 +3424,8 @@ export default function PetitionsPage() {
                   />
                 </div>
 
-                {/* B4:D4: Açık Adres */}
-                <div className="lg:col-span-3 bg-white focus-within:bg-emerald-50/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41] transition-colors">
+                {/* B4:C4: Açık Adres */}
+                <div className="lg:col-span-2 bg-white focus-within:bg-emerald-50/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41] transition-colors border-b sm:border-b-0 sm:border-r border-slate-300">
                   <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
                     <label
                       htmlFor="excel-cell-b4"
@@ -3187,7 +3433,7 @@ export default function PetitionsPage() {
                     >
                       Açık Adres (Cadde, Sokak, Bina / Kapı No, Daire)
                     </label>
-                    <span className="font-mono text-[10px] font-bold text-slate-400">B4:D4</span>
+                    <span className="font-mono text-[10px] font-bold text-slate-400">B4:C4</span>
                   </div>
                   <input
                     id="excel-cell-b4"
@@ -3203,6 +3449,33 @@ export default function PetitionsPage() {
                     }}
                     placeholder="CADDE, SOKAK, BİNA NO, DAİRE..."
                     className="w-full px-2.5 py-2 bg-transparent text-sm font-semibold text-slate-900 placeholder:text-slate-300 placeholder:font-normal focus:outline-none uppercase"
+                  />
+                </div>
+
+                {/* D4: Dilekçe Konusu */}
+                <div className="bg-white focus-within:bg-emerald-50/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41] transition-colors">
+                  <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
+                    <label
+                      htmlFor="excel-cell-d4"
+                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer"
+                    >
+                      Dilekçe Konusu / Kısa Not
+                    </label>
+                    <span className="font-mono text-[10px] font-bold text-slate-400">D4</span>
+                  </div>
+                  <input
+                    id="excel-cell-d4"
+                    data-excel-nav="true"
+                    type="text"
+                    value={subject}
+                    onFocus={() => setActiveExcelCell("D4")}
+                    onChange={(e) => {
+                      const val = e.target.value.toLocaleUpperCase("tr-TR");
+                      setSubject(val);
+                      syncLiveFieldsToEditor(citizenName, tcNo, val, editorDateStr);
+                    }}
+                    placeholder="KÖMÜR YARDIMI"
+                    className="w-full px-2.5 py-2 bg-transparent text-sm font-bold text-slate-900 placeholder:text-slate-300 placeholder:font-normal focus:outline-none uppercase"
                   />
                 </div>
               </div>
@@ -4806,8 +5079,17 @@ export default function PetitionsPage() {
                               <div className="font-bold text-slate-900 group-hover:text-amber-900 transition-colors uppercase">
                                 {highlightMatch(rec.citizenName, debouncedSearch)}
                               </div>
-                              <div className="font-mono text-xs font-semibold text-slate-500 mt-0.5 tabular-nums">
-                                TC: {highlightMatch(rec.tcNo, debouncedSearch)}
+                              <div className="font-mono text-xs font-semibold text-slate-500 mt-0.5 tabular-nums flex flex-wrap items-center gap-1.5">
+                                <span>TC: {highlightMatch(rec.tcNo, debouncedSearch)}</span>
+                                {cd.householdNo ? (
+                                  <span className="px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10.5px] font-extrabold">
+                                    Hane No: #{highlightMatch(cd.householdNo, debouncedSearch)}
+                                  </span>
+                                ) : (
+                                  <span className="px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                                    Hane No Girilmemiş
+                                  </span>
+                                )}
                               </div>
                               {(cd.neighborhood || cd.address || cd.phone) && (
                                 <div className="text-[11px] text-slate-600 mt-0.5 flex flex-wrap items-center gap-2">
@@ -5107,6 +5389,9 @@ export default function PetitionsPage() {
                                           {fullAddressText}
                                         </div>
                                         <div className="text-slate-600 font-mono font-semibold tabular-nums pt-0.5">
+                                          Hane No: {cd.householdNo ? `#${cd.householdNo}` : "Girilmemiş"}
+                                        </div>
+                                        <div className="text-slate-600 font-mono font-semibold tabular-nums">
                                           Tel: {formatTurkishPhone(cd.phone) || "Belirtilmemiş"}
                                         </div>
                                       </div>
@@ -5726,6 +6011,9 @@ export default function PetitionsPage() {
                       ? "Sınır Altında / Uygun"
                       : "Sınır Üstünde"}
                     )
+                  </span>
+                  <span className="px-2.5 py-1 rounded-xl font-mono font-extrabold bg-indigo-100 border border-indigo-300 text-indigo-950">
+                    Hane No: {previewPetition.coalData.householdNo ? `#${previewPetition.coalData.householdNo}` : "Girilmemiş"}
                   </span>
                   <span className="text-slate-700">
                     <strong>Hane Geliri:</strong>{" "}

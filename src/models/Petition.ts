@@ -8,6 +8,7 @@ export interface ICoalExtractedField {
 }
 
 export interface ICoalPetitionData {
+  householdNo?: string;
   householdSize: number;
   totalHouseholdIncome: number;
   perCapitaIncome: number;
@@ -30,6 +31,7 @@ export interface IPetition extends Document {
   citizenName: string;
   tcNo: string;
   subject?: string;
+  coalHouseholdKey?: string | null;
   coalData?: ICoalPetitionData | null;
   contentCompressed: Buffer;
   originalSize: number;
@@ -64,6 +66,10 @@ const PetitionSchema = new Schema<IPetition>(
       trim: true,
       default: "",
     },
+    // Mükerrer hane başvurularını veritabanı seviyesinde atomik olarak engelleyen deterministik HMAC anahtarı
+    coalHouseholdKey: {
+      type: String,
+    },
     // Kömür yardımı dilekçelerindeki tüm alanlar, gelir/kişi sayısı/kira/borç verileri
     coalData: {
       type: Schema.Types.Mixed,
@@ -94,6 +100,16 @@ const PetitionSchema = new Schema<IPetition>(
 PetitionSchema.index({ createdAt: -1 });
 PetitionSchema.index({ petitionType: 1, createdAt: -1 });
 PetitionSchema.index({ createdBy: 1, createdAt: -1 });
+PetitionSchema.index(
+  { coalHouseholdKey: 1 },
+  {
+    unique: true,
+    partialFilterExpression: {
+      petitionType: "komur",
+      coalHouseholdKey: { $type: "string" },
+    },
+  }
+);
 
 applyFieldEncryption(PetitionSchema, {
   stringFields: ["citizenName", "tcNo", "subject"],
@@ -104,9 +120,11 @@ applyFieldEncryption(PetitionSchema, {
 if (mongoose.models.Petition) {
   const existingTypePath = mongoose.models.Petition.schema.path("petitionType") as any;
   const existingCoalDataPath = mongoose.models.Petition.schema.path("coalData");
+  const existingHouseholdKeyPath = mongoose.models.Petition.schema.path("coalHouseholdKey");
   if (
     (existingTypePath?.enumValues && !existingTypePath.enumValues.includes("komur")) ||
-    !existingCoalDataPath
+    !existingCoalDataPath ||
+    !existingHouseholdKeyPath
   ) {
     delete mongoose.models.Petition;
   }

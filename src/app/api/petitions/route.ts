@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import crypto from "crypto";
+import mongoose from "mongoose";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/authOptions";
 import dbConnect from "@/lib/db";
@@ -7,9 +9,131 @@ import SystemSetting from "@/models/SystemSetting";
 import Log from "@/models/Log";
 import { normalizeTurkish, toTurkishRegexPattern } from "@/lib/turkish";
 import { isEncryptionEnabled, decryptJson } from "@/lib/encryption";
+import { formatStaffDisplayName } from "@/lib/staffIdentity";
 import { gzipSync } from "zlib";
 
 const DEFAULT_POVERTY_THRESHOLD = 7368;
+
+/**
+ * Hane numarasını boşluklardan, '#' işaretinden ve tamamen rakamsa baştaki sıfırlardan
+ * arındırarak tekil karşılaştırmaya hazır standart forma dönüştürür.
+ */
+export function normalizeHouseholdNo(raw: unknown): string {
+  if (raw === null || raw === undefined) return "";
+  const cleaned = String(raw)
+    .replace(/[\r\n\t]+/g, "")
+    .replace(/^#+/, "")
+    .replace(/\s+/g, "")
+    .toLocaleUpperCase("tr-TR")
+    .slice(0, 32);
+  if (!cleaned) return "";
+  if (/^\d+$/.test(cleaned)) {
+    return cleaned.replace(/^0+(?=\d)/, "");
+  }
+  return cleaned;
+}
+
+export function computeCoalHouseholdBlindKey(householdNo: string): string | undefined {
+  const canonical = normalizeHouseholdNo(householdNo);
+  if (!canonical) return undefined;
+  const secret =
+    (process.env.DATA_ENCRYPTION_KEY || process.env.ENCRYPTION_KEY || "").trim() ||
+    "vakif-coal-household-unique-v1";
+  const digest = crypto
+    .createHmac("sha256", secret)
+    .update(`komur:hane:${canonical}`)
+    .digest("hex");
+  return `hno:v1:${digest}`;
+}
+
+function formatShortDateTR(dateInput: any): string {
+  const d = dateInput ? new Date(dateInput) : new Date();
+  const valid = isNaN(d.getTime()) ? new Date() : d;
+  return `${String(valid.getDate()).padStart(2, "0")}.${String(valid.getMonth() + 1).padStart(
+    2,
+    "0"
+  )}.${valid.getFullYear()}`;
+}
+
+export async function findDuplicateCoalHousehold(
+  householdNo: string,
+  excludePetitionId?: string
+): Promise<{
+  _id: string;
+  householdNo: string;
+  createdAt: Date;
+  dateStr: string;
+  staffName: string;
+} | null> {
+  const canonical = normalizeHouseholdNo(householdNo);
+  if (!canonical) return null;
+  const blindKey = computeCoalHouseholdBlindKey(canonical);
+
+  const excludeFilter =
+    excludePetitionId && mongoose.Types.ObjectId.isValid(excludePetitionId)
+      ? { _id: { $ne: new mongoose.Types.ObjectId(excludePetitionId) } }
+      : {};
+
+  if (blindKey) {
+    const fastHit: any = await Petition.findOne({
+      petitionType: "komur",
+      coalHouseholdKey: blindKey,
+      ...excludeFilter,
+    })
+      .select("createdAt createdBy")
+      .populate("createdBy", "name email")
+      .lean();
+
+    if (fastHit) {
+      return {
+        _id: String(fastHit._id),
+        householdNo: canonical,
+        createdAt: fastHit.createdAt,
+        dateStr: formatShortDateTR(fastHit.createdAt),
+        staffName: formatStaffDisplayName(
+          fastHit.createdBy?.name,
+          undefined,
+          fastHit.createdBy?.email,
+          ""
+        ),
+      };
+    }
+  }
+
+  // Şifreli veya eski kayıtlarda da %100 kesinlik için coalData taraması + eksik indeks tamamlama
+  const candidates: any[] = await Petition.find({
+    petitionType: "komur",
+    ...excludeFilter,
+  })
+    .select("coalData coalHouseholdKey createdAt createdBy")
+    .populate("createdBy", "name email")
+    .lean();
+
+  for (const doc of candidates) {
+    const cd = sanitizeCoalData(doc.coalData);
+    if (cd.householdNo && cd.householdNo === canonical) {
+      if (blindKey && doc.coalHouseholdKey !== blindKey) {
+        void Petition.updateOne({ _id: doc._id }, { $set: { coalHouseholdKey: blindKey } }).catch(
+          () => {}
+        );
+      }
+      return {
+        _id: String(doc._id),
+        householdNo: canonical,
+        createdAt: doc.createdAt,
+        dateStr: formatShortDateTR(doc.createdAt),
+        staffName: formatStaffDisplayName(
+          doc.createdBy?.name,
+          undefined,
+          doc.createdBy?.email,
+          ""
+        ),
+      };
+    }
+  }
+
+  return null;
+}
 
 function normalizePhoneDigitsServer(raw: any): string {
   if (!raw) return "";
@@ -105,7 +229,10 @@ export function sanitizeCoalData(raw: any): ICoalPetitionData {
     }
   }
 
+  const householdNo = normalizeHouseholdNo(unwrapped.householdNo);
+
   return {
+    householdNo,
     householdSize,
     totalHouseholdIncome,
     perCapitaIncome,
@@ -137,9 +264,12 @@ function computePetitionRelevance(
   const name = normalizeTurkish(String(doc.citizenName || ""));
   const subj = normalizeTurkish(String(doc.subject || ""));
   const cd = doc.coalData ? getDocCoalData(doc) : null;
+  const normHouseholdNo = cd?.householdNo ? normalizeTurkish(cd.householdNo) : "";
   const extraText = cd
     ? normalizeTurkish(
         [
+          cd.householdNo,
+          cd.householdNo ? `#${cd.householdNo}` : "",
           cd.phone,
           cd.phone ? formatPhoneDigitsServer(cd.phone) : "",
           cd.address,
@@ -154,6 +284,8 @@ function computePetitionRelevance(
       )
     : "";
 
+  const cleanSearchNoHash = normSearch.replace(/^#+/, "");
+  if (normHouseholdNo && normHouseholdNo === cleanSearchNoHash) return 980;
   if (tc && tc === normSearch) return 1000;
   if (name === normSearch) return 900;
   if (name.startsWith(normSearch)) return 850;
@@ -269,6 +401,34 @@ export async function GET(req: Request) {
     await dbConnect();
 
     const { searchParams } = new URL(req.url);
+
+    // Kömür dilekçesi Hane No canlı tekillik (mükerrer başvuru) kontrolü
+    const checkHouseholdRaw = searchParams.get("checkHouseholdNo");
+    if (checkHouseholdRaw !== null) {
+      const normalized = normalizeHouseholdNo(checkHouseholdRaw);
+      if (!normalized) {
+        return NextResponse.json({
+          valid: false,
+          available: false,
+          normalized: "",
+          duplicate: null,
+        });
+      }
+      const excludeId = (searchParams.get("excludeId") || "").trim();
+      const dup = await findDuplicateCoalHousehold(normalized, excludeId || undefined);
+      return NextResponse.json({
+        valid: true,
+        normalized,
+        available: !dup,
+        duplicate: dup
+          ? {
+              dateStr: dup.dateStr,
+              staffName: dup.staffName,
+            }
+          : null,
+      });
+    }
+
     const search = (searchParams.get("search") || "").trim();
     const type = searchParams.get("type") || "all"; // "all" | "general" | "detayli" | "matbu" | "komur"
     const coalFilter = searchParams.get("coalFilter") || "all"; // "all" | "eligible" | "over" | "renter" | "debtor"
@@ -460,7 +620,10 @@ export async function GET(req: Request) {
           const cd = doc.coalData;
           const extraStr = cd
             ? [
+                cd.householdNo,
+                cd.householdNo ? `#${cd.householdNo}` : "",
                 cd.phone,
+                cd.phone ? formatPhoneDigitsServer(cd.phone) : "",
                 cd.address,
                 cd.neighborhood,
                 cd.housingStatus,
@@ -599,21 +762,62 @@ export async function POST(req: Request) {
       );
     }
 
+    if (petitionType === "komur" && !coalData?.householdNo) {
+      return NextResponse.json(
+        {
+          error:
+            "Kömür yardımı dilekçesinde Hane No girişi zorunludur! Lütfen geçerli bir Hane No girin.",
+          code: "MISSING_HOUSEHOLD_NO",
+        },
+        { status: 400 }
+      );
+    }
+
     await dbConnect();
+
+    let coalHouseholdKey: string | undefined = undefined;
+    if (petitionType === "komur" && coalData?.householdNo) {
+      const dup = await findDuplicateCoalHousehold(coalData.householdNo);
+      if (dup) {
+        return NextResponse.json(
+          {
+            error: `Bu Hane No (#${coalData.householdNo}) ile sistemde zaten kayıtlı bir kömür yardımı dilekçesi bulunmaktadır (${dup.dateStr}${dup.staffName ? ` • Personel: ${dup.staffName}` : ""}). Aynı Hane No tekrar kaydedilemez!`,
+            code: "DUPLICATE_HOUSEHOLD_NO",
+          },
+          { status: 409 }
+        );
+      }
+      coalHouseholdKey = computeCoalHouseholdBlindKey(coalData.householdNo);
+    }
 
     const rawBuffer = Buffer.from(htmlContent, "utf8");
     const contentCompressed = gzipSync(rawBuffer);
 
-    const created = await Petition.create({
-      petitionType,
-      citizenName,
-      tcNo,
-      subject,
-      coalData,
-      contentCompressed,
-      originalSize: rawBuffer.length,
-      createdBy: (session.user as any).id,
-    });
+    let created: any;
+    try {
+      created = await Petition.create({
+        petitionType,
+        citizenName,
+        tcNo,
+        subject,
+        ...(coalHouseholdKey ? { coalHouseholdKey } : {}),
+        coalData,
+        contentCompressed,
+        originalSize: rawBuffer.length,
+        createdBy: (session.user as any).id,
+      });
+    } catch (createErr: any) {
+      if (createErr?.code === 11000) {
+        return NextResponse.json(
+          {
+            error: `Bu Hane No (#${coalData?.householdNo || ""}) sistemde zaten kayıtlıdır. Aynı Hane No ile mükerrer kömür yardımı dilekçesi kaydedilemez!`,
+            code: "DUPLICATE_HOUSEHOLD_NO",
+          },
+          { status: 409 }
+        );
+      }
+      throw createErr;
+    }
 
     await Log.create({
       userId: (session.user as any).id,

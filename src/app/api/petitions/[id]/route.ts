@@ -4,7 +4,11 @@ import { authOptions } from "@/lib/authOptions";
 import dbConnect from "@/lib/db";
 import Petition from "@/models/Petition";
 import Log from "@/models/Log";
-import { sanitizeCoalData } from "@/app/api/petitions/route";
+import {
+  sanitizeCoalData,
+  computeCoalHouseholdBlindKey,
+  findDuplicateCoalHousehold,
+} from "@/app/api/petitions/route";
 import { gunzipSync, gzipSync } from "zlib";
 
 export async function GET(
@@ -109,9 +113,22 @@ export async function PUT(
       );
     }
 
+    if (petitionType === "komur" && !coalData?.householdNo) {
+      return NextResponse.json(
+        {
+          error:
+            "Kömür yardımı dilekçesinde Hane No girişi zorunludur! Daha önce Hane No girilmemiş dilekçelerde düzenleme kaydedilirken Hane No mutlaka girilmelidir.",
+          code: "MISSING_HOUSEHOLD_NO",
+        },
+        { status: 400 }
+      );
+    }
+
     await dbConnect();
 
-    const existing: any = await Petition.findById(id).select("createdBy createdAt");
+    const existing: any = await Petition.findById(id).select(
+      "createdBy createdAt petitionType coalData"
+    );
     if (!existing) {
       return NextResponse.json({ error: "Dilekçe bulunamadı" }, { status: 404 });
     }
@@ -131,35 +148,79 @@ export async function PUT(
       );
     }
 
+    const existingCoal =
+      existing.petitionType === "komur" || existing.coalData
+        ? sanitizeCoalData(existing.coalData)
+        : null;
+    const isLegacyMissingHouseholdNo =
+      existing.petitionType === "komur" && !existingCoal?.householdNo;
+
     const ONE_DAY_MS = 24 * 60 * 60 * 1000;
-    if (!isAdminOrManager && Date.now() - new Date(existing.createdAt).getTime() >= ONE_DAY_MS) {
+    if (
+      !isAdminOrManager &&
+      !isLegacyMissingHouseholdNo &&
+      Date.now() - new Date(existing.createdAt).getTime() >= ONE_DAY_MS
+    ) {
       return NextResponse.json(
         { error: "Sisteme kaydedildikten 1 gün geçen dilekçeler düzenlenemez." },
         { status: 403 }
       );
     }
 
+    let coalHouseholdKey: string | undefined = undefined;
+    if (petitionType === "komur" && coalData?.householdNo) {
+      const dup = await findDuplicateCoalHousehold(coalData.householdNo, id);
+      if (dup) {
+        return NextResponse.json(
+          {
+            error: `Bu Hane No (#${coalData.householdNo}) sistemde başka bir kömür yardımı dilekçesinde zaten kayıtlıdır (${dup.dateStr}${dup.staffName ? ` • Personel: ${dup.staffName}` : ""}). Aynı Hane No tekrar kaydedilemez!`,
+            code: "DUPLICATE_HOUSEHOLD_NO",
+          },
+          { status: 409 }
+        );
+      }
+      coalHouseholdKey = computeCoalHouseholdBlindKey(coalData.householdNo);
+    }
+
     const rawBuffer = Buffer.from(htmlContent, "utf8");
     const contentCompressed = gzipSync(rawBuffer);
 
-    const updated: any = await Petition.findByIdAndUpdate(
-      id,
-      {
-        petitionType,
-        citizenName,
-        tcNo,
-        subject,
-        coalData,
-        contentCompressed,
-        originalSize: rawBuffer.length,
-        updatedBy: (session.user as any).id,
-      },
-      { new: true }
-    )
-      .select("-contentCompressed")
-      .populate("createdBy", "name email title")
-      .populate("updatedBy", "name email")
-      .lean();
+    let updated: any;
+    try {
+      updated = await Petition.findByIdAndUpdate(
+        id,
+        {
+          $set: {
+            petitionType,
+            citizenName,
+            tcNo,
+            subject,
+            ...(coalHouseholdKey ? { coalHouseholdKey } : {}),
+            coalData,
+            contentCompressed,
+            originalSize: rawBuffer.length,
+            updatedBy: (session.user as any).id,
+          },
+          ...(!coalHouseholdKey ? { $unset: { coalHouseholdKey: 1 } } : {}),
+        },
+        { new: true }
+      )
+        .select("-contentCompressed")
+        .populate("createdBy", "name email title")
+        .populate("updatedBy", "name email")
+        .lean();
+    } catch (updateErr: any) {
+      if (updateErr?.code === 11000) {
+        return NextResponse.json(
+          {
+            error: `Bu Hane No (#${coalData?.householdNo || ""}) sistemde zaten kayıtlıdır. Aynı Hane No ile mükerrer kayıt yapılamaz!`,
+            code: "DUPLICATE_HOUSEHOLD_NO",
+          },
+          { status: 409 }
+        );
+      }
+      throw updateErr;
+    }
 
     if (!updated) {
       return NextResponse.json({ error: "Dilekçe bulunamadı" }, { status: 404 });
