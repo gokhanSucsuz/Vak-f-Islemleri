@@ -183,6 +183,32 @@ function formatDateDotTR(dateInput: Date | string | undefined | null): string {
 }
 
 /**
+ * Kontrollü input/textarea alanlarında metni büyük harfe çevirirken imleç konumunu korur.
+ * Değer DOM'a senkron yazılıp seçim geri yüklendiği için React yeniden çizimde
+ * imleci metnin sonuna atmaz; metnin ortasına güvenle ekleme/silme yapılabilir.
+ */
+function applyUppercaseKeepCaret(el: HTMLInputElement | HTMLTextAreaElement): string {
+  const raw = el.value;
+  const upper = raw.toLocaleUpperCase("tr-TR");
+  if (upper === raw) return upper;
+  const start = el.selectionStart;
+  const end = el.selectionEnd;
+  el.value = upper;
+  if (start !== null && end !== null) {
+    const delta = upper.length - raw.length;
+    const atEnd = end === raw.length;
+    const nextStart = atEnd ? upper.length : Math.max(0, Math.min(upper.length, start + (start === raw.length ? delta : 0)));
+    const nextEnd = atEnd ? upper.length : Math.max(nextStart, Math.min(upper.length, end));
+    try {
+      el.setSelectionRange(nextStart, nextEnd);
+    } catch {
+      /* bazı input türleri seçim desteklemez */
+    }
+  }
+  return upper;
+}
+
+/**
  * Hane numarasını boşluklardan, '#' işaretinden ve tamamen rakamsa baştaki sıfırlardan
  * arındırarak tekil karşılaştırma ve kayıt için standartlaştırır.
  */
@@ -2656,7 +2682,7 @@ export default function PetitionsPage() {
                   type="text"
                   value={citizenName}
                   onChange={(e) => {
-                    const val = e.target.value.toLocaleUpperCase("tr-TR");
+                    const val = applyUppercaseKeepCaret(e.target);
                     setCitizenName(val);
                     syncLiveFieldsToEditor(val, tcNo, subject, editorDateStr);
                   }}
@@ -2690,7 +2716,7 @@ export default function PetitionsPage() {
                   type="text"
                   value={subject}
                   onChange={(e) => {
-                    const val = e.target.value.toLocaleUpperCase("tr-TR");
+                    const val = applyUppercaseKeepCaret(e.target);
                     setSubject(val);
                     syncLiveFieldsToEditor(citizenName, tcNo, val, editorDateStr);
                   }}
@@ -2869,7 +2895,7 @@ export default function PetitionsPage() {
                     value={citizenName}
                     onFocus={() => setActiveExcelCell("A1")}
                     onChange={(e) => {
-                      const val = e.target.value.toLocaleUpperCase("tr-TR");
+                      const val = applyUppercaseKeepCaret(e.target);
                       setCitizenName(val);
                       syncLiveFieldsToEditor(val, tcNo, subject, editorDateStr);
                     }}
@@ -2949,10 +2975,25 @@ export default function PetitionsPage() {
                         }
                       }}
                       onChange={(e) => {
-                        const cleaned = e.target.value
+                        const input = e.target;
+                        const raw = input.value;
+                        const caret = input.selectionStart ?? raw.length;
+                        const cleaned = raw
                           .replace(/[\r\n\t\s#]+/g, "")
                           .toLocaleUpperCase("tr-TR")
                           .slice(0, 32);
+                        if (cleaned !== raw) {
+                          const removedBeforeCaret =
+                            raw.slice(0, caret).length -
+                            raw.slice(0, caret).replace(/[\r\n\t\s#]+/g, "").length;
+                          const nextCaret = Math.min(cleaned.length, caret - removedBeforeCaret);
+                          input.value = cleaned;
+                          try {
+                            input.setSelectionRange(nextCaret, nextCaret);
+                          } catch {
+                            /* yoksay */
+                          }
+                        }
                         setCoalForm((prev) => ({ ...prev, householdNo: cleaned }));
                       }}
                       placeholder="ÖRN: 14520 (Zorunlu)"
@@ -3370,7 +3411,7 @@ export default function PetitionsPage() {
                     value={coalForm.debtDescription}
                     onFocus={() => setActiveExcelCell("D3")}
                     onChange={(e) => {
-                      const val = e.target.value.toLocaleUpperCase("tr-TR");
+                      const val = applyUppercaseKeepCaret(e.target);
                       const next: CoalFormState = {
                         ...coalForm,
                         debtDescription: val,
@@ -3414,7 +3455,7 @@ export default function PetitionsPage() {
                     value={coalForm.neighborhood}
                     onFocus={() => setActiveExcelCell("A4")}
                     onChange={(e) => {
-                      const val = e.target.value.toLocaleUpperCase("tr-TR");
+                      const val = applyUppercaseKeepCaret(e.target);
                       const next = { ...coalForm, neighborhood: val };
                       setCoalForm(next);
                       syncCoalFieldsToEditor(next, editorDateStr);
@@ -3442,7 +3483,7 @@ export default function PetitionsPage() {
                     value={coalForm.address}
                     onFocus={() => setActiveExcelCell("B4")}
                     onChange={(e) => {
-                      const val = e.target.value.toLocaleUpperCase("tr-TR");
+                      const val = applyUppercaseKeepCaret(e.target);
                       const next = { ...coalForm, address: val };
                       setCoalForm(next);
                       syncCoalFieldsToEditor(next, editorDateStr);
@@ -3470,7 +3511,7 @@ export default function PetitionsPage() {
                     value={subject}
                     onFocus={() => setActiveExcelCell("D4")}
                     onChange={(e) => {
-                      const val = e.target.value.toLocaleUpperCase("tr-TR");
+                      const val = applyUppercaseKeepCaret(e.target);
                       setSubject(val);
                       syncLiveFieldsToEditor(citizenName, tcNo, val, editorDateStr);
                     }}
@@ -3511,7 +3552,7 @@ export default function PetitionsPage() {
                     value={coalForm.householdNotes}
                     onFocus={() => setActiveExcelCell("A5")}
                     onChange={(e) => {
-                      const val = e.target.value.toLocaleUpperCase("tr-TR");
+                      const val = applyUppercaseKeepCaret(e.target);
                       const next = { ...coalForm, householdNotes: val };
                       setCoalForm(next);
                       syncCoalFieldsToEditor(next, editorDateStr);
