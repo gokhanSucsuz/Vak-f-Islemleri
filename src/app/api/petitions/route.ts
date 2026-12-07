@@ -11,6 +11,34 @@ import { gzipSync } from "zlib";
 
 const DEFAULT_POVERTY_THRESHOLD = 7368;
 
+function normalizePhoneDigitsServer(raw: any): string {
+  if (!raw) return "";
+  const trimmed = String(raw).trim();
+  let digits = trimmed.replace(/\D/g, "");
+  if (!digits) return "";
+  if (digits.startsWith("0090") && digits.length > 4) {
+    digits = "0" + digits.slice(4);
+  } else if (
+    (trimmed.startsWith("+90") && digits.startsWith("90")) ||
+    (digits.startsWith("90") && digits.length >= 12)
+  ) {
+    digits = "0" + digits.slice(2);
+  } else if (digits[0] === "5") {
+    digits = "0" + digits;
+  } else if (digits.length === 10 && /^[2348]/.test(digits)) {
+    digits = "0" + digits;
+  }
+  return digits.slice(0, 11);
+}
+
+function formatPhoneDigitsServer(d: string): string {
+  if (!d) return "";
+  if (d.length === 11 && d.startsWith("0")) {
+    return `${d.slice(0, 1)} ${d.slice(1, 4)} ${d.slice(4, 7)} ${d.slice(7, 9)} ${d.slice(9, 11)}`;
+  }
+  return d;
+}
+
 export function sanitizeCoalData(raw: any): ICoalPetitionData {
   const unwrapped = raw && typeof raw === "object" && raw.__enc ? decryptJson(raw) : raw || {};
   const householdSize = Math.max(
@@ -87,7 +115,7 @@ export function sanitizeCoalData(raw: any): ICoalPetitionData {
     hasDebt,
     debtAmount,
     debtDescription,
-    phone: String(unwrapped.phone || "").replace(/\D/g, "").slice(0, 11),
+    phone: normalizePhoneDigitsServer(unwrapped.phone),
     address: String(unwrapped.address || "").trim().toLocaleUpperCase("tr-TR"),
     neighborhood: String(unwrapped.neighborhood || "").trim().toLocaleUpperCase("tr-TR"),
     householdNotes,
@@ -113,6 +141,7 @@ function computePetitionRelevance(
     ? normalizeTurkish(
         [
           cd.phone,
+          cd.phone ? formatPhoneDigitsServer(cd.phone) : "",
           cd.address,
           cd.neighborhood,
           cd.housingStatus,

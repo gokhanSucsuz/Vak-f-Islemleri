@@ -179,6 +179,52 @@ function formatDateDotTR(dateInput: Date | string | undefined | null): string {
   )}.${valid.getFullYear()}`;
 }
 
+/**
+ * Boşluklu ("0 555 555 55 55"), parantezli, tireli veya +90/0090 önekli telefon verisini
+ * kayıpsız olarak standart 11 haneli Türkiye rakam dizisine (05XXXXXXXXX) dönüştürür.
+ */
+function normalizeTurkishPhoneDigits(raw: string | undefined | null): string {
+  if (!raw) return "";
+  const trimmed = String(raw).trim();
+  let digits = trimmed.replace(/\D/g, "");
+  if (!digits) return "";
+
+  if (digits.startsWith("0090") && digits.length > 4) {
+    digits = "0" + digits.slice(4);
+  } else if (
+    (trimmed.startsWith("+90") && digits.startsWith("90")) ||
+    (digits.startsWith("90") && digits.length >= 12)
+  ) {
+    digits = "0" + digits.slice(2);
+  } else if (digits[0] === "5") {
+    digits = "0" + digits;
+  } else if (digits.length === 10 && /^[2348]/.test(digits)) {
+    digits = "0" + digits;
+  }
+
+  return digits.slice(0, 11);
+}
+
+/**
+ * Türkiye telefon numarasını yazarken ve yapıştırırken otomatik olarak
+ * "0 555 555 55 55" formatında gösterir.
+ */
+function formatTurkishPhone(raw: string | undefined | null): string {
+  const d = normalizeTurkishPhoneDigits(raw);
+  if (!d) return "";
+  if (!d.startsWith("0")) {
+    if (d.length <= 3) return d;
+    if (d.length <= 6) return `${d.slice(0, 3)} ${d.slice(3)}`;
+    if (d.length <= 8) return `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}`;
+    return `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6, 8)} ${d.slice(8, 10)}`;
+  }
+  if (d.length <= 1) return d;
+  if (d.length <= 4) return `${d.slice(0, 1)} ${d.slice(1)}`;
+  if (d.length <= 7) return `${d.slice(0, 1)} ${d.slice(1, 4)} ${d.slice(4)}`;
+  if (d.length <= 9) return `${d.slice(0, 1)} ${d.slice(1, 4)} ${d.slice(4, 7)} ${d.slice(7)}`;
+  return `${d.slice(0, 1)} ${d.slice(1, 4)} ${d.slice(4, 7)} ${d.slice(7, 9)} ${d.slice(9, 11)}`;
+}
+
 function isMatbuLike(type?: PetitionKind | string): boolean {
   return type === "matbu" || type === "komur";
 }
@@ -1180,7 +1226,7 @@ export default function PetitionsPage() {
       hasDebt: Boolean(cd.hasDebt || (cd.debtAmount ?? 0) > 0 || cd.debtDescription),
       debtAmount: String(cd.debtAmount ?? 0),
       debtDescription: (cd.debtDescription || "").toLocaleUpperCase("tr-TR"),
-      phone: (cd.phone || "").replace(/\D/g, "").slice(0, 11),
+      phone: formatTurkishPhone(cd.phone || ""),
       neighborhood: (cd.neighborhood || "").toLocaleUpperCase("tr-TR"),
       address: (cd.address || "").toLocaleUpperCase("tr-TR"),
       householdNotes: (cd.householdNotes || "").toLocaleUpperCase("tr-TR"),
@@ -1709,7 +1755,7 @@ export default function PetitionsPage() {
       "coal_phone",
       /^(?:TELEFON(?:\s*NO|\s*NUMARASI)?|CEP\s*TELEFONU|TEL(?:\s*NO)?|[İI]LET[İI]Ş[İI]M(?:\s*NO)?|GSM)\s*:?$/,
       /^(?:TELEFON(?:\s*NO|\s*NUMARASI)?|CEP\s*TELEFONU|TEL(?:\s*NO)?|[İI]LET[İI]Ş[İI]M(?:\s*NO)?|GSM)\s*:(?:[\s._…-]*)$/,
-      nextForm.phone
+      formatTurkishPhone(nextForm.phone)
     );
 
     bindCoalField(
@@ -1761,7 +1807,7 @@ export default function PetitionsPage() {
     let debtAmount = parseTurkishCurrencyInput(coalForm.debtAmount);
     let debtDescription = coalForm.debtDescription.trim().toLocaleUpperCase("tr-TR");
     let hasDebt = Boolean(coalForm.hasDebt || debtAmount > 0 || debtDescription.length > 0);
-    let phone = coalForm.phone.replace(/\D/g, "").slice(0, 11);
+    let phone = normalizeTurkishPhoneDigits(coalForm.phone);
     let neighborhood = coalForm.neighborhood.trim().toLocaleUpperCase("tr-TR");
     let address = coalForm.address.trim().toLocaleUpperCase("tr-TR");
     let householdNotes = coalForm.householdNotes.trim().toLocaleUpperCase("tr-TR");
@@ -1804,7 +1850,7 @@ export default function PetitionsPage() {
           const amt = parseTurkishCurrencyInput(value);
           if (amt > 0) totalHouseholdIncome = amt;
         } else if (/TELEFON|CEP\s*TEL|GSM|[İI]LET[İI]Ş[İI]M/.test(key) && !phone) {
-          phone = value.replace(/\D/g, "").slice(0, 11);
+          phone = normalizeTurkishPhoneDigits(value);
         } else if (/MAHALLE|KÖY/.test(key) && !neighborhood) {
           neighborhood = value;
         } else if (/ADRES|[İI]KAMETGAH/.test(key) && !address) {
@@ -2098,7 +2144,7 @@ export default function PetitionsPage() {
           idx + 1,
           (rec.citizenName || "").toLocaleUpperCase("tr-TR"),
           rec.tcNo || "",
-          cd?.phone || "-",
+          formatTurkishPhone(cd?.phone) || "-",
           cd?.neighborhood || "-",
           fullAddress,
           hhSize,
@@ -2219,7 +2265,7 @@ export default function PetitionsPage() {
           String(idx + 1),
           (rec.citizenName || "").toLocaleUpperCase("tr-TR"),
           rec.tcNo || "-",
-          cd?.phone || "-",
+          formatTurkishPhone(cd?.phone) || "-",
           fullAddr,
           `${hhSize} KİŞİ`,
           cd?.householdNotes || rec.subject || "-",
@@ -2656,7 +2702,6 @@ export default function PetitionsPage() {
                     data-excel-nav="true"
                     type="text"
                     inputMode="numeric"
-                    maxLength={11}
                     value={tcNo}
                     onFocus={() => setActiveExcelCell("B1")}
                     onChange={(e) => {
@@ -2676,25 +2721,92 @@ export default function PetitionsPage() {
                       htmlFor="excel-cell-c1"
                       className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer"
                     >
-                      Telefon No (Sadece Rakam)
+                      Telefon No
                     </label>
                     <span className="font-mono text-[10px] font-bold text-slate-400">C1</span>
                   </div>
                   <input
                     id="excel-cell-c1"
                     data-excel-nav="true"
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={11}
-                    value={coalForm.phone}
+                    type="tel"
+                    inputMode="tel"
+                    autoComplete="off"
+                    value={formatTurkishPhone(coalForm.phone)}
                     onFocus={() => setActiveExcelCell("C1")}
-                    onChange={(e) => {
-                      const digitsOnly = e.target.value.replace(/\D/g, "").slice(0, 11);
-                      const next = { ...coalForm, phone: digitsOnly };
+                    onPaste={(e) => {
+                      const pasted = e.clipboardData?.getData("text");
+                      if (!pasted) return;
+                      e.preventDefault();
+                      const input = e.currentTarget;
+                      const start = input.selectionStart ?? input.value.length;
+                      const end = input.selectionEnd ?? input.value.length;
+                      const pastedDigits = normalizeTurkishPhoneDigits(pasted);
+                      const combinedRaw =
+                        pastedDigits.length >= 10
+                          ? pasted
+                          : input.value.slice(0, start) + pasted + input.value.slice(end);
+                      const formatted = formatTurkishPhone(combinedRaw);
+                      const next = { ...coalForm, phone: formatted };
                       setCoalForm(next);
                       syncCoalFieldsToEditor(next, editorDateStr);
                     }}
-                    placeholder="05XXXXXXXXX"
+                    onChange={(e) => {
+                      const input = e.target;
+                      const rawVal = input.value;
+                      const caret = input.selectionStart ?? rawVal.length;
+                      const prevFormatted = formatTurkishPhone(coalForm.phone);
+                      const prevDigits = normalizeTurkishPhoneDigits(prevFormatted);
+                      let nextDigits = normalizeTurkishPhoneDigits(rawVal);
+
+                      let targetDigitCountBeforeCaret = normalizeTurkishPhoneDigits(
+                        rawVal.slice(0, caret)
+                      ).length;
+
+                      // Aradaki otomatik boşluk Backspace ile silindiyse boşluğun solundaki rakamı sil
+                      if (
+                        rawVal.length === prevFormatted.length - 1 &&
+                        nextDigits === prevDigits &&
+                        prevDigits.length > 0
+                      ) {
+                        const rawDigitsBeforeCaret = rawVal
+                          .slice(0, caret)
+                          .replace(/\D/g, "").length;
+                        if (rawDigitsBeforeCaret > 0) {
+                          nextDigits =
+                            prevDigits.slice(0, rawDigitsBeforeCaret - 1) +
+                            prevDigits.slice(rawDigitsBeforeCaret);
+                          targetDigitCountBeforeCaret = rawDigitsBeforeCaret - 1;
+                        }
+                      }
+
+                      const formatted = formatTurkishPhone(nextDigits);
+                      const next = { ...coalForm, phone: formatted };
+                      setCoalForm(next);
+                      syncCoalFieldsToEditor(next, editorDateStr);
+
+                      if (caret < rawVal.length || formatted !== rawVal) {
+                        requestAnimationFrame(() => {
+                          if (document.activeElement !== input) return;
+                          if (targetDigitCountBeforeCaret <= 0) {
+                            input.setSelectionRange(0, 0);
+                            return;
+                          }
+                          let seen = 0;
+                          let pos = formatted.length;
+                          for (let i = 0; i < formatted.length; i++) {
+                            if (/\d/.test(formatted[i])) {
+                              seen++;
+                              if (seen === targetDigitCountBeforeCaret) {
+                                pos = i + 1;
+                                break;
+                              }
+                            }
+                          }
+                          input.setSelectionRange(pos, pos);
+                        });
+                      }
+                    }}
+                    placeholder="0 5XX XXX XX XX"
                     className="w-full px-2.5 py-2 bg-transparent text-sm font-mono font-bold text-slate-900 tabular-nums placeholder:font-sans placeholder:text-slate-300 placeholder:font-normal focus:outline-none"
                   />
                 </div>
@@ -4402,12 +4514,12 @@ export default function PetitionsPage() {
                                 </div>
 
                                 <div className="grid grid-cols-1 gap-1.5 text-[11px] text-slate-700 bg-white p-2.5 rounded-lg border border-slate-200">
-                                  <div>
-                                    <span className="font-bold text-slate-500">Telefon: </span>
-                                    <span className="font-mono font-semibold tabular-nums">
-                                      {cd.phone || "-"}
-                                    </span>
-                                  </div>
+                                    <div>
+                                      <span className="font-bold text-slate-500">Telefon: </span>
+                                      <span className="font-mono font-semibold tabular-nums">
+                                        {formatTurkishPhone(cd.phone) || "-"}
+                                      </span>
+                                    </div>
                                   <div>
                                     <span className="font-bold text-slate-500">Mahalle / Adres: </span>
                                     <span className="font-semibold">
@@ -4711,7 +4823,7 @@ export default function PetitionsPage() {
                                   {cd.phone && (
                                     <span className="inline-flex items-center gap-0.5 font-mono tabular-nums">
                                       <Phone className="w-3 h-3 text-slate-400 shrink-0" />
-                                      {highlightMatch(cd.phone, debouncedSearch)}
+                                      {highlightMatch(formatTurkishPhone(cd.phone), debouncedSearch)}
                                     </span>
                                   )}
                                 </div>
@@ -4995,7 +5107,7 @@ export default function PetitionsPage() {
                                           {fullAddressText}
                                         </div>
                                         <div className="text-slate-600 font-mono font-semibold tabular-nums pt-0.5">
-                                          Tel: {cd.phone || "Belirtilmemiş"}
+                                          Tel: {formatTurkishPhone(cd.phone) || "Belirtilmemiş"}
                                         </div>
                                       </div>
 
