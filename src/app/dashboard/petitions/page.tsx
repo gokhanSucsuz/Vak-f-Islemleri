@@ -1,6 +1,14 @@
 "use client";
 
-import { Fragment, useState, useEffect, useRef, useCallback, useMemo } from "react";
+import {
+  Fragment,
+  useState,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useCallback,
+  useMemo,
+} from "react";
 import { useSession } from "next-auth/react";
 import toast from "react-hot-toast";
 import {
@@ -183,29 +191,19 @@ function formatDateDotTR(dateInput: Date | string | undefined | null): string {
 }
 
 /**
- * Kontrollü input/textarea alanlarında metni büyük harfe çevirirken imleç konumunu korur.
- * Değer DOM'a senkron yazılıp seçim geri yüklendiği için React yeniden çizimde
- * imleci metnin sonuna atmaz; metnin ortasına güvenle ekleme/silme yapılabilir.
+ * Kontrollü input/textarea alanlarında imleç (caret) konumunu hesaplamak için yardımcı.
  */
-function applyUppercaseKeepCaret(el: HTMLInputElement | HTMLTextAreaElement): string {
-  const raw = el.value;
-  const upper = raw.toLocaleUpperCase("tr-TR");
-  if (upper === raw) return upper;
-  const start = el.selectionStart;
-  const end = el.selectionEnd;
-  el.value = upper;
-  if (start !== null && end !== null) {
-    const delta = upper.length - raw.length;
-    const atEnd = end === raw.length;
-    const nextStart = atEnd ? upper.length : Math.max(0, Math.min(upper.length, start + (start === raw.length ? delta : 0)));
-    const nextEnd = atEnd ? upper.length : Math.max(nextStart, Math.min(upper.length, end));
-    try {
-      el.setSelectionRange(nextStart, nextEnd);
-    } catch {
-      /* bazı input türleri seçim desteklemez */
-    }
-  }
-  return upper;
+function computeCaretForTransformedValue(
+  raw: string,
+  caretIndex: number,
+  transformPrefix: (prefix: string) => string,
+  maxAllowedLen?: number
+): number {
+  const safeSlice = raw.slice(0, Math.max(0, Math.min(raw.length, caretIndex)));
+  const transformedLen = transformPrefix(safeSlice).length;
+  return typeof maxAllowedLen === "number"
+    ? Math.min(maxAllowedLen, transformedLen)
+    : transformedLen;
 }
 
 /**
@@ -461,6 +459,142 @@ export default function PetitionsPage() {
   const coalSheetRef = useRef<HTMLDivElement>(null);
   const [activeExcelCell, setActiveExcelCell] = useState<string>("A1");
   const [expandedCoalIds, setExpandedCoalIds] = useState<Record<string, boolean>>({});
+
+  // Kontrollü input ve textarea (özellikle HANE BİLGİLERİ) alanlarında metnin ortasına
+  // ekleme/silme yapılırken React commit aşamasından hemen sonra imleç konumunu korur.
+  const pendingCaretRef = useRef<{
+    el: HTMLInputElement | HTMLTextAreaElement;
+    start: number;
+    end: number;
+    scrollTop: number;
+  } | null>(null);
+
+  const restoreCaretToElement = useCallback(
+    (
+      el: HTMLInputElement | HTMLTextAreaElement,
+      start: number,
+      end: number,
+      scrollTop: number
+    ) => {
+      if (typeof document === "undefined" || document.activeElement !== el) return;
+      try {
+        const maxLen = el.value.length;
+        const safeStart = Math.max(0, Math.min(maxLen, start));
+        const safeEnd = Math.max(safeStart, Math.min(maxLen, end));
+        if (el.selectionStart !== safeStart || el.selectionEnd !== safeEnd) {
+          el.setSelectionRange(safeStart, safeEnd);
+        }
+        if (el instanceof HTMLTextAreaElement && el.scrollTop !== scrollTop) {
+          el.scrollTop = scrollTop;
+        }
+      } catch {
+        /* bazı input türleri selectionRange desteklemez */
+      }
+    },
+    []
+  );
+
+  useLayoutEffect(() => {
+    const pending = pendingCaretRef.current;
+    if (!pending) return;
+    pendingCaretRef.current = null;
+    restoreCaretToElement(pending.el, pending.start, pending.end, pending.scrollTop);
+  });
+
+  const scheduleCaretRestore = useCallback(
+    (
+      el: HTMLInputElement | HTMLTextAreaElement,
+      nextStart: number,
+      nextEnd: number
+    ) => {
+      const scrollTop = el instanceof HTMLTextAreaElement ? el.scrollTop : 0;
+      pendingCaretRef.current = {
+        el,
+        start: nextStart,
+        end: nextEnd,
+        scrollTop,
+      };
+      queueMicrotask(() => {
+        restoreCaretToElement(el, nextStart, nextEnd, scrollTop);
+      });
+      requestAnimationFrame(() => {
+        restoreCaretToElement(el, nextStart, nextEnd, scrollTop);
+      });
+    },
+    [restoreCaretToElement]
+  );
+
+  const applyUppercaseKeepCaret = useCallback(
+    (el: HTMLInputElement | HTMLTextAreaElement): string => {
+      const raw = el.value;
+      const start = el.selectionStart;
+      const end = el.selectionEnd;
+      const upper = raw.toLocaleUpperCase("tr-TR");
+      if (start !== null && end !== null) {
+        const nextStart = computeCaretForTransformedValue(raw, start, (p) =>
+          p.toLocaleUpperCase("tr-TR")
+        );
+        const nextEnd = computeCaretForTransformedValue(raw, end, (p) =>
+          p.toLocaleUpperCase("tr-TR")
+        );
+        scheduleCaretRestore(el, nextStart, nextEnd);
+      }
+      return upper;
+    },
+    [scheduleCaretRestore]
+  );
+
+  const applyDigitsKeepCaret = useCallback(
+    (el: HTMLInputElement, maxLen: number): string => {
+      const raw = el.value;
+      const start = el.selectionStart;
+      const end = el.selectionEnd;
+      const cleaned = raw.replace(/\D/g, "").slice(0, maxLen);
+      if (start !== null && end !== null) {
+        const nextStart = computeCaretForTransformedValue(
+          raw,
+          start,
+          (p) => p.replace(/\D/g, ""),
+          maxLen
+        );
+        const nextEnd = computeCaretForTransformedValue(
+          raw,
+          end,
+          (p) => p.replace(/\D/g, ""),
+          maxLen
+        );
+        scheduleCaretRestore(el, nextStart, nextEnd);
+      }
+      return cleaned;
+    },
+    [scheduleCaretRestore]
+  );
+
+  const applyCurrencyKeepCaret = useCallback(
+    (el: HTMLInputElement): string => {
+      const raw = el.value;
+      const start = el.selectionStart;
+      const end = el.selectionEnd;
+      const sanitized = sanitizeCurrencyInputString(raw);
+      if (start !== null && end !== null) {
+        const nextStart = computeCaretForTransformedValue(
+          raw,
+          start,
+          (p) => sanitizeCurrencyInputString(p),
+          sanitized.length
+        );
+        const nextEnd = computeCaretForTransformedValue(
+          raw,
+          end,
+          (p) => sanitizeCurrencyInputString(p),
+          sanitized.length
+        );
+        scheduleCaretRestore(el, nextStart, nextEnd);
+      }
+      return sanitized;
+    },
+    [scheduleCaretRestore]
+  );
 
   const toggleCoalRowExpand = useCallback((id: string) => {
     setExpandedCoalIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -2700,7 +2834,7 @@ export default function PetitionsPage() {
                   maxLength={11}
                   value={tcNo}
                   onChange={(e) => {
-                    const val = e.target.value.replace(/\D/g, "").slice(0, 11);
+                    const val = applyDigitsKeepCaret(e.target, 11);
                     setTcNo(val);
                     syncLiveFieldsToEditor(citizenName, val, subject, editorDateStr);
                   }}
@@ -2923,7 +3057,7 @@ export default function PetitionsPage() {
                     value={tcNo}
                     onFocus={() => setActiveExcelCell("B1")}
                     onChange={(e) => {
-                      const val = e.target.value.replace(/\D/g, "").slice(0, 11);
+                      const val = applyDigitsKeepCaret(e.target, 11);
                       setTcNo(val);
                       syncLiveFieldsToEditor(citizenName, val, subject, editorDateStr);
                     }}
@@ -2977,22 +3111,26 @@ export default function PetitionsPage() {
                       onChange={(e) => {
                         const input = e.target;
                         const raw = input.value;
-                        const caret = input.selectionStart ?? raw.length;
+                        const start = input.selectionStart;
+                        const end = input.selectionEnd;
                         const cleaned = raw
                           .replace(/[\r\n\t\s#]+/g, "")
                           .toLocaleUpperCase("tr-TR")
                           .slice(0, 32);
-                        if (cleaned !== raw) {
-                          const removedBeforeCaret =
-                            raw.slice(0, caret).length -
-                            raw.slice(0, caret).replace(/[\r\n\t\s#]+/g, "").length;
-                          const nextCaret = Math.min(cleaned.length, caret - removedBeforeCaret);
-                          input.value = cleaned;
-                          try {
-                            input.setSelectionRange(nextCaret, nextCaret);
-                          } catch {
-                            /* yoksay */
-                          }
+                        if (start !== null && end !== null) {
+                          const nextStart = computeCaretForTransformedValue(
+                            raw,
+                            start,
+                            (p) => p.replace(/[\r\n\t\s#]+/g, "").toLocaleUpperCase("tr-TR"),
+                            32
+                          );
+                          const nextEnd = computeCaretForTransformedValue(
+                            raw,
+                            end,
+                            (p) => p.replace(/[\r\n\t\s#]+/g, "").toLocaleUpperCase("tr-TR"),
+                            32
+                          );
+                          scheduleCaretRestore(input, nextStart, nextEnd);
                         }
                         setCoalForm((prev) => ({ ...prev, householdNo: cleaned }));
                       }}
@@ -3156,7 +3294,7 @@ export default function PetitionsPage() {
                       value={coalForm.householdSize}
                       onFocus={() => setActiveExcelCell("A2")}
                       onChange={(e) => {
-                        const digitsOnly = e.target.value.replace(/\D/g, "").slice(0, 2);
+                        const digitsOnly = applyDigitsKeepCaret(e.target, 2);
                         const next = { ...coalForm, householdSize: digitsOnly };
                         setCoalForm(next);
                         syncCoalFieldsToEditor(next, editorDateStr);
@@ -3190,7 +3328,7 @@ export default function PetitionsPage() {
                       value={coalForm.totalHouseholdIncome}
                       onFocus={() => setActiveExcelCell("B2")}
                       onChange={(e) => {
-                        const sanitized = sanitizeCurrencyInputString(e.target.value);
+                        const sanitized = applyCurrencyKeepCaret(e.target);
                         const next = { ...coalForm, totalHouseholdIncome: sanitized };
                         setCoalForm(next);
                         syncCoalFieldsToEditor(next, editorDateStr);
@@ -3330,7 +3468,7 @@ export default function PetitionsPage() {
                       onFocus={() => setActiveExcelCell("B3")}
                       onChange={(e) => {
                         if (coalForm.housingStatus !== "Kiracı") return;
-                        const sanitized = sanitizeCurrencyInputString(e.target.value);
+                        const sanitized = applyCurrencyKeepCaret(e.target);
                         const next: CoalFormState = {
                           ...coalForm,
                           rentAmount: sanitized,
@@ -3376,7 +3514,7 @@ export default function PetitionsPage() {
                       value={coalForm.debtAmount}
                       onFocus={() => setActiveExcelCell("C3")}
                       onChange={(e) => {
-                        const sanitized = sanitizeCurrencyInputString(e.target.value);
+                        const sanitized = applyCurrencyKeepCaret(e.target);
                         const amt = parseTurkishCurrencyInput(sanitized);
                         const next: CoalFormState = {
                           ...coalForm,
