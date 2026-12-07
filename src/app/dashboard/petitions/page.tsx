@@ -305,6 +305,15 @@ function parseTurkishOfficialAddress(rawInput: string | undefined | null): {
     return null;
   }
 
+  // Zaten ayrıştırılmış kalan köy adresi parçasıysa ("KÖYÜN KENDİSİ...", "KÜME EVLERİ...", "NO:...") tekrar ayrıştırma
+  if (
+    /^(?:KÖYÜN\s+KEND[İI]S[İI]|KÜME\s+EVLER[İI]?|MEVK[İI]{1,2}|[İI]Ç\s+YOLU?|(?:DIŞ\s+KAPI\s+|[İI]Ç\s+KAPI\s+|KAPI\s+)?NO\s*[:.])\b/.test(
+      upper
+    )
+  ) {
+    return null;
+  }
+
   // 3. KÖY KURALI: MAH./MAHALLESİ ve SK./SOK./SOKAK ifadesi olmayan tam adresler KÖYDÜR
   const kumeMatch = upper.match(
     /^(.+?)\s+((?:KÜME\s+EVLER[İI]?|MEVK[İI]{1,2}|[İI]Ç\s+YOLU?)\b[\s\S]*)$/
@@ -2376,9 +2385,9 @@ export default function PetitionsPage() {
       }
     }
 
-    // Kayıt öncesi adres ayrıştırılmamışsa (Mahalle/Köy boş ve Açık Adres tam metinse) otomatik ayrıştır
+    // Kayıt öncesi Açık Adres alanında henüz ayrıştırılmamış tam adres varsa otomatik ayrıştır
     let effectiveCoalForm = coalForm;
-    if (editorType === "komur" && !coalForm.neighborhood.trim() && coalForm.address.trim()) {
+    if (editorType === "komur" && coalForm.address.trim()) {
       const autoParsed = parseTurkishOfficialAddress(coalForm.address);
       if (autoParsed) {
         effectiveCoalForm = {
@@ -3762,13 +3771,20 @@ export default function PetitionsPage() {
                   4
                 </div>
 
-                {/* A4: Mahalle / Köy */}
-                <div className="bg-white focus-within:bg-emerald-50/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41] transition-colors border-b sm:border-b-0 sm:border-r border-slate-300">
-                  <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
+                {/* A4: Mahalle / Köy (Salt Okunur • Açık Adresten Otomatik Ayrışır) */}
+                <div
+                  onClick={() => {
+                    document.getElementById("excel-cell-b4")?.focus();
+                  }}
+                  title="Bu alan salt okunurdur; Açık Adres (B4:C4) alanına tam adres yapıştırıldığında otomatik olarak doldurulur."
+                  className="bg-slate-100/85 border-b sm:border-b-0 sm:border-r border-slate-300 select-none cursor-not-allowed"
+                >
+                  <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-100/90 border-b border-slate-200/70">
                     <label
                       htmlFor="excel-cell-a4"
-                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer flex items-center gap-1"
+                      className="text-[10px] font-extrabold text-slate-600 uppercase tracking-wider flex items-center gap-1 cursor-not-allowed"
                     >
+                      <Lock className="w-2.5 h-2.5 text-slate-400 shrink-0" />
                       <span>Mahalle / Köy</span>
                       {/\bKÖYÜ?\b/.test(coalForm.neighborhood) ? (
                         <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 text-[9px] font-extrabold">
@@ -3780,41 +3796,19 @@ export default function PetitionsPage() {
                         </span>
                       ) : null}
                     </label>
-                    <span className="font-mono text-[10px] font-bold text-slate-400">A4</span>
+                    <span className="font-mono text-[10px] font-bold text-emerald-700">
+                      A4 • Oto
+                    </span>
                   </div>
                   <input
                     id="excel-cell-a4"
-                    data-excel-nav="true"
                     type="text"
+                    readOnly
+                    tabIndex={-1}
+                    aria-readonly="true"
                     value={coalForm.neighborhood}
-                    onFocus={() => setActiveExcelCell("A4")}
-                    onPaste={(e) => {
-                      const pasted = e.clipboardData?.getData("text");
-                      if (!pasted) return;
-                      const parsed = parseTurkishOfficialAddress(pasted);
-                      if (!parsed) return;
-                      e.preventDefault();
-                      const next: CoalFormState = {
-                        ...coalForm,
-                        neighborhood: parsed.neighborhood,
-                        address: parsed.address,
-                      };
-                      setCoalForm(next);
-                      syncCoalFieldsToEditor(next, editorDateStr);
-                      toast.success(
-                        parsed.kind === "koy"
-                          ? `Köy adresi otomatik ayrıştırıldı: ${parsed.neighborhood}`
-                          : `Mahalle adresi otomatik ayrıştırıldı: ${parsed.neighborhood}`
-                      );
-                    }}
-                    onChange={(e) => {
-                      const val = applyUppercaseKeepCaret(e.target);
-                      const next = { ...coalForm, neighborhood: val };
-                      setCoalForm(next);
-                      syncCoalFieldsToEditor(next, editorDateStr);
-                    }}
-                    placeholder="ÖRN: ÇAVUŞBEY MAH. / TAYAKADIN KÖYÜ"
-                    className="w-full px-2.5 py-2 bg-transparent text-sm font-bold text-slate-900 placeholder:text-slate-300 placeholder:font-normal focus:outline-none uppercase"
+                    placeholder="OTOMATİK (ADRES YAPIŞTIRIN)"
+                    className="w-full px-2.5 py-2 bg-transparent text-sm font-extrabold text-slate-700 placeholder:text-slate-400 placeholder:text-xs placeholder:font-semibold focus:outline-none uppercase cursor-not-allowed pointer-events-none"
                   />
                 </div>
 
@@ -3858,7 +3852,7 @@ export default function PetitionsPage() {
                       );
                     }}
                     onBlur={() => {
-                      if (!coalForm.neighborhood.trim() && coalForm.address.trim()) {
+                      if (coalForm.address.trim()) {
                         const parsed = parseTurkishOfficialAddress(coalForm.address);
                         if (parsed) {
                           const next: CoalFormState = {
@@ -3873,7 +3867,11 @@ export default function PetitionsPage() {
                     }}
                     onChange={(e) => {
                       const val = applyUppercaseKeepCaret(e.target);
-                      const next = { ...coalForm, address: val };
+                      const next: CoalFormState = {
+                        ...coalForm,
+                        address: val,
+                        ...(!val.trim() ? { neighborhood: "" } : {}),
+                      };
                       setCoalForm(next);
                       syncCoalFieldsToEditor(next, editorDateStr);
                     }}
