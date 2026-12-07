@@ -361,6 +361,40 @@ function parseTurkishOfficialAddress(rawInput: string | undefined | null): {
 }
 
 /**
+ * "Murat ARMUSIRAN  18367885896" veya "18367885896 - Murat ARMUSIRAN" gibi
+ * birlikte kopyalanmış Ad Soyad + 11 haneli T.C. Kimlik No metnini otomatik ayrıştırır.
+ */
+function parseCitizenNameAndTc(rawInput: string | undefined | null): {
+  fullName: string;
+  tcNo: string;
+} | null {
+  if (!rawInput) return null;
+  const normalized = String(rawInput).replace(/[\r\n\t\u00a0]+/g, " ").trim();
+  const tcMatch = normalized.match(/(?<!\d)(\d{11})(?!\d)/);
+  if (!tcMatch) return null;
+
+  const extractedTc = tcMatch[1];
+  const withoutTc = normalized
+    .replace(
+      new RegExp(
+        `[([\\s/-]*(?:(?:T\\.?\\s*C\\.?\\s*(?:K[İI]ML[İI]K)?\\s*(?:NO|NUMARASI)?|TCKN)\\s*[:.-]*\\s*)?${extractedTc}[)\\]\\s/-]*`,
+        "i"
+      ),
+      " "
+    )
+    .replace(/^[\s()[\]/\\:;,._-]+|[\s()[\]/\\:;,._-]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLocaleUpperCase("tr-TR");
+
+  if (!withoutTc) return null;
+  return {
+    fullName: withoutTc,
+    tcNo: extractedTc,
+  };
+}
+
+/**
  * Hane numarasını boşluklardan, '#' işaretinden ve tamamen rakamsa baştaki sıfırlardan
  * arındırarak tekil karşılaştırma ve kayıt için standartlaştırır.
  */
@@ -2338,8 +2372,15 @@ export default function PetitionsPage() {
   };
 
   const handleSavePetition = async () => {
-    const cleanName = citizenName.trim().toLocaleUpperCase("tr-TR");
-    const cleanTc = tcNo.replace(/\D/g, "").slice(0, 11);
+    const splitNameTc = parseCitizenNameAndTc(citizenName);
+    const cleanName = (splitNameTc ? splitNameTc.fullName : citizenName)
+      .trim()
+      .toLocaleUpperCase("tr-TR");
+    const cleanTc = (tcNo.replace(/\D/g, "").slice(0, 11) || splitNameTc?.tcNo || "").slice(0, 11);
+    if (splitNameTc) {
+      setCitizenName(cleanName);
+      if (cleanTc) setTcNo(cleanTc);
+    }
     const cleanSubject = (
       subject.trim() || (editorType === "komur" ? "KÖMÜR YARDIMI" : "")
     ).toLocaleUpperCase("tr-TR");
@@ -3011,6 +3052,24 @@ export default function PetitionsPage() {
                 <input
                   type="text"
                   value={citizenName}
+                  onPaste={(e) => {
+                    const pasted = e.clipboardData?.getData("text");
+                    const parsed = parseCitizenNameAndTc(pasted);
+                    if (!parsed) return;
+                    e.preventDefault();
+                    setCitizenName(parsed.fullName);
+                    setTcNo(parsed.tcNo);
+                    syncLiveFieldsToEditor(parsed.fullName, parsed.tcNo, subject, editorDateStr);
+                    toast.success("Ad Soyad ve T.C. Kimlik No otomatik ayrıştırıldı.");
+                  }}
+                  onBlur={() => {
+                    const parsed = parseCitizenNameAndTc(citizenName);
+                    if (parsed) {
+                      setCitizenName(parsed.fullName);
+                      setTcNo(parsed.tcNo);
+                      syncLiveFieldsToEditor(parsed.fullName, parsed.tcNo, subject, editorDateStr);
+                    }
+                  }}
                   onChange={(e) => {
                     const val = applyUppercaseKeepCaret(e.target);
                     setCitizenName(val);
@@ -3224,6 +3283,29 @@ export default function PetitionsPage() {
                     type="text"
                     value={citizenName}
                     onFocus={() => setActiveExcelCell("A1")}
+                    onPaste={(e) => {
+                      const pasted = e.clipboardData?.getData("text");
+                      const parsed = parseCitizenNameAndTc(pasted);
+                      if (!parsed) return;
+                      e.preventDefault();
+                      setCitizenName(parsed.fullName);
+                      setTcNo(parsed.tcNo);
+                      syncLiveFieldsToEditor(parsed.fullName, parsed.tcNo, subject, editorDateStr);
+                      toast.success("Ad Soyad ve T.C. Kimlik No otomatik ayrıştırıldı.");
+                    }}
+                    onBlur={() => {
+                      const parsed = parseCitizenNameAndTc(citizenName);
+                      if (parsed) {
+                        setCitizenName(parsed.fullName);
+                        setTcNo(parsed.tcNo);
+                        syncLiveFieldsToEditor(
+                          parsed.fullName,
+                          parsed.tcNo,
+                          subject,
+                          editorDateStr
+                        );
+                      }
+                    }}
                     onChange={(e) => {
                       const val = applyUppercaseKeepCaret(e.target);
                       setCitizenName(val);
