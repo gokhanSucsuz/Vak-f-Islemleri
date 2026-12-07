@@ -206,6 +206,151 @@ function computeCaretForTransformedValue(
     : transformedLen;
 }
 
+const TWO_WORD_VILLAGE_PREFIXES = new Set([
+  "BÜYÜK",
+  "KÜÇÜK",
+  "YENİ",
+  "ESKİ",
+  "AŞAĞI",
+  "YUKARI",
+  "ORTA",
+  "HACI",
+  "SARAY",
+  "KARA",
+  "AK",
+  "ŞEHİT",
+  "GAZİ",
+  "UZUN",
+  "ÇÖMLEK",
+]);
+
+function formatParsedVillageName(rawName: string): string {
+  const clean = rawName.replace(/[,;./-]+$/g, "").replace(/\s+/g, " ").trim();
+  if (!clean) return "";
+  if (/\bKÖYÜ$/.test(clean)) return clean;
+  if (/\bKÖY$/.test(clean)) return `${clean.slice(0, -3).trim()} KÖYÜ`;
+  return `${clean} KÖYÜ`;
+}
+
+/**
+ * MERNİS / BSYBS / e-Devlet tam adres metnini otomatik olarak Mahalle veya Köy olarak ayrıştırır:
+ * - Mahalle örneği: "ÇAVUŞBEY MAH. SIKÇA MURAT CAMİ SK. No: 12/1 EDİRNE MERKEZ/EDİRNE"
+ * - Köy örneği: "TAYAKADIN KÖYÜN KENDİSİ KÜME EVLERİ No: 516 EDİRNE MERKEZ/EDİRNE"
+ * - Kural: MAH./MAHALLESİ veya SK./SOK./SOKAK (veya CAD./BLV.) ifadesi olmayan tam adresler KÖY olarak ayrıştırılır.
+ */
+function parseTurkishOfficialAddress(rawInput: string | undefined | null): {
+  neighborhood: string;
+  address: string;
+  kind: "mahalle" | "koy";
+} | null {
+  if (!rawInput) return null;
+  const upper = String(rawInput)
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/^(?:ADRES[İI]?|AÇIK\s*ADRES[İI]?|[İI]KAMETGAH(?:\s*ADRES[İI])?)\s*:\s*/i, "")
+    .toLocaleUpperCase("tr-TR")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!upper) return null;
+
+  // 1. Açıkça "KÖYÜN KENDİSİ" veya "<AD> KÖYÜ ..." içeren köy adresleri
+  const koyunKendisiMatch = upper.match(
+    /^(.+?)\s+(?:KÖYÜ\s+)?(KÖYÜN\s+KEND[İI]S[İI]\b[\s\S]*)$/
+  );
+  if (koyunKendisiMatch) {
+    const village = formatParsedVillageName(koyunKendisiMatch[1]);
+    const rest = koyunKendisiMatch[2].replace(/^[,;./-\s]+/, "").trim();
+    if (village && rest) {
+      return { neighborhood: village, address: rest, kind: "koy" };
+    }
+  }
+
+  const explicitKoyuMatch = upper.match(/^(.+?\bKÖYÜ)(?:[\s,;-]+)(.+)$/);
+  if (explicitKoyuMatch) {
+    const village = formatParsedVillageName(explicitKoyuMatch[1]);
+    const rest = explicitKoyuMatch[2].replace(/^[,;./-\s]+/, "").trim();
+    if (village && rest) {
+      return { neighborhood: village, address: rest, kind: "koy" };
+    }
+  }
+
+  // 2. Mahalle / Sokak / Cadde / Bulvar belirteçleri
+  const hasMahalleToken = /(?:^|\s)(?:MAHALLES[İI]|MAH\.|MAH(?=\s|,)|MH\.|MH(?=\s|,))/.test(
+    upper
+  );
+  const hasStreetToken =
+    /(?:^|\s)(?:SOKAĞI|SOKAK|SOK\.|SOK(?=\s|,)|SK\.|SK(?=\s|,)|CADDES[İI]|CAD\.|CAD(?=\s|,)|CD\.|BULVARI|BULVAR|BLV\.|BLV(?=\s|,))/.test(
+      upper
+    );
+
+  if (hasMahalleToken) {
+    const mahMatch = upper.match(
+      /^(.+?\b(?:MAHALLES[İI]|MAH\.?|MH\.?))(?:[\s,;-]+)(.+)$/
+    );
+    if (mahMatch) {
+      const rawMah = mahMatch[1]
+        .replace(/\b(?:MAHALLES[İI]|MAH\.?|MH\.?)$/, "MAH.")
+        .replace(/\s+/g, " ")
+        .trim();
+      const rest = mahMatch[2].replace(/^[,;./-\s]+/, "").trim();
+      if (rawMah && rest) {
+        return { neighborhood: rawMah, address: rest, kind: "mahalle" };
+      }
+    }
+    return null;
+  }
+
+  // MAH. yok ama SK./SOK./SOKAK/CAD. var ise: köy değildir (yalnızca sokak/cadde adresi)
+  if (hasStreetToken) {
+    return null;
+  }
+
+  // 3. KÖY KURALI: MAH./MAHALLESİ ve SK./SOK./SOKAK ifadesi olmayan tam adresler KÖYDÜR
+  const kumeMatch = upper.match(
+    /^(.+?)\s+((?:KÜME\s+EVLER[İI]?|MEVK[İI]{1,2}|[İI]Ç\s+YOLU?)\b[\s\S]*)$/
+  );
+  if (kumeMatch) {
+    const beforeWords = kumeMatch[1].trim().split(/\s+/);
+    let villagePart = kumeMatch[1].trim();
+    let extraPrefix = "";
+    if (beforeWords.length >= 2 && !TWO_WORD_VILLAGE_PREFIXES.has(beforeWords[0])) {
+      villagePart = beforeWords[0];
+      extraPrefix = beforeWords.slice(1).join(" ") + " ";
+    } else if (beforeWords.length > 2 && TWO_WORD_VILLAGE_PREFIXES.has(beforeWords[0])) {
+      villagePart = `${beforeWords[0]} ${beforeWords[1]}`;
+      extraPrefix = beforeWords.slice(2).join(" ") + " ";
+    }
+    const village = formatParsedVillageName(villagePart);
+    const rest = `${extraPrefix}${kumeMatch[2]}`.replace(/^[,;./-\s]+/, "").trim();
+    if (village && rest) {
+      return { neighborhood: village, address: rest, kind: "koy" };
+    }
+  }
+
+  const doorNoMatch = upper.match(
+    /^(.+?)\s+((?:DIŞ\s+KAPI\s+|[İI]Ç\s+KAPI\s+|KAPI\s+)?NO\s*[:.]?\s*\d[\s\S]*)$/
+  );
+  if (doorNoMatch) {
+    const beforeWords = doorNoMatch[1].trim().split(/\s+/);
+    let villagePart = doorNoMatch[1].trim();
+    let extraPrefix = "";
+    if (beforeWords.length >= 2 && !TWO_WORD_VILLAGE_PREFIXES.has(beforeWords[0])) {
+      villagePart = beforeWords[0];
+      extraPrefix = beforeWords.slice(1).join(" ") + " ";
+    } else if (beforeWords.length > 2 && TWO_WORD_VILLAGE_PREFIXES.has(beforeWords[0])) {
+      villagePart = `${beforeWords[0]} ${beforeWords[1]}`;
+      extraPrefix = beforeWords.slice(2).join(" ") + " ";
+    }
+    const village = formatParsedVillageName(villagePart);
+    const rest = `${extraPrefix}${doorNoMatch[2]}`.replace(/^[,;./-\s]+/, "").trim();
+    if (village && rest) {
+      return { neighborhood: village, address: rest, kind: "koy" };
+    }
+  }
+
+  return null;
+}
+
 /**
  * Hane numarasını boşluklardan, '#' işaretinden ve tamamen rakamsa baştaki sıfırlardan
  * arındırarak tekil karşılaştırma ve kayıt için standartlaştırır.
@@ -355,6 +500,7 @@ export default function PetitionsPage() {
   const [activeTab, setActiveTab] = useState<PetitionMainTab>("detayli");
   const [typeFilter, setTypeFilter] = useState<PetitionFilterType>("detayli");
   const [coalFilter, setCoalFilter] = useState<CoalQuickFilter>("all");
+  const [staffFilter, setStaffFilter] = useState<string>("all");
   const [sortBy, setSortBy] = useState<PetitionSortBy>("date_desc");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(50);
@@ -366,6 +512,7 @@ export default function PetitionsPage() {
     matbuCount: number;
     komurCount: number;
     coalStats: {
+      filteredKomurCount?: number;
       eligibleCount: number;
       overLimitCount: number;
       renterCount: number;
@@ -376,8 +523,10 @@ export default function PetitionsPage() {
       totalHouseholdMembers: number;
     };
     staffBreakdown: Array<{
+      userId?: string;
       name: string;
       email: string;
+      role?: string;
       detayli: number;
       matbu: number;
       komur: number;
@@ -389,6 +538,7 @@ export default function PetitionsPage() {
     matbuCount: 0,
     komurCount: 0,
     coalStats: {
+      filteredKomurCount: 0,
       eligibleCount: 0,
       overLimitCount: 0,
       renterCount: 0,
@@ -408,12 +558,14 @@ export default function PetitionsPage() {
       if (tab === "detayli") {
         setTypeFilter("detayli");
         setCoalFilter("all");
+        setStaffFilter("all");
         setSortBy((prev) =>
           ["date_desc", "date_asc", "name_asc", "name_desc"].includes(prev) ? prev : "date_desc"
         );
       } else if (tab === "matbu") {
         setTypeFilter("matbu");
         setCoalFilter("all");
+        setStaffFilter("all");
         setSortBy((prev) =>
           ["date_desc", "date_asc", "name_asc", "name_desc"].includes(prev) ? prev : "date_desc"
         );
@@ -788,6 +940,9 @@ export default function PetitionsPage() {
         coalFilter: typeFilter === "komur" ? coalFilter : "all",
         sortBy,
       });
+      if (typeFilter === "komur" && staffFilter !== "all") {
+        params.set("staffId", staffFilter);
+      }
       if (debouncedSearch.trim()) params.set("search", debouncedSearch.trim());
 
       const res = await fetch(`/api/petitions?${params.toString()}`);
@@ -806,6 +961,8 @@ export default function PetitionsPage() {
         matbuCount: data.stats?.matbuCount || 0,
         komurCount: data.stats?.komurCount || 0,
         coalStats: {
+          filteredKomurCount:
+            data.stats?.coalStats?.filteredKomurCount ?? data.stats?.komurCount ?? 0,
           eligibleCount: data.stats?.coalStats?.eligibleCount || 0,
           overLimitCount: data.stats?.coalStats?.overLimitCount || 0,
           renterCount: data.stats?.coalStats?.renterCount || 0,
@@ -824,7 +981,7 @@ export default function PetitionsPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize, typeFilter, coalFilter, sortBy, debouncedSearch]);
+  }, [page, pageSize, typeFilter, coalFilter, staffFilter, sortBy, debouncedSearch]);
 
   useEffect(() => {
     fetchTemplates();
@@ -2219,10 +2376,24 @@ export default function PetitionsPage() {
       }
     }
 
+    // Kayıt öncesi adres ayrıştırılmamışsa (Mahalle/Köy boş ve Açık Adres tam metinse) otomatik ayrıştır
+    let effectiveCoalForm = coalForm;
+    if (editorType === "komur" && !coalForm.neighborhood.trim() && coalForm.address.trim()) {
+      const autoParsed = parseTurkishOfficialAddress(coalForm.address);
+      if (autoParsed) {
+        effectiveCoalForm = {
+          ...coalForm,
+          neighborhood: autoParsed.neighborhood,
+          address: autoParsed.address,
+        };
+        setCoalForm(effectiveCoalForm);
+      }
+    }
+
     // Kayıt öncesi canlı alanları ve 3 satır yüksekliği son kez senkronize et
     syncLiveFieldsToEditor(cleanName, cleanTc, cleanSubject, editorDateStr);
     if (editorType === "komur") {
-      syncCoalFieldsToEditor(coalForm, editorDateStr);
+      syncCoalFieldsToEditor(effectiveCoalForm, editorDateStr);
     }
 
     const htmlContent = editorRef.current?.innerHTML?.trim() || "";
@@ -2231,7 +2402,20 @@ export default function PetitionsPage() {
       return;
     }
 
-    const coalDataPayload = editorType === "komur" ? extractCoalDataFromEditorDom() : null;
+    const coalDataPayload =
+      editorType === "komur"
+        ? (() => {
+            const extracted = extractCoalDataFromEditorDom();
+            if (effectiveCoalForm !== coalForm) {
+              return {
+                ...extracted,
+                neighborhood: effectiveCoalForm.neighborhood,
+                address: effectiveCoalForm.address,
+              };
+            }
+            return extracted;
+          })()
+        : null;
 
     setSaving(true);
     try {
@@ -2373,6 +2557,9 @@ export default function PetitionsPage() {
       coalFilter: activeTab === "komur" ? coalFilter : "all",
       sortBy: effectiveSort,
     });
+    if (activeTab === "komur" && staffFilter !== "all") {
+      params.set("staffId", staffFilter);
+    }
     if (debouncedSearch.trim() && activeTab === "komur") {
       params.set("search", debouncedSearch.trim());
     }
@@ -3580,9 +3767,18 @@ export default function PetitionsPage() {
                   <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
                     <label
                       htmlFor="excel-cell-a4"
-                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer"
+                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer flex items-center gap-1"
                     >
-                      Mahalle / Köy
+                      <span>Mahalle / Köy</span>
+                      {/\bKÖYÜ?\b/.test(coalForm.neighborhood) ? (
+                        <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 text-[9px] font-extrabold">
+                          KÖY
+                        </span>
+                      ) : /\b(?:MAH\.?|MAHALLES[İI]|MH\.?)\b/.test(coalForm.neighborhood) ? (
+                        <span className="px-1.5 py-0.2 rounded bg-blue-100 text-blue-800 border border-blue-300 text-[9px] font-extrabold">
+                          MAHALLE
+                        </span>
+                      ) : null}
                     </label>
                     <span className="font-mono text-[10px] font-bold text-slate-400">A4</span>
                   </div>
@@ -3592,13 +3788,32 @@ export default function PetitionsPage() {
                     type="text"
                     value={coalForm.neighborhood}
                     onFocus={() => setActiveExcelCell("A4")}
+                    onPaste={(e) => {
+                      const pasted = e.clipboardData?.getData("text");
+                      if (!pasted) return;
+                      const parsed = parseTurkishOfficialAddress(pasted);
+                      if (!parsed) return;
+                      e.preventDefault();
+                      const next: CoalFormState = {
+                        ...coalForm,
+                        neighborhood: parsed.neighborhood,
+                        address: parsed.address,
+                      };
+                      setCoalForm(next);
+                      syncCoalFieldsToEditor(next, editorDateStr);
+                      toast.success(
+                        parsed.kind === "koy"
+                          ? `Köy adresi otomatik ayrıştırıldı: ${parsed.neighborhood}`
+                          : `Mahalle adresi otomatik ayrıştırıldı: ${parsed.neighborhood}`
+                      );
+                    }}
                     onChange={(e) => {
                       const val = applyUppercaseKeepCaret(e.target);
                       const next = { ...coalForm, neighborhood: val };
                       setCoalForm(next);
                       syncCoalFieldsToEditor(next, editorDateStr);
                     }}
-                    placeholder="ÖRN: BABADEMİRTAŞ MAH."
+                    placeholder="ÖRN: ÇAVUŞBEY MAH. / TAYAKADIN KÖYÜ"
                     className="w-full px-2.5 py-2 bg-transparent text-sm font-bold text-slate-900 placeholder:text-slate-300 placeholder:font-normal focus:outline-none uppercase"
                   />
                 </div>
@@ -3608,11 +3823,14 @@ export default function PetitionsPage() {
                   <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
                     <label
                       htmlFor="excel-cell-b4"
-                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer"
+                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer flex items-center gap-1.5 flex-wrap"
                     >
-                      Açık Adres (Cadde, Sokak, Bina / Kapı No, Daire)
+                      <span>Açık Adres (Cadde, Sokak, Bina / Kapı No, Daire)</span>
+                      <span className="px-1.5 py-0.2 rounded bg-emerald-100/80 text-emerald-800 text-[9px] font-bold normal-case tracking-normal">
+                        Yapıştırınca Otomatik Ayrıştırır
+                      </span>
                     </label>
-                    <span className="font-mono text-[10px] font-bold text-slate-400">B4:C4</span>
+                    <span className="font-mono text-[10px] font-bold text-slate-400 shrink-0">B4:C4</span>
                   </div>
                   <input
                     id="excel-cell-b4"
@@ -3620,13 +3838,46 @@ export default function PetitionsPage() {
                     type="text"
                     value={coalForm.address}
                     onFocus={() => setActiveExcelCell("B4")}
+                    onPaste={(e) => {
+                      const pasted = e.clipboardData?.getData("text");
+                      if (!pasted) return;
+                      const parsed = parseTurkishOfficialAddress(pasted);
+                      if (!parsed) return;
+                      e.preventDefault();
+                      const next: CoalFormState = {
+                        ...coalForm,
+                        neighborhood: parsed.neighborhood,
+                        address: parsed.address,
+                      };
+                      setCoalForm(next);
+                      syncCoalFieldsToEditor(next, editorDateStr);
+                      toast.success(
+                        parsed.kind === "koy"
+                          ? `Köy adresi otomatik ayrıştırıldı: ${parsed.neighborhood}`
+                          : `Mahalle adresi otomatik ayrıştırıldı: ${parsed.neighborhood}`
+                      );
+                    }}
+                    onBlur={() => {
+                      if (!coalForm.neighborhood.trim() && coalForm.address.trim()) {
+                        const parsed = parseTurkishOfficialAddress(coalForm.address);
+                        if (parsed) {
+                          const next: CoalFormState = {
+                            ...coalForm,
+                            neighborhood: parsed.neighborhood,
+                            address: parsed.address,
+                          };
+                          setCoalForm(next);
+                          syncCoalFieldsToEditor(next, editorDateStr);
+                        }
+                      }
+                    }}
                     onChange={(e) => {
                       const val = applyUppercaseKeepCaret(e.target);
                       const next = { ...coalForm, address: val };
                       setCoalForm(next);
                       syncCoalFieldsToEditor(next, editorDateStr);
                     }}
-                    placeholder="CADDE, SOKAK, BİNA NO, DAİRE..."
+                    placeholder="TAM ADRESİ YAPIŞTIRIN (MAHALLE / KÖY OTOMATİK AYRIŞIR)..."
                     className="w-full px-2.5 py-2 bg-transparent text-sm font-semibold text-slate-900 placeholder:text-slate-300 placeholder:font-normal focus:outline-none uppercase"
                   />
                 </div>
@@ -4495,7 +4746,22 @@ export default function PetitionsPage() {
                             {st.matbu}
                           </td>
                           <td className="py-2.5 px-4 text-right font-semibold text-amber-800 tabular-nums">
-                            {st.komur}
+                            {st.userId && st.komur > 0 ? (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setStaffFilter(st.userId!);
+                                  setCoalFilter("all");
+                                  handleSelectTab("komur");
+                                }}
+                                className="px-2 py-0.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 font-extrabold transition-colors"
+                                title="Bu personelin aldığı kömür yardımı dilekçelerini listele"
+                              >
+                                {st.komur}
+                              </button>
+                            ) : (
+                              st.komur
+                            )}
                           </td>
                           <td className="py-2.5 px-4 text-right font-black text-slate-900 tabular-nums">
                             {st.total}
@@ -4581,8 +4847,79 @@ export default function PetitionsPage() {
               </div>
             </div>
 
-            {/* Sağ: Sıralama & Sayfa Başına Kayıt Seçici (50, 100, 250, 500) */}
+            {/* Sağ: Personel Filtresi (Kömür Sekmesi) + Sıralama & Sayfa Başına Kayıt Seçici */}
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {activeTab === "komur" && (
+                <div className="inline-flex items-center gap-1.5">
+                  <div className="relative inline-flex items-center">
+                    <UserIcon
+                      aria-hidden="true"
+                      className={`absolute left-2.5 w-3.5 h-3.5 pointer-events-none ${
+                        staffFilter !== "all" ? "text-amber-700" : "text-slate-400"
+                      }`}
+                    />
+                    <select
+                      id="coal-staff-filter-select"
+                      value={staffFilter}
+                      onChange={(e) => {
+                        setStaffFilter(e.target.value);
+                        setPage(1);
+                      }}
+                      aria-label="Kömür dilekçelerini personele göre filtrele"
+                      className={`h-9 pl-8 pr-3 rounded-xl border text-xs font-extrabold focus:outline-none transition-colors ${
+                        staffFilter !== "all"
+                          ? "border-amber-400 bg-amber-50 text-amber-950 hover:border-amber-500 focus:border-amber-600"
+                          : "border-slate-300 bg-white text-slate-700 hover:border-blue-400 focus:border-blue-600"
+                      }`}
+                    >
+                      <option value="all">
+                        Tüm Personeller ({stats.komurCount})
+                      </option>
+                      {[...stats.staffBreakdown]
+                        .filter((st) => Boolean(st.userId) && st.userId !== "unknown")
+                        .sort(
+                          (a, b) =>
+                            b.komur - a.komur ||
+                            formatStaffDisplayName(a.name, a.role, a.email, "").localeCompare(
+                              formatStaffDisplayName(b.name, b.role, b.email, ""),
+                              "tr"
+                            )
+                        )
+                        .map((st) => {
+                          const displayName = formatStaffDisplayName(
+                            st.name,
+                            st.role,
+                            st.email,
+                            "Personel"
+                          );
+                          const isCurrentUser =
+                            Boolean(userId) && String(st.userId) === String(userId);
+                          return (
+                            <option key={st.userId} value={st.userId}>
+                              {displayName}
+                              {isCurrentUser ? " (Ben)" : ""} ({st.komur})
+                            </option>
+                          );
+                        })}
+                    </select>
+                  </div>
+                  {staffFilter !== "all" && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStaffFilter("all");
+                        setPage(1);
+                      }}
+                      title="Personel filtresini temizle"
+                      className="h-9 px-2.5 rounded-xl bg-amber-100 hover:bg-red-100 text-amber-900 hover:text-red-700 border border-amber-300 hover:border-red-300 text-xs font-extrabold inline-flex items-center gap-1 transition-colors"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                      <span>Tümünü Göster</span>
+                    </button>
+                  )}
+                </div>
+              )}
+
               <div className="inline-flex items-center gap-1.5">
                 <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400 hidden sm:inline" />
                 <select
@@ -4659,7 +4996,9 @@ export default function PetitionsPage() {
                   }`}
                 >
                   <span>Tümü</span>
-                  <span className="tabular-nums opacity-80">({stats.komurCount})</span>
+                  <span className="tabular-nums opacity-80">
+                    ({staffFilter !== "all" ? stats.coalStats.filteredKomurCount ?? 0 : stats.komurCount})
+                  </span>
                 </button>
 
                 <button

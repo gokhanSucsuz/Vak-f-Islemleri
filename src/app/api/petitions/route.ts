@@ -5,6 +5,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/authOptions";
 import dbConnect from "@/lib/db";
 import Petition, { ICoalPetitionData } from "@/models/Petition";
+import User from "@/models/User";
 import SystemSetting from "@/models/SystemSetting";
 import Log from "@/models/Log";
 import { normalizeTurkish, toTurkishRegexPattern } from "@/lib/turkish";
@@ -432,6 +433,7 @@ export async function GET(req: Request) {
     const search = (searchParams.get("search") || "").trim();
     const type = searchParams.get("type") || "all"; // "all" | "general" | "detayli" | "matbu" | "komur"
     const coalFilter = searchParams.get("coalFilter") || "all"; // "all" | "eligible" | "over" | "renter" | "debtor"
+    const staffId = (searchParams.get("staffId") || "all").trim();
     const sortBy = searchParams.get("sortBy") || (type === "komur" ? "per_capita_asc" : "date_desc");
     const page = Math.max(parseInt(searchParams.get("page") || "1", 10), 1);
     const limit = Math.max(parseInt(searchParams.get("limit") || "50", 10), 1);
@@ -441,6 +443,10 @@ export async function GET(req: Request) {
       query.petitionType = type;
     } else if (type === "general") {
       query.petitionType = { $in: ["detayli", "matbu"] };
+    }
+    const hasValidStaffFilter = staffId !== "all" && mongoose.Types.ObjectId.isValid(staffId);
+    if (hasValidStaffFilter) {
+      query.createdBy = new mongoose.Types.ObjectId(staffId);
     }
 
     const encryptedMode = isEncryptionEnabled();
@@ -485,16 +491,13 @@ export async function GET(req: Request) {
           count: { $sum: 1 },
         },
       },
-      {
-        $lookup: {
-          from: "users",
-          localField: "_id.userId",
-          foreignField: "_id",
-          as: "userDoc",
-        },
-      },
     ]);
-    const allCoalDocsPromise = Petition.find({ petitionType: "komur" })
+    const allUsersPromise = User.find({}).select("_id name email role").lean();
+    const coalDocsStatsQuery: any = { petitionType: "komur" };
+    if (type === "komur" && hasValidStaffFilter) {
+      coalDocsStatsQuery.createdBy = new mongoose.Types.ObjectId(staffId);
+    }
+    const allCoalDocsPromise = Petition.find(coalDocsStatsQuery)
       .select("coalData")
       .lean();
     const thresholdPromise = SystemSetting.findOne({ key: "povertyThreshold" }).lean();
@@ -503,6 +506,7 @@ export async function GET(req: Request) {
       typeCounts: any[],
       allCoalDocs: any[],
       staffAgg: any[],
+      allUsers: any[],
       povertyThreshold: number
     ) => {
       const detayliCount = typeCounts.find((c: any) => c._id === "detayli")?.count || 0;
@@ -531,16 +535,48 @@ export async function GET(req: Request) {
         totalHouseholdMembers += cd.householdSize;
       }
 
+      const userById = new Map<string, any>();
+      for (const u of allUsers) {
+        userById.set(String(u._id), u);
+      }
+
       const staffMap = new Map<
         string,
-        { name: string; email: string; detayli: number; matbu: number; komur: number; total: number }
+        {
+          userId: string;
+          name: string;
+          email: string;
+          role?: string;
+          detayli: number;
+          matbu: number;
+          komur: number;
+          total: number;
+        }
       >();
+
+      // Sistemdeki tüm kayıtlı personelleri başlangıçta ekle (henüz dilekçe almamış olanlar da filtrede görünsün)
+      for (const u of allUsers) {
+        const uid = String(u._id);
+        staffMap.set(uid, {
+          userId: uid,
+          name: u.name || "Personel",
+          email: u.email || "",
+          role: u.role,
+          detayli: 0,
+          matbu: 0,
+          komur: 0,
+          total: 0,
+        });
+      }
+
       for (const row of staffAgg) {
-        const u = row.userDoc?.[0];
         const key = String(row._id?.userId || "unknown");
+        const u = userById.get(key);
         const existing = staffMap.get(key) || {
+          userId: key,
           name: u?.name || "Sistem Kullanıcısı",
           email: u?.email || "",
+          role: u?.role,
           detayli: 0,
           matbu: 0,
           komur: 0,
@@ -555,7 +591,9 @@ export async function GET(req: Request) {
         staffMap.set(key, existing);
       }
 
-      const staffBreakdown = Array.from(staffMap.values()).sort((a, b) => b.total - a.total);
+      const staffBreakdown = Array.from(staffMap.values()).sort(
+        (a, b) => b.total - a.total || b.komur - a.komur || a.name.localeCompare(b.name, "tr")
+      );
 
       return {
         totalCount,
@@ -563,6 +601,7 @@ export async function GET(req: Request) {
         matbuCount,
         komurCount,
         coalStats: {
+          filteredKomurCount: allCoalDocs.length,
           eligibleCount,
           overLimitCount,
           renterCount,
@@ -578,18 +617,20 @@ export async function GET(req: Request) {
     };
 
     if (search || isCustomCoalSort) {
-      const [rawMatched, typeCounts, thresholdDoc, allCoalDocs, staffAgg] = await Promise.all([
-        Petition.find(query)
-          .select("-contentCompressed")
-          .populate("createdBy", "name email title")
-          .populate("updatedBy", "name email")
-          .sort(sortOptions)
-          .lean(),
-        statsPromise,
-        thresholdPromise,
-        allCoalDocsPromise,
-        staffAggPromise,
-      ]);
+      const [rawMatched, typeCounts, thresholdDoc, allCoalDocs, staffAgg, allUsers] =
+        await Promise.all([
+          Petition.find(query)
+            .select("-contentCompressed")
+            .populate("createdBy", "name email title")
+            .populate("updatedBy", "name email")
+            .sort(sortOptions)
+            .lean(),
+          statsPromise,
+          thresholdPromise,
+          allCoalDocsPromise,
+          staffAggPromise,
+          allUsersPromise,
+        ]);
 
       const rawT = Number((thresholdDoc as any)?.value);
       const povertyThreshold =
@@ -670,27 +711,35 @@ export async function GET(req: Request) {
           totalRecords: totalMatched,
           totalPages: Math.ceil(totalMatched / limit) || 1,
         },
-        stats: buildExtendedStats(typeCounts, allCoalDocs, staffAgg, povertyThreshold),
+        stats: buildExtendedStats(typeCounts, allCoalDocs, staffAgg, allUsers, povertyThreshold),
       });
     }
 
     const skip = (page - 1) * limit;
-    const [pagePetitions, matchedCount, typeCounts, thresholdDoc, allCoalDocs, staffAgg] =
-      await Promise.all([
-        Petition.find(query)
-          .select("-contentCompressed")
-          .populate("createdBy", "name email title")
-          .populate("updatedBy", "name email")
-          .sort(sortOptions)
-          .skip(skip)
-          .limit(limit)
-          .lean(),
-        Petition.countDocuments(query),
-        statsPromise,
-        thresholdPromise,
-        allCoalDocsPromise,
-        staffAggPromise,
-      ]);
+    const [
+      pagePetitions,
+      matchedCount,
+      typeCounts,
+      thresholdDoc,
+      allCoalDocs,
+      staffAgg,
+      allUsers,
+    ] = await Promise.all([
+      Petition.find(query)
+        .select("-contentCompressed")
+        .populate("createdBy", "name email title")
+        .populate("updatedBy", "name email")
+        .sort(sortOptions)
+        .skip(skip)
+        .limit(limit)
+        .lean(),
+      Petition.countDocuments(query),
+      statsPromise,
+      thresholdPromise,
+      allCoalDocsPromise,
+      staffAggPromise,
+      allUsersPromise,
+    ]);
 
     const rawT = Number((thresholdDoc as any)?.value);
     const povertyThreshold =
@@ -710,7 +759,7 @@ export async function GET(req: Request) {
         totalRecords: matchedCount,
         totalPages: Math.ceil(matchedCount / limit) || 1,
       },
-      stats: buildExtendedStats(typeCounts, allCoalDocs, staffAgg, povertyThreshold),
+      stats: buildExtendedStats(typeCounts, allCoalDocs, staffAgg, allUsers, povertyThreshold),
     });
   } catch (error: any) {
     console.error("Petitions GET error:", error);
