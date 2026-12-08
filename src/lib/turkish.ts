@@ -214,6 +214,53 @@ export function extractNeighborhoodAndAddress(rawAddress: string): {
     }
   }
 
+  // 3. MERNİS formatında "KÖYÜ" veya "MAH." yazılmadan doğrudan Edirne Köy/Mahalle adıyla başlayan adresler
+  // Örn: "AVARIZ AVARIZ KÜME EVLERİ NO: 99 EDİRNE MERKEZ/EDİRNE"
+  const strippedCityPrefix = upper.replace(/^(?:(?:ED[İI]RNE\s+)?MERKEZ\s*[/-]?\s*)/i, "");
+  const sortedKoyler = [...EDIRNE_KOYLERI].sort((a, b) => b.length - a.length);
+  for (const koy of sortedKoyler) {
+    const koyUpper = koy.toLocaleUpperCase("tr-TR");
+    if (
+      strippedCityPrefix === koyUpper ||
+      strippedCityPrefix.startsWith(`${koyUpper} `) ||
+      strippedCityPrefix.startsWith(`${koyUpper},`) ||
+      strippedCityPrefix.startsWith(`${koyUpper}-`)
+    ) {
+      const restPart = strippedCityPrefix
+        .slice(koyUpper.length)
+        .replace(/^[.,/\-\s]+/, "")
+        .trim();
+      const cleanBase = koyUpper.replace(/\s*KÖYÜ?$/i, "").trim();
+      return {
+        neighborhood: `${cleanBase} KÖYÜ`,
+        remainingAddress: restPart,
+        fullAddress: upper,
+      };
+    }
+  }
+
+  const sortedMahalleler = [...EDIRNE_MAHALLELERI].sort((a, b) => b.length - a.length);
+  for (const mah of sortedMahalleler) {
+    const mahUpper = mah.toLocaleUpperCase("tr-TR");
+    if (
+      strippedCityPrefix === mahUpper ||
+      strippedCityPrefix.startsWith(`${mahUpper} `) ||
+      strippedCityPrefix.startsWith(`${mahUpper},`) ||
+      strippedCityPrefix.startsWith(`${mahUpper}-`)
+    ) {
+      const restPart = strippedCityPrefix
+        .slice(mahUpper.length)
+        .replace(/^[.,/\-\s]+/, "")
+        .trim();
+      const cleanBase = mahUpper.replace(/\s*MAH(?:ALLES[İI])?\.?$/i, "").trim();
+      return {
+        neighborhood: `${cleanBase} MAH.`,
+        remainingAddress: restPart,
+        fullAddress: upper,
+      };
+    }
+  }
+
   return {
     neighborhood: null,
     remainingAddress: upper,

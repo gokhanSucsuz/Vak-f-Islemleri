@@ -2714,10 +2714,24 @@ export default function PetitionsPage() {
       editorType === "komur" ? normalizeHouseholdNoClient(coalForm.householdNo) : "";
     const cleanCoalPhoneDigits =
       editorType === "komur" ? normalizeTurkishPhoneDigits(coalForm.phone) : "";
-    const cleanCoalNeighborhood =
-      editorType === "komur" ? coalForm.neighborhood.trim().toLocaleUpperCase("tr-TR") : "";
-    const cleanCoalAddress =
+    const rawCoalAddress =
       editorType === "komur" ? coalForm.address.trim().toLocaleUpperCase("tr-TR") : "";
+    const autoParsedCoalAddr =
+      editorType === "komur" && rawCoalAddress
+        ? extractNeighborhoodAndAddress(rawCoalAddress)
+        : { neighborhood: null, remainingAddress: rawCoalAddress, fullAddress: rawCoalAddress };
+    const cleanCoalNeighborhood =
+      editorType === "komur"
+        ? (
+            coalForm.neighborhood.trim() ||
+            autoParsedCoalAddr.neighborhood ||
+            ""
+          ).toLocaleUpperCase("tr-TR")
+        : "";
+    const cleanCoalAddress =
+      editorType === "komur"
+        ? (autoParsedCoalAddr.remainingAddress || rawCoalAddress).trim().toLocaleUpperCase("tr-TR")
+        : "";
 
     if (editorType === "komur") {
       if (!cleanHouseholdNo) {
@@ -2758,20 +2772,20 @@ export default function PetitionsPage() {
         return;
       }
 
-      if (!cleanCoalNeighborhood) {
-        setActiveExcelCell("A4");
-        document.getElementById("excel-cell-a4")?.focus();
-        toast.error(
-          "Kömür yardımı dilekçesinde Mahalle / Köy girişi zorunludur! Lütfen A4 hücresini doldurun."
-        );
-        return;
-      }
-
       if (!cleanCoalAddress) {
         setActiveExcelCell("B4");
         document.getElementById("excel-cell-b4")?.focus();
         toast.error(
-          "Kömür yardımı dilekçesinde Açık Adres girişi zorunludur! Lütfen B4:C4 hücresini doldurun."
+          "Kömür yardımı dilekçesinde Açık Adres girişi zorunludur! Lütfen B4:C4 hücresine açık adresi yapıştırın veya yazın."
+        );
+        return;
+      }
+
+      if (!cleanCoalNeighborhood) {
+        setActiveExcelCell("B4");
+        document.getElementById("excel-cell-b4")?.focus();
+        toast.error(
+          "Mahalle / Köy bilgisi açık adresten otomatik algılanamadı! Lütfen B4:C4 Açık Adres alanına mahalle veya köy içeren tam adresi girin (Örn: ÇAVUŞBEY MAH. CAMBAZLAR SK. NO: 19...)."
         );
         return;
       }
@@ -4411,52 +4425,35 @@ export default function PetitionsPage() {
                   4
                 </div>
 
-                {/* A4: Mahalle / Köy */}
-                <div className="bg-white focus-within:bg-emerald-50/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41] transition-colors border-b sm:border-b-0 sm:border-r border-slate-300">
-                  <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
+                {/* A4: Mahalle / Köy (Açık Adresten Otomatik • Salt Okunur) */}
+                <div
+                  onClick={() => {
+                    setActiveExcelCell("B4");
+                    document.getElementById("excel-cell-b4")?.focus();
+                  }}
+                  className="bg-slate-50/80 transition-colors border-b sm:border-b-0 sm:border-r border-slate-300 cursor-default"
+                  title="Bu alan Açık Adres (B4:C4) alanına yapıştırılan adresten otomatik olarak doldurulur."
+                >
+                  <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-100/90 border-b border-slate-200/70">
                     <label
                       htmlFor="excel-cell-a4"
-                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer"
+                      className="text-[10px] font-extrabold text-slate-600 uppercase tracking-wider flex items-center gap-1 select-none"
                     >
-                      Mahalle / Köy <span className="text-red-600">*</span>
+                      Mahalle / Köy{" "}
+                      <span className="text-[9px] font-bold text-emerald-700 bg-emerald-100/80 px-1 py-0.2 rounded">
+                        OTOMATİK
+                      </span>
                     </label>
                     <span className="font-mono text-[10px] font-bold text-slate-400">A4</span>
                   </div>
                   <input
                     id="excel-cell-a4"
-                    data-excel-nav="true"
                     type="text"
+                    readOnly
+                    tabIndex={-1}
                     value={coalForm.neighborhood}
-                    onFocus={() => setActiveExcelCell("A4")}
-                    onChange={(e) => {
-                      const raw = e.target.value;
-                      const parsed = extractNeighborhoodAndAddress(raw);
-                      if (parsed.neighborhood && parsed.remainingAddress.length >= 2) {
-                        const next = {
-                          ...coalForm,
-                          neighborhood: parsed.neighborhood,
-                          address: coalForm.address.trim()
-                            ? coalForm.address
-                            : parsed.remainingAddress,
-                        };
-                        setCoalForm(next);
-                        setIsEditorDirty(true);
-                        scheduleCaretRestore(
-                          e.target,
-                          parsed.neighborhood.length,
-                          parsed.neighborhood.length
-                        );
-                        syncCoalFieldsToEditor(next, editorDateStr);
-                        return;
-                      }
-                      const val = applyUppercaseKeepCaret(e.target);
-                      const next = { ...coalForm, neighborhood: val };
-                      setCoalForm(next);
-                      setIsEditorDirty(true);
-                      syncCoalFieldsToEditor(next, editorDateStr);
-                    }}
-                    placeholder="ÖRN: BABADEMİRTAŞ MAH. (Zorunlu)"
-                    className="w-full px-2.5 py-2 bg-transparent text-sm font-bold text-slate-900 placeholder:text-slate-300 placeholder:font-normal focus:outline-none uppercase"
+                    placeholder="ADRESTEN OTOMATİK GELİR"
+                    className="w-full px-2.5 py-2 bg-transparent text-sm font-extrabold text-emerald-900 placeholder:text-slate-400 placeholder:font-normal focus:outline-none uppercase cursor-default select-none"
                   />
                 </div>
 
@@ -4467,7 +4464,7 @@ export default function PetitionsPage() {
                       htmlFor="excel-cell-b4"
                       className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer"
                     >
-                      Açık Adres (Cadde, Sokak, Bina / Kapı No, Daire){" "}
+                      Açık Adres (Mahalle/Köy, Cadde, Sokak, Kapı No){" "}
                       <span className="text-red-600">*</span>
                     </label>
                     <span className="font-mono text-[10px] font-bold text-slate-400">B4:C4</span>
@@ -4480,6 +4477,17 @@ export default function PetitionsPage() {
                     onFocus={() => setActiveExcelCell("B4")}
                     onChange={(e) => {
                       const raw = e.target.value;
+                      if (!raw.trim()) {
+                        const next = {
+                          ...coalForm,
+                          neighborhood: "",
+                          address: "",
+                        };
+                        setCoalForm(next);
+                        setIsEditorDirty(true);
+                        syncCoalFieldsToEditor(next, editorDateStr);
+                        return;
+                      }
                       const parsed = extractNeighborhoodAndAddress(raw);
                       if (parsed.neighborhood && parsed.remainingAddress.length > 0) {
                         const next = {
@@ -4500,17 +4508,14 @@ export default function PetitionsPage() {
                       const val = applyUppercaseKeepCaret(e.target);
                       const next = {
                         ...coalForm,
-                        neighborhood:
-                          !coalForm.neighborhood.trim() && parsed.neighborhood
-                            ? parsed.neighborhood
-                            : coalForm.neighborhood,
+                        neighborhood: parsed.neighborhood || coalForm.neighborhood,
                         address: val,
                       };
                       setCoalForm(next);
                       setIsEditorDirty(true);
                       syncCoalFieldsToEditor(next, editorDateStr);
                     }}
-                    placeholder="CADDE, SOKAK, BİNA NO, DAİRE... (Zorunlu)"
+                    placeholder="ÖRN: ÇAVUŞBEY MAH. CAMBAZLAR SK. NO: 19 EDİRNE MERKEZ/EDİRNE (Zorunlu)"
                     className="w-full px-2.5 py-2 bg-transparent text-sm font-semibold text-slate-900 placeholder:text-slate-300 placeholder:font-normal focus:outline-none uppercase"
                   />
                 </div>
