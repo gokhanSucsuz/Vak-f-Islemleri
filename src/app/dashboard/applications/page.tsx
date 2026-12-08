@@ -51,6 +51,7 @@ import {
   cleanHeaderKey,
   exportStyledApplicationExcel,
   extractAndCleanTC,
+  extractNeighborhoodAndAddress,
   parseDateOrExtractDate,
   matchEdirneMahalleKoy,
   isHeaderRow,
@@ -2986,7 +2987,19 @@ export default function ApplicationsPage() {
                     <input
                       type="text"
                       value={formData.applicantName}
-                      onChange={(e) => setFormData({ ...formData, applicantName: e.target.value })}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const { tc: extractedTc, cleanText } = extractAndCleanTC(raw);
+                        if (extractedTc) {
+                          setFormData({
+                            ...formData,
+                            applicantName: cleanText || formData.applicantName,
+                            tcNo: extractedTc,
+                          });
+                          return;
+                        }
+                        setFormData({ ...formData, applicantName: raw });
+                      }}
                       placeholder="Örn: Fatma Demir"
                       className="block w-full pl-10 pr-3.5 py-2.5 border border-slate-200 rounded-xl text-sm bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500"
                     />
@@ -3022,7 +3035,19 @@ export default function ApplicationsPage() {
                   <input
                     type="text"
                     value={formData.spouseName}
-                    onChange={(e) => setFormData({ ...formData, spouseName: e.target.value })}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      const { tc: extractedTc, cleanText } = extractAndCleanTC(raw);
+                      if (extractedTc) {
+                        setFormData({
+                          ...formData,
+                          spouseName: cleanText || formData.spouseName,
+                          spouseTcNo: extractedTc,
+                        });
+                        return;
+                      }
+                      setFormData({ ...formData, spouseName: raw });
+                    }}
                     placeholder="Örn: Mehmet Demir"
                     className="block w-full px-3.5 py-2.5 border border-slate-200 rounded-xl text-sm bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500"
                   />
@@ -3089,7 +3114,15 @@ export default function ApplicationsPage() {
                     <input
                       type="text"
                       value={formData.neighborhood}
-                      onChange={(e) => setFormData({ ...formData, neighborhood: e.target.value })}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        const parsed = extractNeighborhoodAndAddress(raw);
+                        if (parsed.neighborhood && parsed.remainingAddress.length >= 2) {
+                          setFormData({ ...formData, neighborhood: parsed.neighborhood });
+                          return;
+                        }
+                        setFormData({ ...formData, neighborhood: raw });
+                      }}
                       placeholder="Örn: Fatih Mahallesi"
                       className="block w-full pl-10 pr-3.5 py-2.5 border border-slate-200 rounded-xl text-sm bg-slate-50 focus:bg-white focus:ring-2 focus:ring-blue-500"
                     />

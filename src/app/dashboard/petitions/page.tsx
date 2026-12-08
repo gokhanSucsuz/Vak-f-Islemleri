@@ -66,6 +66,11 @@ import {
   formatStaffDisplayTitle,
   replaceSuperAdminLabel,
 } from "@/lib/staffIdentity";
+import {
+  extractAndCleanTC,
+  extractNeighborhoodAndAddress,
+  formatCombinedAddress,
+} from "@/lib/turkish";
 
 type PetitionKind = "detayli" | "matbu" | "komur";
 type PetitionMainTab = "detayli" | "matbu" | "komur" | "istatistik";
@@ -1344,6 +1349,44 @@ export default function PetitionsPage() {
             tbl.style.border = "none";
             tbl.style.marginTop = "4pt";
           });
+
+          // Matbu 2 sütunlu alt tabloda sağ sütundaki Adı Soyadı ve İmza hücrelerini koru / onar
+          doc.querySelectorAll<HTMLTableRowElement>("table tr").forEach((tr) => {
+            const rowCells = Array.from(tr.children).filter(
+              (c): c is HTMLElement => c.tagName === "TD" || c.tagName === "TH"
+            );
+            if (rowCells.length >= 2) {
+              const leftTxt = (rowCells[0].textContent || "")
+                .replace(/\u00a0/g, " ")
+                .trim()
+                .toLocaleUpperCase("tr-TR");
+              const rightTxt = (rowCells[1].textContent || "")
+                .replace(/\u00a0/g, " ")
+                .trim()
+                .toLocaleUpperCase("tr-TR");
+
+              if (
+                (/^ADRES|^AÇIK\s*ADRES/.test(leftTxt) ||
+                  rowCells[0].querySelector('[data-live-field="citizenAddress"]')) &&
+                (rowCells[1].querySelector('[data-live-field="citizenAddress"]') ||
+                  (!rightTxt && !doc.querySelector('[data-live-field="citizenName"]'))) &&
+                !/AD[Iİ]?\s*(?:-\s*)?SOYAD/i.test(rightTxt)
+              ) {
+                rowCells[1].innerHTML =
+                  '<p style="margin:0;"><strong>Adı Soyadı:</strong> <span data-live-field="citizenName" style="font-weight:normal;">\u00a0</span></p>';
+              }
+
+              if (
+                (/^TEL|^CEP\s*TEL|^GSM/.test(leftTxt) ||
+                  rowCells[0].querySelector('[data-live-field="citizenPhone"]')) &&
+                (rowCells[1].querySelector('[data-live-field="citizenPhone"]') ||
+                  (!rightTxt && !/\b[İI]MZA\b/i.test(doc.body.textContent || ""))) &&
+                !/[İI]MZA/i.test(rightTxt)
+              ) {
+                rowCells[1].innerHTML = '<p style="margin:0;"><strong>İmza:</strong></p>';
+              }
+            }
+          });
         }
 
         doc.querySelectorAll<HTMLElement>("p, td, th").forEach((el) => {
@@ -1365,8 +1408,13 @@ export default function PetitionsPage() {
             el.style.paddingLeft = "0";
           }
 
+          if (/^[İI]mza\s*:?$/i.test(txt) && el.tagName.toLowerCase() === "p") {
+            el.innerHTML = `<strong>${txt}</strong>`;
+            return;
+          }
+
           const boldLabelMatch = txt.match(
-            /^(Ad[ıi]\s*Soyad[ıi]|T\.?\s*C\.?\s*Kimlik\s*(?:No|Numaras[ıi])?|Adres[iİ]?|Aç[ıi]k\s*Adres|Telefon(?:\s*No|\s*Numaras[ıi])?|Tel(?:\s*No)?)\s*:\s*(.*)$/i
+            /^(Ad[ıiIİ]?\s*(?:-\s*)?Soyad[ıiIİ]?|T\.?\s*C\.?\s*(?:Kimlik)?\s*(?:No|Numaras[ıiIİ])?|Adres[iİıI]?|Aç[ıiIİ]k\s*Adres|Telefon(?:\s*No|\s*Numaras[ıiIİ])?|Tel(?:\s*No)?)\s*:\s*(.*)$/i
           );
           if (boldLabelMatch && el.tagName.toLowerCase() === "p") {
             const label = boldLabelMatch[1].trim();
@@ -1377,7 +1425,7 @@ export default function PetitionsPage() {
             } else {
               const rest = (boldLabelMatch[2] || "\u00a0").toLocaleUpperCase("tr-TR");
               const upperLabel = label.toLocaleUpperCase("tr-TR");
-              const liveAttr = /AD[Iİ]\s*SOYAD/i.test(upperLabel)
+              const liveAttr = /AD[Iİ]?\s*(?:-\s*)?SOYAD/i.test(upperLabel)
                 ? ' data-live-field="citizenName"'
                 : /KİMLİK|T\.?\s*C/i.test(upperLabel)
                   ? ' data-live-field="tcNo"'
@@ -1491,6 +1539,17 @@ export default function PetitionsPage() {
       : cd.housingStatus === "Akraba Yanı / Kira Ödemiyor"
         ? "Akraba Yanı / Kira Ödemiyor"
         : "Ev Sahibi";
+    let rawNeighborhood = (cd.neighborhood || "").toLocaleUpperCase("tr-TR").trim();
+    let rawAddress = (cd.address || "").toLocaleUpperCase("tr-TR").trim();
+    if (!rawNeighborhood && rawAddress) {
+      const parsedAddr = extractNeighborhoodAndAddress(rawAddress);
+      if (parsedAddr.neighborhood) {
+        rawNeighborhood = parsedAddr.neighborhood;
+        if (parsedAddr.remainingAddress) {
+          rawAddress = parsedAddr.remainingAddress;
+        }
+      }
+    }
     return {
       householdNo: normalizeHouseholdNoClient(cd.householdNo),
       householdSize: String(Math.max(1, cd.householdSize || 1)),
@@ -1501,8 +1560,8 @@ export default function PetitionsPage() {
       debtAmount: String(cd.debtAmount ?? 0),
       debtDescription: (cd.debtDescription || "").toLocaleUpperCase("tr-TR"),
       phone: formatTurkishPhone(cd.phone || ""),
-      neighborhood: (cd.neighborhood || "").toLocaleUpperCase("tr-TR"),
-      address: (cd.address || "").toLocaleUpperCase("tr-TR"),
+      neighborhood: rawNeighborhood,
+      address: rawAddress,
       householdNotes: (cd.householdNotes || "").toLocaleUpperCase("tr-TR"),
     };
   };
@@ -1918,32 +1977,73 @@ export default function PetitionsPage() {
       });
     });
 
+    // Matbu dilekçede 2 sütunlu kenarlıksız alt tabloda sağ sütundaki Adı Soyadı ve İmza hücrelerini koru/onar
+    if (editorType === "matbu") {
+      root.querySelectorAll<HTMLTableRowElement>("table tr").forEach((tr) => {
+        const rowCells = Array.from(tr.children).filter(
+          (c): c is HTMLElement => c.tagName === "TD" || c.tagName === "TH"
+        );
+        if (rowCells.length >= 2) {
+          const leftTxt = normTr(rowCells[0].textContent || "");
+          const rightTxt = normTr(rowCells[1].textContent || "");
+
+          if (
+            (/^ADRES|^AÇIK\s*ADRES/.test(leftTxt) ||
+              rowCells[0].querySelector('[data-live-field="citizenAddress"]')) &&
+            (rowCells[1].querySelector('[data-live-field="citizenAddress"]') ||
+              (!rightTxt && !root.querySelector('[data-live-field="citizenName"]'))) &&
+            !/AD[Iİ]?\s*(?:-\s*)?SOYAD/i.test(rightTxt)
+          ) {
+            rowCells[1].innerHTML =
+              '<p style="margin:0;"><strong>Adı Soyadı:</strong> <span data-live-field="citizenName" style="font-weight:normal;">\u00a0</span></p>';
+          }
+
+          if (
+            (/^TEL|^CEP\s*TEL|^GSM/.test(leftTxt) ||
+              rowCells[0].querySelector('[data-live-field="citizenPhone"]')) &&
+            (rowCells[1].querySelector('[data-live-field="citizenPhone"]') ||
+              (!rightTxt && !/\b[İI]MZA\b/i.test(root.textContent || ""))) &&
+            !/[İI]MZA/i.test(rightTxt)
+          ) {
+            rowCells[1].innerHTML = '<p style="margin:0;"><strong>İmza:</strong></p>';
+          }
+        }
+      });
+    }
+
     const ensureFieldTargets = (
       field: string,
       labelRegex: RegExp,
       inlineRegex: RegExp
     ) => {
-      root.querySelectorAll("tr").forEach((tr) => {
-        const cells = Array.from(tr.children).filter(
-          (c): c is HTMLElement => c.tagName === "TD" || c.tagName === "TH"
-        );
-        cells.forEach((cell, idx) => {
-          const txt = normTr(cell.textContent || "");
-          if (labelRegex.test(txt)) {
-            const targetCell = getTargetCell(cells, idx);
-            if (
-              targetCell &&
-              !targetCell.querySelector("table") &&
-              !targetCell.querySelector(`[data-live-field="${field}"]`)
-            ) {
-              targetCell.setAttribute("data-value-cell", "true");
-              targetCell.style.fontWeight = "normal";
-              targetCell.innerHTML = `<p style="font-weight:normal;"><span data-live-field="${field}" style="font-weight:normal;">\u00a0</span></p>`;
-              enforceCellMinLines(targetCell, minLinesForCell);
+      if (editorType !== "matbu") {
+        root.querySelectorAll("tr").forEach((tr) => {
+          if (tr.closest('table[data-borderless="true"]')) return;
+          const cells = Array.from(tr.children).filter(
+            (c): c is HTMLElement => c.tagName === "TD" || c.tagName === "TH"
+          );
+          cells.forEach((cell, idx) => {
+            if (cell.querySelector("[data-live-field]")) return;
+            const txt = normTr(cell.textContent || "");
+            if (labelRegex.test(txt)) {
+              const targetCell = getTargetCell(cells, idx);
+              if (
+                targetCell &&
+                !targetCell.querySelector("table") &&
+                !targetCell.querySelector("[data-live-field]")
+              ) {
+                const targetTxt = normTr(targetCell.textContent || "");
+                if (!targetTxt || /^[_.\s…-]+$/.test(targetTxt)) {
+                  targetCell.setAttribute("data-value-cell", "true");
+                  targetCell.style.fontWeight = "normal";
+                  targetCell.innerHTML = `<p style="font-weight:normal;"><span data-live-field="${field}" style="font-weight:normal;">\u00a0</span></p>`;
+                  enforceCellMinLines(targetCell, minLinesForCell);
+                }
+              }
             }
-          }
+          });
         });
-      });
+      }
 
       root.querySelectorAll<HTMLElement>("p, td, th").forEach((el) => {
         if (el.querySelector("p, table")) return;
@@ -1957,7 +2057,7 @@ export default function PetitionsPage() {
             tmp.innerHTML = partHtml;
             const rawLine = (tmp.textContent || "").replace(/[\u00a0\u2003\u2002]/g, " ").trim();
             const upperLine = rawLine.toLocaleUpperCase("tr-TR");
-            if (inlineRegex.test(upperLine) && !tmp.querySelector(`[data-live-field="${field}"]`)) {
+            if (inlineRegex.test(upperLine) && !tmp.querySelector("[data-live-field]")) {
               const colonIdx = rawLine.indexOf(":");
               const labelPart = colonIdx >= 0 ? rawLine.slice(0, colonIdx + 1).trim() : rawLine;
               changed = true;
@@ -1971,6 +2071,8 @@ export default function PetitionsPage() {
           return;
         }
 
+        if (el.querySelector("[data-live-field]")) return;
+
         const rawTxt = (el.textContent || "").replace(/[\u00a0\u2003\u2002]/g, " ").trim();
         const upperTxt = rawTxt.toLocaleUpperCase("tr-TR");
         if (inlineRegex.test(upperTxt)) {
@@ -1983,8 +2085,8 @@ export default function PetitionsPage() {
 
     ensureFieldTargets(
       "citizenName",
-      /^(?:ADI\s*SOYADI|AD\s*SOYAD|AD\s*-\s*SOYAD|İSİM\s*SOYİSİM|DİLEKÇE\s*SAHİBİ(?:\s*ADI\s*SOYADI)?)\s*:?$/,
-      /^(?:ADI\s*SOYADI|AD\s*SOYAD|AD\s*-\s*SOYAD|İSİM\s*SOYİSİM|DİLEKÇE\s*SAHİBİ(?:\s*ADI\s*SOYADI)?)\s*:(?:[\s._…-]*)$/
+      /^(?:ADI\s*SOYADI|AD\s*SOYAD|AD\s*-\s*SOYAD|ADI\s*-\s*SOYADI|İSİM\s*SOYİSİM|DİLEKÇE\s*SAHİBİ(?:\s*ADI\s*SOYADI)?)\s*:?$/,
+      /^(?:ADI\s*SOYADI|AD\s*SOYAD|AD\s*-\s*SOYAD|ADI\s*-\s*SOYADI|İSİM\s*SOYİSİM|DİLEKÇE\s*SAHİBİ(?:\s*ADI\s*SOYADI)?)\s*:(?:[\s._…-]*)$/
     );
     ensureFieldTargets(
       "tcNo",
@@ -2006,12 +2108,12 @@ export default function PetitionsPage() {
       ensureFieldTargets(
         "citizenAddress",
         /^(?:ADRES[İI]?|AÇIK\s*ADRES[İI]?|[İI]KAMETGAH\s*ADRES[İI]?|EV\s*ADRES[İI]?)\s*:?$/,
-        /^(?:ADRES[İI]?|AÇIK\s*ADRES[İI]?|[İI]KAMETGAH\s*ADRES[İI]?|EV\s*ADRES[İI]?)\s*:.*$/
+        /^(?:ADRES[İI]?|AÇIK\s*ADRES[İI]?|[İI]KAMETGAH\s*ADRES[İI]?|EV\s*ADRES[İI]?)\s*:(?:[\s._…-]*)$/
       );
       ensureFieldTargets(
         "citizenPhone",
         /^(?:TELEFON(?:\s*NO|\s*NUMARASI)?|CEP\s*TELEFONU|TEL(?:\s*NO)?|[İI]LET[İI]Ş[İI]M(?:\s*NO)?|GSM)\s*:?$/,
-        /^(?:TELEFON(?:\s*NO|\s*NUMARASI)?|CEP\s*TELEFONU|TEL(?:\s*NO)?|[İI]LET[İI]Ş[İI]M(?:\s*NO)?|GSM)\s*:.*$/
+        /^(?:TELEFON(?:\s*NO|\s*NUMARASI)?|CEP\s*TELEFONU|TEL(?:\s*NO)?|[İI]LET[İI]Ş[İI]M(?:\s*NO)?|GSM)\s*:(?:[\s._…-]*)$/
       );
 
       // Eğer matbu şablonda Adres veya Telefon satırı mevcut değilse Adı Soyadı / T.C. Kimlik bloğunun hemen altına ekle
@@ -2347,7 +2449,7 @@ export default function PetitionsPage() {
       "coal_address",
       /^(?:ADRES[İI]?|AÇIK\s*ADRES[İI]?|[İI]KAMETGAH\s*ADRES[İI]?|EV\s*ADRES[İI]?)\s*:?$/,
       /^(?:ADRES[İI]?|AÇIK\s*ADRES[İI]?|[İI]KAMETGAH\s*ADRES[İI]?|EV\s*ADRES[İI]?)\s*:(?:[\s._…-]*)$/,
-      [nextForm.neighborhood, nextForm.address].filter(Boolean).join(" ")
+      formatCombinedAddress(nextForm.neighborhood, nextForm.address, " ")
     );
 
     bindCoalField(
@@ -2510,14 +2612,27 @@ export default function PetitionsPage() {
 
       const domName = cleanLive('[data-live-field="citizenName"]');
       if (domName !== null) {
-        const upper = domName.toLocaleUpperCase("tr-TR");
-        if (upper !== citizenName) setCitizenName(upper);
+        const { tc: extractedTcFromDom, cleanText: cleanedDomName } = extractAndCleanTC(domName);
+        if (extractedTcFromDom) {
+          const upperClean = (cleanedDomName || citizenName).toLocaleUpperCase("tr-TR");
+          if (upperClean !== citizenName) setCitizenName(upperClean);
+          if (extractedTcFromDom !== tcNo) setTcNo(extractedTcFromDom);
+          root.querySelectorAll<HTMLElement>('[data-live-field="citizenName"]').forEach((el) => {
+            el.textContent = upperClean || "\u00a0";
+          });
+          root.querySelectorAll<HTMLElement>('[data-live-field="tcNo"]').forEach((el) => {
+            el.textContent = extractedTcFromDom;
+          });
+        } else {
+          const upper = domName.toLocaleUpperCase("tr-TR");
+          if (upper !== citizenName) setCitizenName(upper);
+        }
       }
 
       const domTc = cleanLive('[data-live-field="tcNo"]');
       if (domTc !== null) {
         const digits = domTc.replace(/\D/g, "").slice(0, 11);
-        if (digits !== tcNo) setTcNo(digits);
+        if (digits && digits !== tcNo) setTcNo(digits);
       }
 
       if (editorType === "matbu") {
@@ -3297,6 +3412,24 @@ export default function PetitionsPage() {
                     type="text"
                     value={citizenName}
                     onChange={(e) => {
+                      const raw = e.target.value;
+                      const { tc: extractedTc, cleanText } = extractAndCleanTC(raw);
+                      if (extractedTc) {
+                        const nextName = (cleanText || citizenName).toLocaleUpperCase("tr-TR");
+                        setCitizenName(nextName);
+                        setTcNo(extractedTc);
+                        setIsEditorDirty(true);
+                        scheduleCaretRestore(e.target, nextName.length, nextName.length);
+                        syncLiveFieldsToEditor(
+                          nextName,
+                          extractedTc,
+                          subject,
+                          editorDateStr,
+                          citizenAddress,
+                          citizenPhone
+                        );
+                        return;
+                      }
                       const val = applyUppercaseKeepCaret(e.target);
                       setCitizenName(val);
                       setIsEditorDirty(true);
@@ -3320,9 +3453,30 @@ export default function PetitionsPage() {
                   <input
                     type="text"
                     inputMode="numeric"
-                    maxLength={11}
                     value={tcNo}
                     onChange={(e) => {
+                      const raw = e.target.value;
+                      const { tc: extractedTc, cleanText } = extractAndCleanTC(raw);
+                      if (extractedTc && cleanText.length >= 2) {
+                        const nextName = citizenName.trim()
+                          ? citizenName
+                          : cleanText.toLocaleUpperCase("tr-TR");
+                        if (!citizenName.trim()) {
+                          setCitizenName(nextName);
+                        }
+                        setTcNo(extractedTc);
+                        setIsEditorDirty(true);
+                        scheduleCaretRestore(e.target, extractedTc.length, extractedTc.length);
+                        syncLiveFieldsToEditor(
+                          nextName,
+                          extractedTc,
+                          subject,
+                          editorDateStr,
+                          citizenAddress,
+                          citizenPhone
+                        );
+                        return;
+                      }
                       const val = applyDigitsKeepCaret(e.target, 11);
                       setTcNo(val);
                       setIsEditorDirty(true);
@@ -3674,6 +3828,17 @@ export default function PetitionsPage() {
                     value={citizenName}
                     onFocus={() => setActiveExcelCell("A1")}
                     onChange={(e) => {
+                      const raw = e.target.value;
+                      const { tc: extractedTc, cleanText } = extractAndCleanTC(raw);
+                      if (extractedTc) {
+                        const nextName = (cleanText || citizenName).toLocaleUpperCase("tr-TR");
+                        setCitizenName(nextName);
+                        setTcNo(extractedTc);
+                        setIsEditorDirty(true);
+                        scheduleCaretRestore(e.target, nextName.length, nextName.length);
+                        syncLiveFieldsToEditor(nextName, extractedTc, subject, editorDateStr);
+                        return;
+                      }
                       const val = applyUppercaseKeepCaret(e.target);
                       setCitizenName(val);
                       setIsEditorDirty(true);
@@ -3703,6 +3868,21 @@ export default function PetitionsPage() {
                     value={tcNo}
                     onFocus={() => setActiveExcelCell("B1")}
                     onChange={(e) => {
+                      const raw = e.target.value;
+                      const { tc: extractedTc, cleanText } = extractAndCleanTC(raw);
+                      if (extractedTc && cleanText.length >= 2) {
+                        const nextName = citizenName.trim()
+                          ? citizenName
+                          : cleanText.toLocaleUpperCase("tr-TR");
+                        if (!citizenName.trim()) {
+                          setCitizenName(nextName);
+                        }
+                        setTcNo(extractedTc);
+                        setIsEditorDirty(true);
+                        scheduleCaretRestore(e.target, extractedTc.length, extractedTc.length);
+                        syncLiveFieldsToEditor(nextName, extractedTc, subject, editorDateStr);
+                        return;
+                      }
                       const val = applyDigitsKeepCaret(e.target, 11);
                       setTcNo(val);
                       setIsEditorDirty(true);
@@ -4249,6 +4429,26 @@ export default function PetitionsPage() {
                     value={coalForm.neighborhood}
                     onFocus={() => setActiveExcelCell("A4")}
                     onChange={(e) => {
+                      const raw = e.target.value;
+                      const parsed = extractNeighborhoodAndAddress(raw);
+                      if (parsed.neighborhood && parsed.remainingAddress.length >= 2) {
+                        const next = {
+                          ...coalForm,
+                          neighborhood: parsed.neighborhood,
+                          address: coalForm.address.trim()
+                            ? coalForm.address
+                            : parsed.remainingAddress,
+                        };
+                        setCoalForm(next);
+                        setIsEditorDirty(true);
+                        scheduleCaretRestore(
+                          e.target,
+                          parsed.neighborhood.length,
+                          parsed.neighborhood.length
+                        );
+                        syncCoalFieldsToEditor(next, editorDateStr);
+                        return;
+                      }
                       const val = applyUppercaseKeepCaret(e.target);
                       const next = { ...coalForm, neighborhood: val };
                       setCoalForm(next);
@@ -4279,8 +4479,33 @@ export default function PetitionsPage() {
                     value={coalForm.address}
                     onFocus={() => setActiveExcelCell("B4")}
                     onChange={(e) => {
+                      const raw = e.target.value;
+                      const parsed = extractNeighborhoodAndAddress(raw);
+                      if (parsed.neighborhood && parsed.remainingAddress.length > 0) {
+                        const next = {
+                          ...coalForm,
+                          neighborhood: parsed.neighborhood,
+                          address: parsed.remainingAddress,
+                        };
+                        setCoalForm(next);
+                        setIsEditorDirty(true);
+                        scheduleCaretRestore(
+                          e.target,
+                          parsed.remainingAddress.length,
+                          parsed.remainingAddress.length
+                        );
+                        syncCoalFieldsToEditor(next, editorDateStr);
+                        return;
+                      }
                       const val = applyUppercaseKeepCaret(e.target);
-                      const next = { ...coalForm, address: val };
+                      const next = {
+                        ...coalForm,
+                        neighborhood:
+                          !coalForm.neighborhood.trim() && parsed.neighborhood
+                            ? parsed.neighborhood
+                            : coalForm.neighborhood,
+                        address: val,
+                      };
                       setCoalForm(next);
                       setIsEditorDirty(true);
                       syncCoalFieldsToEditor(next, editorDateStr);

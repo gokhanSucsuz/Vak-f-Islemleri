@@ -24,7 +24,7 @@ import {
   MapPin,
   FileText,
 } from "lucide-react";
-import { turkishIncludes, extractTC, exportToExcel } from "@/lib/turkish";
+import { turkishIncludes, extractTC, extractAndCleanTC, exportToExcel } from "@/lib/turkish";
 import { toLocalDateInputValue, toLocalDayStartISO, toLocalDayEndISO } from "@/lib/date";
 import { registerTurkishFont } from "@/lib/pdfFont";
 import ModernConfirmDialog, { DialogType } from "@/components/ModernConfirmDialog";
@@ -257,12 +257,19 @@ export default function InKindAidPage() {
   };
 
   const handleCitizenNameChange = (val: string) => {
-    setFormData((prev) => ({ ...prev, citizenName: val }));
-    const extracted = extractTC(val);
-    const nextTc = !formData.tcNo && extracted && extracted.length === 11 ? extracted : formData.tcNo;
-    if (!formData.tcNo && extracted && extracted.length === 11) {
-      setFormData((prev) => ({ ...prev, tcNo: extracted }));
+    const { tc: extracted, cleanText } = extractAndCleanTC(val);
+    if (extracted && extracted.length === 11) {
+      const nextName = cleanText || formData.citizenName;
+      setFormData((prev) => ({
+        ...prev,
+        citizenName: nextName,
+        tcNo: extracted,
+      }));
+      checkRecentDelivery(extracted, undefined, nextName);
+      return;
     }
+    setFormData((prev) => ({ ...prev, citizenName: val }));
+    const nextTc = formData.tcNo;
     if ((nextTc && nextTc.length === 11) || val.trim().length >= 3) {
       checkRecentDelivery(nextTc, undefined, val);
     } else {

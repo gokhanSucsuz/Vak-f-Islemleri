@@ -132,22 +132,123 @@ export function extractTC(text: string): string | null {
 
 /**
  * Metin içindeki 11 haneli T.C. Kimlik Numarasını ayıklar ve metinden temizler
+ * Örn: "Aleyna ÖRZ  30691477232" -> { tc: "30691477232", cleanText: "Aleyna ÖRZ" }
  * Örn: "12345678901 AHMET YILMAZ" -> { tc: "12345678901", cleanText: "AHMET YILMAZ" }
  */
 export function extractAndCleanTC(text: string): { tc: string | null; cleanText: string } {
   if (!text) return { tc: null, cleanText: "" };
   const str = String(text).trim();
-  const match = str.match(/\b\d{11}\b/) || str.match(/\d{11}/);
+  const match = str.match(/\b(\d{11})\b/) || str.match(/(?:^|\D)(\d{11})(?:\D|$)/);
   if (!match) {
     return { tc: null, cleanText: str };
   }
-  const tc = match[0];
+  const tc = match[1] || match[0];
   const cleanText = str
     .replace(tc, "")
-    .replace(/[()\[\]\-–—:]/g, " ")
+    .replace(/\b(?:T\.?\s*C\.?\s*(?:K[İI]ML[İI]K)?\s*(?:NO|NUMARASI)?|TCKN)\b/gi, " ")
+    .replace(/[()\[\]{}\-–—:/|,;\t\r\n]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
   return { tc, cleanText };
+}
+
+/**
+ * Açık adres metninden (örn: "ÇAVUŞBEY MAH. CAMBAZLAR SK. No: 19 EDİRNE MERKEZ/EDİRNE")
+ * mahalle veya köy bilgisini ("ÇAVUŞBEY MAH." / "TAYAKADIN KÖYÜ") ve kalan açık adresi
+ * ("CAMBAZLAR SK. NO: 19 EDİRNE MERKEZ/EDİRNE") otomatik ayrıştırır.
+ */
+export function extractNeighborhoodAndAddress(rawAddress: string): {
+  neighborhood: string | null;
+  remainingAddress: string;
+  fullAddress: string;
+} {
+  if (!rawAddress) {
+    return { neighborhood: null, remainingAddress: "", fullAddress: "" };
+  }
+
+  const upper = String(rawAddress)
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLocaleUpperCase("tr-TR");
+
+  if (!upper) {
+    return { neighborhood: null, remainingAddress: "", fullAddress: "" };
+  }
+
+  const streetTokenRegex =
+    /\b(?:SK\.?|SOK\.?|SOKAK|SOKAĞI|CAD\.?|CADDE|CADDES[İI]|BLV\.?|BULVAR|BULVARI|KÜME|NO|APT\.?|APARTMAN[I]?|S[İI]TES[İI]|BLOK|DA[İI]RE|KAT|[İI]Ç\s*KAPI|DIŞ\s*KAPI)\b/i;
+
+  // 1. Adres başında Mahalle deseni (Örn: "ÇAVUŞBEY MAH. CAMBAZLAR SK. NO: 19...")
+  const mahStartMatch = upper.match(
+    /^(?:(?:ED[İI]RNE\s+)?MERKEZ\s*[/-]?\s*)?((?:[0-9]+\.\s*|[IİV]+\.\s*)?[A-ZÇĞİÖŞÜ0-9]+(?:\s+[A-ZÇĞİÖŞÜ0-9]+){0,3}?)\s+(MAHALLES[İI]|MAH\.?)(?=\s|[.,/-]|$)\s*[.,/-]*\s*(.*)$/i
+  );
+  if (mahStartMatch) {
+    const namePart = mahStartMatch[1].replace(/\s+/g, " ").trim();
+    const restPart = (mahStartMatch[3] || "").replace(/^[.,/\-\s]+/, "").trim();
+    if (namePart && !streetTokenRegex.test(namePart)) {
+      return {
+        neighborhood: `${namePart} MAH.`,
+        remainingAddress: restPart,
+        fullAddress: upper,
+      };
+    }
+  }
+
+  // 2. Adres başında Köy / Belde deseni (Örn: "TAYAKADIN KÖYÜ KÖY SOKAĞI NO: 45...")
+  const koyStartMatch = upper.match(
+    /^(?:(?:ED[İI]RNE\s+)?MERKEZ\s*[/-]?\s*)?([A-ZÇĞİÖŞÜ0-9]+(?:\s+[A-ZÇĞİÖŞÜ0-9]+){0,3}?)\s+(KÖYÜ|KÖY\.?|BELDES[İI])(?=\s|[.,/-]|$)\s*[.,/-]*\s*(.*)$/i
+  );
+  if (koyStartMatch) {
+    const namePart = koyStartMatch[1].replace(/\s+/g, " ").trim();
+    const suffixRaw = koyStartMatch[2].toLocaleUpperCase("tr-TR");
+    const restPart = (koyStartMatch[3] || "").replace(/^[.,/\-\s]+/, "").trim();
+    if (namePart && !streetTokenRegex.test(namePart)) {
+      const normalizedSuffix = suffixRaw.startsWith("BELDE") ? "BELDESİ" : "KÖYÜ";
+      const cleanBase = namePart.replace(/\s+KÖYÜ?$/i, "").trim();
+      return {
+        neighborhood: `${cleanBase} ${normalizedSuffix}`,
+        remainingAddress: restPart,
+        fullAddress: upper,
+      };
+    }
+  }
+
+  return {
+    neighborhood: null,
+    remainingAddress: upper,
+    fullAddress: upper,
+  };
+}
+
+/**
+ * Mahalle/Köy ve Açık Adres alanlarını birleştirirken mükerrer mahalle yazımını önler.
+ */
+export function formatCombinedAddress(
+  neighborhood?: string | null,
+  address?: string | null,
+  separator = " "
+): string {
+  const nb = (neighborhood || "").replace(/\s+/g, " ").trim();
+  const addr = (address || "").replace(/\s+/g, " ").trim();
+  if (!nb && !addr) return "";
+  if (!nb) return addr;
+  if (!addr) return nb;
+
+  const nbUpper = nb.toLocaleUpperCase("tr-TR").replace(/\.$/, "").trim();
+  const addrUpper = addr.toLocaleUpperCase("tr-TR");
+  if (
+    addrUpper === nbUpper ||
+    addrUpper === `${nbUpper}.` ||
+    addrUpper.startsWith(`${nbUpper} `) ||
+    addrUpper.startsWith(`${nbUpper}. `) ||
+    addrUpper.startsWith(`${nbUpper} -`) ||
+    addrUpper.startsWith(`${nbUpper}. -`)
+  ) {
+    return addr;
+  }
+
+  return `${nb}${separator}${addr}`;
 }
 
 /**
