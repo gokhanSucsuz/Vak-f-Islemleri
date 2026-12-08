@@ -360,6 +360,7 @@ export default function PetitionsPage() {
   const [activeTab, setActiveTab] = useState<PetitionMainTab>("detayli");
   const [typeFilter, setTypeFilter] = useState<PetitionFilterType>("detayli");
   const [coalFilter, setCoalFilter] = useState<CoalQuickFilter>("all");
+  const [staffFilter, setStaffFilter] = useState<string>("all");
   const [sortBy, setSortBy] = useState<PetitionSortBy>("date_desc");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(50);
@@ -371,6 +372,7 @@ export default function PetitionsPage() {
     matbuCount: number;
     komurCount: number;
     coalStats: {
+      filteredKomurCount?: number;
       eligibleCount: number;
       overLimitCount: number;
       renterCount: number;
@@ -381,8 +383,10 @@ export default function PetitionsPage() {
       totalHouseholdMembers: number;
     };
     staffBreakdown: Array<{
+      userId: string;
       name: string;
       email: string;
+      role?: string;
       detayli: number;
       matbu: number;
       komur: number;
@@ -394,6 +398,7 @@ export default function PetitionsPage() {
     matbuCount: 0,
     komurCount: 0,
     coalStats: {
+      filteredKomurCount: 0,
       eligibleCount: 0,
       overLimitCount: 0,
       renterCount: 0,
@@ -809,6 +814,7 @@ export default function PetitionsPage() {
         limit: String(pageSize),
         type: typeFilter,
         coalFilter: typeFilter === "komur" ? coalFilter : "all",
+        staffId: staffFilter,
         sortBy,
       });
       if (debouncedSearch.trim()) params.set("search", debouncedSearch.trim());
@@ -829,6 +835,10 @@ export default function PetitionsPage() {
         matbuCount: data.stats?.matbuCount || 0,
         komurCount: data.stats?.komurCount || 0,
         coalStats: {
+          filteredKomurCount:
+            typeof data.stats?.coalStats?.filteredKomurCount === "number"
+              ? data.stats.coalStats.filteredKomurCount
+              : data.stats?.komurCount || 0,
           eligibleCount: data.stats?.coalStats?.eligibleCount || 0,
           overLimitCount: data.stats?.coalStats?.overLimitCount || 0,
           renterCount: data.stats?.coalStats?.renterCount || 0,
@@ -847,7 +857,7 @@ export default function PetitionsPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize, typeFilter, coalFilter, sortBy, debouncedSearch]);
+  }, [page, pageSize, typeFilter, coalFilter, staffFilter, sortBy, debouncedSearch]);
 
   useEffect(() => {
     fetchTemplates();
@@ -2968,6 +2978,7 @@ export default function PetitionsPage() {
       limit: "5000",
       type: "komur",
       coalFilter: activeTab === "komur" ? coalFilter : "all",
+      staffId: staffFilter,
       sortBy: effectiveSort,
     });
     if (debouncedSearch.trim() && activeTab === "komur") {
@@ -3277,6 +3288,52 @@ export default function PetitionsPage() {
     }
     return { eligibleCount, overLimitCount, renterCount, debtorCount, count: coalItems.length };
   }, [petitions, povertyThreshold]);
+
+  const selectedStaffObj = useMemo(
+    () =>
+      staffFilter !== "all"
+        ? stats.staffBreakdown.find((s) => s.userId === staffFilter) || null
+        : null,
+    [staffFilter, stats.staffBreakdown]
+  );
+
+  const getStaffActiveTabCount = useCallback(
+    (st: { detayli: number; matbu: number; komur: number; total: number }) => {
+      if (activeTab === "detayli") return st.detayli;
+      if (activeTab === "matbu") return st.matbu;
+      if (activeTab === "komur") return st.komur;
+      return st.total;
+    },
+    [activeTab]
+  );
+
+  const activeTabTotalCount =
+    activeTab === "detayli"
+      ? stats.detayliCount
+      : activeTab === "matbu"
+        ? stats.matbuCount
+        : activeTab === "komur"
+          ? stats.komurCount
+          : stats.totalCount;
+
+  const activeTabTypeShortLabel =
+    activeTab === "detayli"
+      ? "Detaylı"
+      : activeTab === "matbu"
+        ? "Matbu"
+        : activeTab === "komur"
+          ? "Kömür"
+          : "Toplam";
+
+  const sortedStaffForActiveTab = useMemo(() => {
+    return [...stats.staffBreakdown].sort((a, b) => {
+      const countA = getStaffActiveTabCount(a);
+      const countB = getStaffActiveTabCount(b);
+      if (countB !== countA) return countB - countA;
+      if (b.total !== a.total) return b.total - a.total;
+      return a.name.localeCompare(b.name, "tr");
+    });
+  }, [stats.staffBreakdown, getStaffActiveTabCount]);
 
   // =========================================================================
   // SAYFA İÇİ WORD DİLEKÇE EDİTÖRÜ GÖRÜNÜMÜ
@@ -4992,8 +5049,15 @@ export default function PetitionsPage() {
                   ? "bg-indigo-100 text-indigo-800"
                   : "bg-black/25 text-white"
               }`}
+              title={
+                selectedStaffObj
+                  ? `Seçili Personel: ${selectedStaffObj.detayli} Detaylı Dilekçe (Kurum Toplamı: ${stats.detayliCount})`
+                  : `Toplam Detaylı Dilekçe: ${stats.detayliCount}`
+              }
             >
-              {stats.detayliCount}
+              {selectedStaffObj
+                ? `${selectedStaffObj.detayli} / ${stats.detayliCount}`
+                : stats.detayliCount}
             </span>
           </button>
 
@@ -5020,8 +5084,15 @@ export default function PetitionsPage() {
                   ? "bg-emerald-100 text-emerald-800"
                   : "bg-black/25 text-white"
               }`}
+              title={
+                selectedStaffObj
+                  ? `Seçili Personel: ${selectedStaffObj.matbu} Matbu Dilekçe (Kurum Toplamı: ${stats.matbuCount})`
+                  : `Toplam Matbu Dilekçe: ${stats.matbuCount}`
+              }
             >
-              {stats.matbuCount}
+              {selectedStaffObj
+                ? `${selectedStaffObj.matbu} / ${stats.matbuCount}`
+                : stats.matbuCount}
             </span>
           </button>
 
@@ -5046,8 +5117,15 @@ export default function PetitionsPage() {
               className={`px-2 py-0.5 rounded-md text-[11px] font-black tabular-nums ${
                 activeTab === "komur" ? "bg-black/25 text-white" : "bg-black/25 text-amber-200"
               }`}
+              title={
+                selectedStaffObj
+                  ? `Seçili Personel: ${selectedStaffObj.komur} Kömür Dilekçesi (Kurum Toplamı: ${stats.komurCount})`
+                  : `Toplam Kömür Yardımı Dilekçesi: ${stats.komurCount}`
+              }
             >
-              {stats.komurCount}
+              {selectedStaffObj
+                ? `${selectedStaffObj.komur} / ${stats.komurCount}`
+                : stats.komurCount}
             </span>
           </button>
 
@@ -5408,11 +5486,11 @@ export default function PetitionsPage() {
         /* SEKMELER 1-2-3: KOMPAKT TEK KART İÇİ ARAMA, FİLTRE VE ZEBRA TABLO  */
         /* ================================================================= */
         <div className="gov-card rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden print:hidden">
-          {/* Üst Kompakt Arama & Sıralama Barı */}
+          {/* Üst Kompakt Arama, Personel Filtresi & Sıralama Barı */}
           <div className="px-3.5 py-2.5 sm:px-4 sm:py-3 bg-slate-50/90 border-b border-slate-200/80 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-            {/* Sol: Aktif Sekme Başlığı + Kompakt Arama Kutusu */}
+            {/* Sol: Aktif Sekme Başlığı + Seçili Personel Sayacı + Kompakt Arama Kutusu */}
             <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1 min-w-0">
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
                 <h2
                   id="petitions-list-heading"
                   className="text-xs sm:text-sm font-extrabold text-slate-900 whitespace-nowrap flex items-center gap-1.5"
@@ -5437,6 +5515,34 @@ export default function PetitionsPage() {
                 <span className="px-2 py-0.5 rounded-md bg-slate-200/80 text-slate-800 text-xs font-black tabular-nums">
                   {totalRecords}
                 </span>
+
+                {selectedStaffObj && (
+                  <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-blue-50 border border-blue-200 text-blue-900 text-xs font-extrabold whitespace-nowrap">
+                    <UserIcon className="w-3.5 h-3.5 text-blue-600 shrink-0" />
+                    <span>
+                      {formatStaffDisplayName(
+                        selectedStaffObj.name,
+                        selectedStaffObj.role,
+                        selectedStaffObj.email,
+                        "Personel"
+                      )}
+                    </span>
+                    <span className="px-1.5 py-0.2 rounded bg-blue-600 text-white text-[11px] font-black tabular-nums">
+                      {getStaffActiveTabCount(selectedStaffObj)} {activeTabTypeShortLabel} Dilekçe
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStaffFilter("all");
+                        setPage(1);
+                      }}
+                      title="Personel filtresini kaldır ve tüm personelleri göster"
+                      className="ml-0.5 p-0.5 rounded hover:bg-blue-200/70 text-blue-700 hover:text-red-700 transition-colors"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </span>
+                )}
               </div>
 
               {/* Kompakt Ara-Bul Input */}
@@ -5472,8 +5578,46 @@ export default function PetitionsPage() {
               </div>
             </div>
 
-            {/* Sağ: Sıralama & Sayfa Başına Kayıt Seçici (50, 100, 250, 500) */}
+            {/* Sağ: Personele Göre Filtreleme & Sıralama & Sayfa Başına Kayıt Seçici (50, 100, 250, 500) */}
             <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {/* Personele Göre Filtreleme (Aktif Sekmedeki Dilekçe Sayısı İle) */}
+              <div className="inline-flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5 text-slate-400 hidden sm:inline shrink-0" />
+                <select
+                  id="petitions-staff-filter-select"
+                  value={staffFilter}
+                  onChange={(e) => {
+                    setStaffFilter(e.target.value);
+                    setPage(1);
+                  }}
+                  aria-label="Personele göre dilekçe filtrele"
+                  title="Personele Göre Filtrele (Aktif sekmedeki dilekçe sayısı parantez içinde gösterilir)"
+                  className={`h-9 px-2.5 rounded-xl border text-xs font-bold focus:outline-none transition-colors ${
+                    staffFilter !== "all"
+                      ? "border-blue-500 bg-blue-50/90 text-blue-950 ring-2 ring-blue-500/15"
+                      : "border-slate-300 bg-white hover:border-blue-400 text-slate-700 focus:border-blue-600"
+                  }`}
+                >
+                  <option value="all">
+                    Tüm Personeller ({activeTabTotalCount} {activeTabTypeShortLabel})
+                  </option>
+                  {sortedStaffForActiveTab.map((st) => {
+                    const displayName = formatStaffDisplayName(
+                      st.name,
+                      st.role,
+                      st.email,
+                      "Personel"
+                    );
+                    const tabCount = getStaffActiveTabCount(st);
+                    return (
+                      <option key={st.userId || st.email || st.name} value={st.userId}>
+                        {displayName} ({tabCount} {activeTabTypeShortLabel})
+                      </option>
+                    );
+                  })}
+                </select>
+              </div>
+
               <div className="inline-flex items-center gap-1.5">
                 <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400 hidden sm:inline" />
                 <select
@@ -5550,7 +5694,9 @@ export default function PetitionsPage() {
                   }`}
                 >
                   <span>Tümü</span>
-                  <span className="tabular-nums opacity-80">({stats.komurCount})</span>
+                  <span className="tabular-nums opacity-80">
+                    ({stats.coalStats.filteredKomurCount ?? stats.komurCount})
+                  </span>
                 </button>
 
                 <button

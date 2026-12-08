@@ -447,6 +447,8 @@ export async function GET(req: Request) {
     const hasValidStaffFilter = staffId !== "all" && mongoose.Types.ObjectId.isValid(staffId);
     if (hasValidStaffFilter) {
       query.createdBy = new mongoose.Types.ObjectId(staffId);
+    } else if (staffId === "unknown") {
+      query.createdBy = { $in: [null, undefined] };
     }
 
     const encryptedMode = isEncryptionEnabled();
@@ -496,6 +498,8 @@ export async function GET(req: Request) {
     const coalDocsStatsQuery: any = { petitionType: "komur" };
     if (type === "komur" && hasValidStaffFilter) {
       coalDocsStatsQuery.createdBy = new mongoose.Types.ObjectId(staffId);
+    } else if (type === "komur" && staffId === "unknown") {
+      coalDocsStatsQuery.createdBy = { $in: [null, undefined] };
     }
     const allCoalDocsPromise = Petition.find(coalDocsStatsQuery)
       .select("coalData")
