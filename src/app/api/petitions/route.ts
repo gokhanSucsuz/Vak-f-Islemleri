@@ -811,15 +811,58 @@ export async function POST(req: Request) {
       );
     }
 
-    if (petitionType === "komur" && !coalData?.householdNo) {
-      return NextResponse.json(
-        {
-          error:
-            "Kömür yardımı dilekçesinde Hane No girişi zorunludur! Lütfen geçerli bir Hane No girin.",
-          code: "MISSING_HOUSEHOLD_NO",
-        },
-        { status: 400 }
-      );
+    if (petitionType === "komur") {
+      if (!coalData?.householdNo) {
+        return NextResponse.json(
+          {
+            error:
+              "Kömür yardımı dilekçesinde Hane No girişi zorunludur! Lütfen geçerli bir Hane No girin.",
+            code: "MISSING_HOUSEHOLD_NO",
+          },
+          { status: 400 }
+        );
+      }
+      if (!coalData?.phone || coalData.phone.replace(/\D/g, "").length < 10) {
+        return NextResponse.json(
+          {
+            error:
+              "Kömür yardımı dilekçesinde geçerli bir Telefon Numarası (D1) girişi zorunludur!",
+            code: "MISSING_PHONE",
+          },
+          { status: 400 }
+        );
+      }
+      if (!coalData?.neighborhood?.trim() || !coalData?.address?.trim()) {
+        return NextResponse.json(
+          {
+            error:
+              "Kömür yardımı dilekçesinde Mahalle / Köy (A4) ve Açık Adres (B4:C4) alanlarının girişi zorunludur!",
+            code: "MISSING_ADDRESS",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
+    if (petitionType === "matbu") {
+      if (!coalData?.address?.trim()) {
+        return NextResponse.json(
+          {
+            error: "Matbu dilekçede Adres alanının girişi zorunludur!",
+            code: "MISSING_ADDRESS",
+          },
+          { status: 400 }
+        );
+      }
+      if (!coalData?.phone || coalData.phone.replace(/\D/g, "").length < 10) {
+        return NextResponse.json(
+          {
+            error: "Matbu dilekçede geçerli bir Telefon Numarası girişi zorunludur!",
+            code: "MISSING_PHONE",
+          },
+          { status: 400 }
+        );
+      }
     }
 
     await dbConnect();

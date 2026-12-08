@@ -206,194 +206,6 @@ function computeCaretForTransformedValue(
     : transformedLen;
 }
 
-const TWO_WORD_VILLAGE_PREFIXES = new Set([
-  "BÜYÜK",
-  "KÜÇÜK",
-  "YENİ",
-  "ESKİ",
-  "AŞAĞI",
-  "YUKARI",
-  "ORTA",
-  "HACI",
-  "SARAY",
-  "KARA",
-  "AK",
-  "ŞEHİT",
-  "GAZİ",
-  "UZUN",
-  "ÇÖMLEK",
-]);
-
-function formatParsedVillageName(rawName: string): string {
-  const clean = rawName.replace(/[,;./-]+$/g, "").replace(/\s+/g, " ").trim();
-  if (!clean) return "";
-  if (/\bKÖYÜ$/.test(clean)) return clean;
-  if (/\bKÖY$/.test(clean)) return `${clean.slice(0, -3).trim()} KÖYÜ`;
-  return `${clean} KÖYÜ`;
-}
-
-/**
- * MERNİS / BSYBS / e-Devlet tam adres metnini otomatik olarak Mahalle veya Köy olarak ayrıştırır:
- * - Mahalle örneği: "ÇAVUŞBEY MAH. SIKÇA MURAT CAMİ SK. No: 12/1 EDİRNE MERKEZ/EDİRNE"
- * - Köy örneği: "TAYAKADIN KÖYÜN KENDİSİ KÜME EVLERİ No: 516 EDİRNE MERKEZ/EDİRNE"
- * - Kural: MAH./MAHALLESİ veya SK./SOK./SOKAK (veya CAD./BLV.) ifadesi olmayan tam adresler KÖY olarak ayrıştırılır.
- */
-function parseTurkishOfficialAddress(rawInput: string | undefined | null): {
-  neighborhood: string;
-  address: string;
-  kind: "mahalle" | "koy";
-} | null {
-  if (!rawInput) return null;
-  const upper = String(rawInput)
-    .replace(/[\r\n\t]+/g, " ")
-    .replace(/^(?:ADRES[İI]?|AÇIK\s*ADRES[İI]?|[İI]KAMETGAH(?:\s*ADRES[İI])?)\s*:\s*/i, "")
-    .toLocaleUpperCase("tr-TR")
-    .replace(/\s+/g, " ")
-    .trim();
-
-  if (!upper) return null;
-
-  // 1. Açıkça "KÖYÜN KENDİSİ" veya "<AD> KÖYÜ ..." içeren köy adresleri
-  const koyunKendisiMatch = upper.match(
-    /^(.+?)\s+(?:KÖYÜ\s+)?(KÖYÜN\s+KEND[İI]S[İI]\b[\s\S]*)$/
-  );
-  if (koyunKendisiMatch) {
-    const village = formatParsedVillageName(koyunKendisiMatch[1]);
-    const rest = koyunKendisiMatch[2].replace(/^[,;./-\s]+/, "").trim();
-    if (village && rest) {
-      return { neighborhood: village, address: rest, kind: "koy" };
-    }
-  }
-
-  const explicitKoyuMatch = upper.match(/^(.+?\bKÖYÜ)(?:[\s,;-]+)(.+)$/);
-  if (explicitKoyuMatch) {
-    const village = formatParsedVillageName(explicitKoyuMatch[1]);
-    const rest = explicitKoyuMatch[2].replace(/^[,;./-\s]+/, "").trim();
-    if (village && rest) {
-      return { neighborhood: village, address: rest, kind: "koy" };
-    }
-  }
-
-  // 2. Mahalle / Sokak / Cadde / Bulvar belirteçleri
-  const hasMahalleToken = /(?:^|\s)(?:MAHALLES[İI]|MAH\.|MAH(?=\s|,)|MH\.|MH(?=\s|,))/.test(
-    upper
-  );
-  const hasStreetToken =
-    /(?:^|\s)(?:SOKAĞI|SOKAK|SOK\.|SOK(?=\s|,)|SK\.|SK(?=\s|,)|CADDES[İI]|CAD\.|CAD(?=\s|,)|CD\.|BULVARI|BULVAR|BLV\.|BLV(?=\s|,))/.test(
-      upper
-    );
-
-  if (hasMahalleToken) {
-    const mahMatch = upper.match(
-      /^(.+?\b(?:MAHALLES[İI]|MAH\.?|MH\.?))(?:[\s,;-]+)(.+)$/
-    );
-    if (mahMatch) {
-      const rawMah = mahMatch[1]
-        .replace(/\b(?:MAHALLES[İI]|MAH\.?|MH\.?)$/, "MAH.")
-        .replace(/\s+/g, " ")
-        .trim();
-      const rest = mahMatch[2].replace(/^[,;./-\s]+/, "").trim();
-      if (rawMah && rest) {
-        return { neighborhood: rawMah, address: rest, kind: "mahalle" };
-      }
-    }
-    return null;
-  }
-
-  // MAH. yok ama SK./SOK./SOKAK/CAD. var ise: köy değildir (yalnızca sokak/cadde adresi)
-  if (hasStreetToken) {
-    return null;
-  }
-
-  // Zaten ayrıştırılmış kalan köy adresi parçasıysa ("KÖYÜN KENDİSİ...", "KÜME EVLERİ...", "NO:...") tekrar ayrıştırma
-  if (
-    /^(?:KÖYÜN\s+KEND[İI]S[İI]|KÜME\s+EVLER[İI]?|MEVK[İI]{1,2}|[İI]Ç\s+YOLU?|(?:DIŞ\s+KAPI\s+|[İI]Ç\s+KAPI\s+|KAPI\s+)?NO\s*[:.])\b/.test(
-      upper
-    )
-  ) {
-    return null;
-  }
-
-  // 3. KÖY KURALI: MAH./MAHALLESİ ve SK./SOK./SOKAK ifadesi olmayan tam adresler KÖYDÜR
-  const kumeMatch = upper.match(
-    /^(.+?)\s+((?:KÜME\s+EVLER[İI]?|MEVK[İI]{1,2}|[İI]Ç\s+YOLU?)\b[\s\S]*)$/
-  );
-  if (kumeMatch) {
-    const beforeWords = kumeMatch[1].trim().split(/\s+/);
-    let villagePart = kumeMatch[1].trim();
-    let extraPrefix = "";
-    if (beforeWords.length >= 2 && !TWO_WORD_VILLAGE_PREFIXES.has(beforeWords[0])) {
-      villagePart = beforeWords[0];
-      extraPrefix = beforeWords.slice(1).join(" ") + " ";
-    } else if (beforeWords.length > 2 && TWO_WORD_VILLAGE_PREFIXES.has(beforeWords[0])) {
-      villagePart = `${beforeWords[0]} ${beforeWords[1]}`;
-      extraPrefix = beforeWords.slice(2).join(" ") + " ";
-    }
-    const village = formatParsedVillageName(villagePart);
-    const rest = `${extraPrefix}${kumeMatch[2]}`.replace(/^[,;./-\s]+/, "").trim();
-    if (village && rest) {
-      return { neighborhood: village, address: rest, kind: "koy" };
-    }
-  }
-
-  const doorNoMatch = upper.match(
-    /^(.+?)\s+((?:DIŞ\s+KAPI\s+|[İI]Ç\s+KAPI\s+|KAPI\s+)?NO\s*[:.]?\s*\d[\s\S]*)$/
-  );
-  if (doorNoMatch) {
-    const beforeWords = doorNoMatch[1].trim().split(/\s+/);
-    let villagePart = doorNoMatch[1].trim();
-    let extraPrefix = "";
-    if (beforeWords.length >= 2 && !TWO_WORD_VILLAGE_PREFIXES.has(beforeWords[0])) {
-      villagePart = beforeWords[0];
-      extraPrefix = beforeWords.slice(1).join(" ") + " ";
-    } else if (beforeWords.length > 2 && TWO_WORD_VILLAGE_PREFIXES.has(beforeWords[0])) {
-      villagePart = `${beforeWords[0]} ${beforeWords[1]}`;
-      extraPrefix = beforeWords.slice(2).join(" ") + " ";
-    }
-    const village = formatParsedVillageName(villagePart);
-    const rest = `${extraPrefix}${doorNoMatch[2]}`.replace(/^[,;./-\s]+/, "").trim();
-    if (village && rest) {
-      return { neighborhood: village, address: rest, kind: "koy" };
-    }
-  }
-
-  return null;
-}
-
-/**
- * "Murat ARMUSIRAN  18367885896" veya "18367885896 - Murat ARMUSIRAN" gibi
- * birlikte kopyalanmış Ad Soyad + 11 haneli T.C. Kimlik No metnini otomatik ayrıştırır.
- */
-function parseCitizenNameAndTc(rawInput: string | undefined | null): {
-  fullName: string;
-  tcNo: string;
-} | null {
-  if (!rawInput) return null;
-  const normalized = String(rawInput).replace(/[\r\n\t\u00a0]+/g, " ").trim();
-  const tcMatch = normalized.match(/(?<!\d)(\d{11})(?!\d)/);
-  if (!tcMatch) return null;
-
-  const extractedTc = tcMatch[1];
-  const withoutTc = normalized
-    .replace(
-      new RegExp(
-        `[([\\s/-]*(?:(?:T\\.?\\s*C\\.?\\s*(?:K[İI]ML[İI]K)?\\s*(?:NO|NUMARASI)?|TCKN)\\s*[:.-]*\\s*)?${extractedTc}[)\\]\\s/-]*`,
-        "i"
-      ),
-      " "
-    )
-    .replace(/^[\s()[\]/\\:;,._-]+|[\s()[\]/\\:;,._-]+$/g, "")
-    .replace(/\s+/g, " ")
-    .trim()
-    .toLocaleUpperCase("tr-TR");
-
-  if (!withoutTc) return null;
-  return {
-    fullName: withoutTc,
-    tcNo: extractedTc,
-  };
-}
-
 /**
  * Hane numarasını boşluklardan, '#' işaretinden ve tamamen rakamsa baştaki sıfırlardan
  * arındırarak tekil karşılaştırma ve kayıt için standartlaştırır.
@@ -543,7 +355,6 @@ export default function PetitionsPage() {
   const [activeTab, setActiveTab] = useState<PetitionMainTab>("detayli");
   const [typeFilter, setTypeFilter] = useState<PetitionFilterType>("detayli");
   const [coalFilter, setCoalFilter] = useState<CoalQuickFilter>("all");
-  const [staffFilter, setStaffFilter] = useState<string>("all");
   const [sortBy, setSortBy] = useState<PetitionSortBy>("date_desc");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<number>(50);
@@ -555,7 +366,6 @@ export default function PetitionsPage() {
     matbuCount: number;
     komurCount: number;
     coalStats: {
-      filteredKomurCount?: number;
       eligibleCount: number;
       overLimitCount: number;
       renterCount: number;
@@ -566,10 +376,8 @@ export default function PetitionsPage() {
       totalHouseholdMembers: number;
     };
     staffBreakdown: Array<{
-      userId?: string;
       name: string;
       email: string;
-      role?: string;
       detayli: number;
       matbu: number;
       komur: number;
@@ -581,7 +389,6 @@ export default function PetitionsPage() {
     matbuCount: 0,
     komurCount: 0,
     coalStats: {
-      filteredKomurCount: 0,
       eligibleCount: 0,
       overLimitCount: 0,
       renterCount: 0,
@@ -601,14 +408,12 @@ export default function PetitionsPage() {
       if (tab === "detayli") {
         setTypeFilter("detayli");
         setCoalFilter("all");
-        setStaffFilter("all");
         setSortBy((prev) =>
           ["date_desc", "date_asc", "name_asc", "name_desc"].includes(prev) ? prev : "date_desc"
         );
       } else if (tab === "matbu") {
         setTypeFilter("matbu");
         setCoalFilter("all");
-        setStaffFilter("all");
         setSortBy((prev) =>
           ["date_desc", "date_asc", "name_asc", "name_desc"].includes(prev) ? prev : "date_desc"
         );
@@ -635,6 +440,9 @@ export default function PetitionsPage() {
   const [citizenName, setCitizenName] = useState("");
   const [tcNo, setTcNo] = useState("");
   const [subject, setSubject] = useState("");
+  const [citizenAddress, setCitizenAddress] = useState("");
+  const [citizenPhone, setCitizenPhone] = useState("");
+  const [isEditorDirty, setIsEditorDirty] = useState(false);
   const [coalForm, setCoalForm] = useState<CoalFormState>(DEFAULT_COAL_FORM);
   const [savedHouseholdNo, setSavedHouseholdNo] = useState<string>("");
   const [householdNoCheck, setHouseholdNoCheck] = useState<{
@@ -948,6 +756,21 @@ export default function PetitionsPage() {
     return () => window.removeEventListener("beforeprint", handleBeforePrint);
   }, [recalculatePrintFit]);
 
+  // Hiç kaydedilmeyen dilekçeler (Ctrl+P / Cmd+P kısayoluyla dahi) yazdırılamaz
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "p") {
+        if (editorMode && !editingId) {
+          e.preventDefault();
+          e.stopPropagation();
+          toast.error("Hiç kaydedilmeyen dilekçeler yazdırılamaz. Lütfen önce dilekçeyi sisteme kaydedin.");
+        }
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown, true);
+    return () => window.removeEventListener("keydown", handleKeyDown, true);
+  }, [editorMode, editingId]);
+
   const fetchTemplates = useCallback(async () => {
     try {
       const res = await fetch("/api/petitions/templates");
@@ -983,9 +806,6 @@ export default function PetitionsPage() {
         coalFilter: typeFilter === "komur" ? coalFilter : "all",
         sortBy,
       });
-      if (typeFilter === "komur" && staffFilter !== "all") {
-        params.set("staffId", staffFilter);
-      }
       if (debouncedSearch.trim()) params.set("search", debouncedSearch.trim());
 
       const res = await fetch(`/api/petitions?${params.toString()}`);
@@ -1004,8 +824,6 @@ export default function PetitionsPage() {
         matbuCount: data.stats?.matbuCount || 0,
         komurCount: data.stats?.komurCount || 0,
         coalStats: {
-          filteredKomurCount:
-            data.stats?.coalStats?.filteredKomurCount ?? data.stats?.komurCount ?? 0,
           eligibleCount: data.stats?.coalStats?.eligibleCount || 0,
           overLimitCount: data.stats?.coalStats?.overLimitCount || 0,
           renterCount: data.stats?.coalStats?.renterCount || 0,
@@ -1024,7 +842,7 @@ export default function PetitionsPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize, typeFilter, coalFilter, staffFilter, sortBy, debouncedSearch]);
+  }, [page, pageSize, typeFilter, coalFilter, sortBy, debouncedSearch]);
 
   useEffect(() => {
     fetchTemplates();
@@ -1096,7 +914,14 @@ export default function PetitionsPage() {
   useEffect(() => {
     if (editorMode && editorRef.current) {
       editorRef.current.innerHTML = editorInitialHtml || "<p></p>";
-      syncLiveFieldsToEditor(citizenName, tcNo, subject, editorDateStr);
+      syncLiveFieldsToEditor(
+        citizenName,
+        tcNo,
+        subject,
+        editorDateStr,
+        citizenAddress,
+        citizenPhone
+      );
       if (editorType === "komur") {
         syncCoalFieldsToEditor(coalForm, editorDateStr);
       }
@@ -1118,6 +943,9 @@ export default function PetitionsPage() {
     setEditingId(null);
     setPreviewPetition(null);
     setEditorInitialHtml("");
+    setCitizenAddress("");
+    setCitizenPhone("");
+    setIsEditorDirty(false);
     setCoalForm(DEFAULT_COAL_FORM);
   }, []);
 
@@ -1538,7 +1366,7 @@ export default function PetitionsPage() {
           }
 
           const boldLabelMatch = txt.match(
-            /^(Ad[ıi]\s*Soyad[ıi]|T\.?\s*C\.?\s*Kimlik\s*(?:No|Numaras[ıi])?)\s*:\s*(.*)$/i
+            /^(Ad[ıi]\s*Soyad[ıi]|T\.?\s*C\.?\s*Kimlik\s*(?:No|Numaras[ıi])?|Adres[iİ]?|Aç[ıi]k\s*Adres|Telefon(?:\s*No|\s*Numaras[ıi])?|Tel(?:\s*No)?)\s*:\s*(.*)$/i
           );
           if (boldLabelMatch && el.tagName.toLowerCase() === "p") {
             const label = boldLabelMatch[1].trim();
@@ -1548,7 +1376,17 @@ export default function PetitionsPage() {
               el.innerHTML = `<strong>${label}:</strong> ${liveSpan.outerHTML}`;
             } else {
               const rest = (boldLabelMatch[2] || "\u00a0").toLocaleUpperCase("tr-TR");
-              el.innerHTML = `<strong>${label}:</strong> <span style="font-weight: normal;">${rest}</span>`;
+              const upperLabel = label.toLocaleUpperCase("tr-TR");
+              const liveAttr = /AD[Iİ]\s*SOYAD/i.test(upperLabel)
+                ? ' data-live-field="citizenName"'
+                : /KİMLİK|T\.?\s*C/i.test(upperLabel)
+                  ? ' data-live-field="tcNo"'
+                  : /ADRES/i.test(upperLabel)
+                    ? ' data-live-field="citizenAddress"'
+                    : /TEL/i.test(upperLabel)
+                      ? ' data-live-field="citizenPhone"'
+                      : "";
+              el.innerHTML = `<strong>${label}:</strong> <span${liveAttr} style="font-weight: normal;">${rest}</span>`;
             }
           }
         });
@@ -1670,25 +1508,138 @@ export default function PetitionsPage() {
   };
 
   /**
+   * Matbu dilekçe HTML içeriğinden Adres ve Telefon alanlarını okur.
+   */
+  const extractMatbuContactFromHtml = (
+    htmlOrRoot: string | HTMLElement | null | undefined
+  ): { address: string; phone: string } => {
+    if (typeof window === "undefined" || !htmlOrRoot) {
+      return { address: "", phone: "" };
+    }
+    try {
+      const root: ParentNode =
+        typeof htmlOrRoot === "string"
+          ? new DOMParser().parseFromString(htmlOrRoot, "text/html").body
+          : htmlOrRoot;
+
+      const cleanText = (s: string) =>
+        s
+          .replace(/[\u00a0\u2003\u2002\u200b]/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+
+      let address = "";
+      let phone = "";
+
+      const addrSpan = root.querySelector<HTMLElement>(
+        '[data-live-field="citizenAddress"], [data-live-field="coal_address"]'
+      );
+      if (addrSpan) {
+        const val = cleanText(addrSpan.textContent || "");
+        if (val && !/^[_.\s…-]+$/.test(val)) {
+          address = val.toLocaleUpperCase("tr-TR");
+        }
+      }
+
+      const phoneSpan = root.querySelector<HTMLElement>(
+        '[data-live-field="citizenPhone"], [data-live-field="coal_phone"]'
+      );
+      if (phoneSpan) {
+        const val = cleanText(phoneSpan.textContent || "");
+        if (val && !/^[_.\s…-]+$/.test(val)) {
+          phone = formatTurkishPhone(val);
+        }
+      }
+
+      if (!address || !phone) {
+        root.querySelectorAll<HTMLElement>("p, td, th").forEach((el) => {
+          if (el.querySelector("p, table")) return;
+          const txt = cleanText(el.textContent || "");
+          if (!txt) return;
+          if (!address) {
+            const addrMatch = txt.match(
+              /^(?:Adres[iİ]?|Aç[ıi]k\s*Adres|[İI]kametgah\s*Adresi?)\s*:\s*(.+)$/i
+            );
+            if (addrMatch && addrMatch[1]) {
+              const candidate = cleanText(addrMatch[1]);
+              if (candidate && !/^[_.\s…-]+$/.test(candidate)) {
+                address = candidate.toLocaleUpperCase("tr-TR");
+              }
+            }
+          }
+          if (!phone) {
+            const phoneMatch = txt.match(
+              /^(?:Telefon(?:\s*No|\s*Numaras[ıi])?|Cep\s*Telefonu|Tel(?:\s*No)?|[İI]leti[şs]im(?:\s*No)?|GSM)\s*:\s*(.+)$/i
+            );
+            if (phoneMatch && phoneMatch[1]) {
+              const candidate = cleanText(phoneMatch[1]);
+              if (candidate && !/^[_.\s…-]+$/.test(candidate)) {
+                phone = formatTurkishPhone(candidate);
+              }
+            }
+          }
+        });
+      }
+
+      return { address, phone };
+    } catch {
+      return { address: "", phone: "" };
+    }
+  };
+
+  /**
    * Normal kullanıcılar yalnızca kendi aldıkları dilekçeleri görüntüleyebilir ve düzenleyebilir.
    * Diğer personellerin dilekçelerine müdahale edemez ve görüntüleyemez, sadece listede görebilirler.
    */
   const canAccessPetitionRecord = (rec: Pick<PetitionRecord, "createdBy">) => {
     if (isAdminOrManager) return true;
-    return String(rec.createdBy?._id || "") === String(userId || "");
+    const rawCreatedBy: any = rec.createdBy;
+    const ownerId = String(rawCreatedBy?._id || rawCreatedBy || "").trim();
+    const currentId = String(userId || "").trim();
+    if (ownerId && currentId && ownerId === currentId) return true;
+
+    const ownerEmail = String(rawCreatedBy?.email || "")
+      .trim()
+      .toLowerCase();
+    const currentEmail = String(session?.user?.email || "")
+      .trim()
+      .toLowerCase();
+    if (ownerEmail && currentEmail && ownerEmail === currentEmail) return true;
+
+    const ownerDisplayName = formatStaffDisplayName(
+      rawCreatedBy?.name,
+      undefined,
+      rawCreatedBy?.email,
+      ""
+    )
+      .trim()
+      .toLocaleUpperCase("tr-TR");
+    const currentDisplayName = formatStaffDisplayName(
+      session?.user?.name,
+      userRole,
+      session?.user?.email,
+      ""
+    )
+      .trim()
+      .toLocaleUpperCase("tr-TR");
+    if (
+      ownerDisplayName &&
+      currentDisplayName &&
+      ownerDisplayName === currentDisplayName
+    ) {
+      return true;
+    }
+
+    return false;
   };
 
+  /**
+   * Personeller kendi aldıkları tüm dilekçeleri (kömür, matbu ve detaylı) her zaman düzenleyebilir.
+   */
   const isPetitionEditable = (
     rec: Pick<PetitionRecord, "createdAt" | "createdBy" | "petitionType" | "coalData">
   ) => {
-    if (!canAccessPetitionRecord(rec)) return false;
-    if (isAdminOrManager) return true;
-    // Daha önce Hane No girilmeden alınmış eski kömür dilekçelerinde Hane No eklenebilmesi için düzenlemeye izin ver
-    if (rec.petitionType === "komur" && !normalizeHouseholdNoClient(rec.coalData?.householdNo)) {
-      return true;
-    }
-    const ONE_DAY_MS = 24 * 60 * 60 * 1000;
-    return Date.now() - new Date(rec.createdAt).getTime() < ONE_DAY_MS;
+    return canAccessPetitionRecord(rec);
   };
 
   // Şablondan Yeni Dilekçe Aç
@@ -1714,6 +1665,9 @@ export default function PetitionsPage() {
     setCitizenName("");
     setTcNo("");
     setSubject(type === "komur" ? "KÖMÜR YARDIMI" : "");
+    setCitizenAddress("");
+    setCitizenPhone("");
+    setIsEditorDirty(false);
     setCoalForm(DEFAULT_COAL_FORM);
     setSavedHouseholdNo("");
     setHouseholdNoCheck({ status: "idle", checkedNo: "" });
@@ -1748,7 +1702,7 @@ export default function PetitionsPage() {
 
     if (action === "edit" && !isPetitionEditable(record)) {
       toast.error(
-        "Kaydedildikten 1 gün geçen dilekçeler düzenlenemez. Sadece görüntüleyebilirsiniz."
+        "Başka bir personelin aldığı dilekçeyi düzenleyemezsiniz."
       );
       return;
     }
@@ -1779,10 +1733,22 @@ export default function PetitionsPage() {
         setCitizenName((full.citizenName || "").toLocaleUpperCase("tr-TR"));
         setTcNo(String(full.tcNo || "").replace(/\D/g, "").slice(0, 11));
         setSubject((full.subject || "").toLocaleUpperCase("tr-TR"));
+        const normalizedLoadedHtml = normalizePetitionTableHtml(
+          applyPetitionDateToHtml(full.htmlContent || "<p></p>", savedDate, false),
+          full.petitionType
+        );
+        const extractedMatbu = extractMatbuContactFromHtml(normalizedLoadedHtml);
         const loadedForm = coalDataToFormState(full.coalData);
+        setCitizenAddress(
+          (loadedForm.address || extractedMatbu.address || "").toLocaleUpperCase("tr-TR")
+        );
+        setCitizenPhone(
+          formatTurkishPhone(loadedForm.phone || extractedMatbu.phone || "")
+        );
         setCoalForm(loadedForm);
         setSavedHouseholdNo(loadedForm.householdNo);
         setHouseholdNoCheck({ status: "idle", checkedNo: "" });
+        setIsEditorDirty(false);
         const resolvedEditName = formatStaffDisplayName(
           full.createdBy?.name || session?.user?.name,
           full.createdBy ? undefined : userRole,
@@ -1797,12 +1763,7 @@ export default function PetitionsPage() {
             full.createdBy?.email || session?.user?.email
           ),
         });
-        setEditorInitialHtml(
-          normalizePetitionTableHtml(
-            applyPetitionDateToHtml(full.htmlContent || "<p></p>", savedDate, false),
-            full.petitionType
-          )
-        );
+        setEditorInitialHtml(normalizedLoadedHtml);
         setEditorMode(true);
         if (full.petitionType === "komur" && !loadedForm.householdNo) {
           toast("Bu dilekçede Hane No kayıtlı değil. Kaydetmek için Hane No girişi zorunludur.", {
@@ -1826,6 +1787,9 @@ export default function PetitionsPage() {
             "tr-TR"
           )
         );
+        setCitizenAddress("");
+        setCitizenPhone("");
+        setIsEditorDirty(false);
         setCoalForm(DEFAULT_COAL_FORM);
         setSavedHouseholdNo("");
         setHouseholdNoCheck({ status: "idle", checkedNo: "" });
@@ -1896,7 +1860,9 @@ export default function PetitionsPage() {
     nameVal: string,
     tcVal: string,
     subjectVal: string,
-    dateDotVal?: string
+    dateDotVal?: string,
+    addressVal?: string,
+    phoneVal?: string
   ) => {
     const root = editorRef.current;
     if (!root) return;
@@ -1904,6 +1870,12 @@ export default function PetitionsPage() {
     const upperName = (nameVal || "").toLocaleUpperCase("tr-TR");
     const cleanTc = (tcVal || "").replace(/\D/g, "").slice(0, 11);
     const upperSubject = (subjectVal || "").toLocaleUpperCase("tr-TR");
+    const upperAddress = (
+      addressVal !== undefined ? addressVal : citizenAddress || ""
+    ).toLocaleUpperCase("tr-TR");
+    const formattedPhone = formatTurkishPhone(
+      phoneVal !== undefined ? phoneVal : citizenPhone || ""
+    );
     const activeDate = dateDotVal || editorDateStr || formatDateDotTR(new Date());
     const minLinesForCell = 2;
 
@@ -2030,6 +2002,146 @@ export default function PetitionsPage() {
       /^(?:TAR[İI]H[İI]?|BAŞVURU\s*TAR[İI]H[İI]|MÜRACAAT\s*TAR[İI]H[İI]|D[İI]LEKÇE\s*TAR[İI]H[İI])\s*:(?:[\s._…/\d-]*)$/
     );
 
+    if (editorType === "matbu") {
+      ensureFieldTargets(
+        "citizenAddress",
+        /^(?:ADRES[İI]?|AÇIK\s*ADRES[İI]?|[İI]KAMETGAH\s*ADRES[İI]?|EV\s*ADRES[İI]?)\s*:?$/,
+        /^(?:ADRES[İI]?|AÇIK\s*ADRES[İI]?|[İI]KAMETGAH\s*ADRES[İI]?|EV\s*ADRES[İI]?)\s*:.*$/
+      );
+      ensureFieldTargets(
+        "citizenPhone",
+        /^(?:TELEFON(?:\s*NO|\s*NUMARASI)?|CEP\s*TELEFONU|TEL(?:\s*NO)?|[İI]LET[İI]Ş[İI]M(?:\s*NO)?|GSM)\s*:?$/,
+        /^(?:TELEFON(?:\s*NO|\s*NUMARASI)?|CEP\s*TELEFONU|TEL(?:\s*NO)?|[İI]LET[İI]Ş[İI]M(?:\s*NO)?|GSM)\s*:.*$/
+      );
+
+      // Eğer matbu şablonda Adres veya Telefon satırı mevcut değilse Adı Soyadı / T.C. Kimlik bloğunun hemen altına ekle
+      const hasAddressSpan = Boolean(
+        root.querySelector('[data-live-field="citizenAddress"]')
+      );
+      const hasPhoneSpan = Boolean(
+        root.querySelector('[data-live-field="citizenPhone"]')
+      );
+
+      if (!hasAddressSpan || !hasPhoneSpan) {
+        const anchorSpan =
+          root.querySelector<HTMLElement>('[data-live-field="tcNo"]') ||
+          root.querySelector<HTMLElement>('[data-live-field="citizenName"]');
+        const anchorTr = anchorSpan?.closest("tr");
+        const anchorP = anchorSpan?.closest("p");
+
+        if (anchorTr && anchorTr.parentElement) {
+          const sampleCells = Array.from(anchorTr.children).filter(
+            (c): c is HTMLElement => c.tagName === "TD" || c.tagName === "TH"
+          );
+          let insertAfterRow: Element = anchorTr;
+
+          const createMatbuContactRow = (labelText: string, fieldName: string) => {
+            const tr = document.createElement("tr");
+            if (sampleCells.length >= 2) {
+              const tdLabel = document.createElement("td");
+              tdLabel.style.border = "none";
+              tdLabel.style.padding = "2pt 6pt";
+              if (sampleCells[0]?.style.width) {
+                tdLabel.style.width = sampleCells[0].style.width;
+              }
+              tdLabel.innerHTML = `<p><strong>${labelText}</strong></p>`;
+
+              if (
+                sampleCells.length === 3 &&
+                normTr(sampleCells[1].textContent || "") === ":"
+              ) {
+                const tdColon = document.createElement("td");
+                tdColon.style.border = "none";
+                tdColon.style.padding = "2pt 2pt";
+                tdColon.innerHTML = "<p><strong>:</strong></p>";
+
+                const tdVal = document.createElement("td");
+                tdVal.setAttribute("data-value-cell", "true");
+                tdVal.style.border = "none";
+                tdVal.style.padding = "2pt 6pt";
+                tdVal.style.fontWeight = "normal";
+                tdVal.innerHTML = `<p style="font-weight:normal;"><span data-live-field="${fieldName}" style="font-weight:normal;">\u00a0</span></p>`;
+
+                tr.appendChild(tdLabel);
+                tr.appendChild(tdColon);
+                tr.appendChild(tdVal);
+              } else {
+                tdLabel.innerHTML = `<p><strong>${labelText}:</strong></p>`;
+                const tdVal = document.createElement("td");
+                tdVal.setAttribute("data-value-cell", "true");
+                tdVal.style.border = "none";
+                tdVal.style.padding = "2pt 6pt";
+                tdVal.style.fontWeight = "normal";
+                if (sampleCells.length > 2) {
+                  tdVal.setAttribute("colspan", String(sampleCells.length - 1));
+                }
+                tdVal.innerHTML = `<p style="font-weight:normal;"><span data-live-field="${fieldName}" style="font-weight:normal;">\u00a0</span></p>`;
+                tr.appendChild(tdLabel);
+                tr.appendChild(tdVal);
+              }
+            } else {
+              const tdSingle = document.createElement("td");
+              tdSingle.style.border = "none";
+              tdSingle.style.padding = "2pt 6pt";
+              tdSingle.innerHTML = `<p><strong>${labelText}:</strong> <span data-live-field="${fieldName}" style="font-weight:normal;">\u00a0</span></p>`;
+              tr.appendChild(tdSingle);
+            }
+            return tr;
+          };
+
+          if (!hasAddressSpan) {
+            const addrTr = createMatbuContactRow("Adres", "citizenAddress");
+            insertAfterRow.insertAdjacentElement("afterend", addrTr);
+            insertAfterRow = addrTr;
+          }
+          if (!hasPhoneSpan) {
+            const phoneTr = createMatbuContactRow("Telefon", "citizenPhone");
+            insertAfterRow.insertAdjacentElement("afterend", phoneTr);
+          }
+        } else if (anchorP && anchorP.parentElement) {
+          let insertAfterEl: Element = anchorP;
+          const alignStyle = anchorP.style.textAlign
+            ? `text-align:${anchorP.style.textAlign};`
+            : "";
+          const marginLeftStyle = anchorP.style.marginLeft
+            ? `margin-left:${anchorP.style.marginLeft};`
+            : "";
+
+          if (!hasAddressSpan) {
+            const addrP = document.createElement("p");
+            if (alignStyle || marginLeftStyle) {
+              addrP.setAttribute("style", `${alignStyle}${marginLeftStyle}`);
+            }
+            addrP.innerHTML = `<strong>Adres:</strong> <span data-live-field="citizenAddress" style="font-weight:normal;">\u00a0</span>`;
+            insertAfterEl.insertAdjacentElement("afterend", addrP);
+            insertAfterEl = addrP;
+          }
+          if (!hasPhoneSpan) {
+            const phoneP = document.createElement("p");
+            if (alignStyle || marginLeftStyle) {
+              phoneP.setAttribute("style", `${alignStyle}${marginLeftStyle}`);
+            }
+            phoneP.innerHTML = `<strong>Telefon:</strong> <span data-live-field="citizenPhone" style="font-weight:normal;">\u00a0</span>`;
+            insertAfterEl.insertAdjacentElement("afterend", phoneP);
+          }
+        } else {
+          const footerWrap = document.createElement("div");
+          footerWrap.style.marginTop = "10pt";
+          if (!hasAddressSpan) {
+            const addrP = document.createElement("p");
+            addrP.innerHTML = `<strong>Adres:</strong> <span data-live-field="citizenAddress" style="font-weight:normal;">\u00a0</span>`;
+            footerWrap.appendChild(addrP);
+          }
+          if (!hasPhoneSpan) {
+            const phoneP = document.createElement("p");
+            phoneP.innerHTML = `<strong>Telefon:</strong> <span data-live-field="citizenPhone" style="font-weight:normal;">\u00a0</span>`;
+            footerWrap.appendChild(phoneP);
+          }
+          root.appendChild(footerWrap);
+        }
+      }
+    }
+
     root.querySelectorAll<HTMLElement>('[data-live-field="citizenName"]').forEach((el) => {
       el.style.fontWeight = "normal";
       el.textContent = upperName || "\u00a0";
@@ -2041,6 +2153,14 @@ export default function PetitionsPage() {
     root.querySelectorAll<HTMLElement>('[data-live-field="subject"]').forEach((el) => {
       el.style.fontWeight = "normal";
       el.textContent = upperSubject || "\u00a0";
+    });
+    root.querySelectorAll<HTMLElement>('[data-live-field="citizenAddress"]').forEach((el) => {
+      el.style.fontWeight = "normal";
+      el.textContent = upperAddress || "\u00a0";
+    });
+    root.querySelectorAll<HTMLElement>('[data-live-field="citizenPhone"]').forEach((el) => {
+      el.style.fontWeight = "normal";
+      el.textContent = formattedPhone || "\u00a0";
     });
     root.querySelectorAll<HTMLElement>('[data-live-field="petitionDate"], [data-petition-date="true"]').forEach((el) => {
       el.style.fontWeight = "normal";
@@ -2371,19 +2491,89 @@ export default function PetitionsPage() {
     };
   };
 
-  const handleSavePetition = async () => {
-    const splitNameTc = parseCitizenNameAndTc(citizenName);
-    const cleanName = (splitNameTc ? splitNameTc.fullName : citizenName)
-      .trim()
-      .toLocaleUpperCase("tr-TR");
-    const cleanTc = (tcNo.replace(/\D/g, "").slice(0, 11) || splitNameTc?.tcNo || "").slice(0, 11);
-    if (splitNameTc) {
-      setCitizenName(cleanName);
-      if (cleanTc) setTcNo(cleanTc);
+  /**
+   * Dilekçe kağıdı (contentEditable) üzerinde doğrudan yapılan düzenlemeleri
+   * üstteki form alanlarına çift yönlü senkronize eder ve kaydet butonunu aktif eder.
+   */
+  const handleEditorDomInput = () => {
+    setIsEditorDirty(true);
+    const root = editorRef.current;
+    if (root) {
+      const cleanLive = (selector: string): string | null => {
+        const el = root.querySelector<HTMLElement>(selector);
+        if (!el) return null;
+        return (el.textContent || "")
+          .replace(/[\u00a0\u2003\u2002\u200b]/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+      };
+
+      const domName = cleanLive('[data-live-field="citizenName"]');
+      if (domName !== null) {
+        const upper = domName.toLocaleUpperCase("tr-TR");
+        if (upper !== citizenName) setCitizenName(upper);
+      }
+
+      const domTc = cleanLive('[data-live-field="tcNo"]');
+      if (domTc !== null) {
+        const digits = domTc.replace(/\D/g, "").slice(0, 11);
+        if (digits !== tcNo) setTcNo(digits);
+      }
+
+      if (editorType === "matbu") {
+        const { address: domAddr, phone: domPhone } = extractMatbuContactFromHtml(root);
+        const liveAddrEl = root.querySelector<HTMLElement>(
+          '[data-live-field="citizenAddress"]'
+        );
+        const livePhoneEl = root.querySelector<HTMLElement>(
+          '[data-live-field="citizenPhone"]'
+        );
+
+        if (liveAddrEl) {
+          const rawAddr = cleanLive('[data-live-field="citizenAddress"]') || "";
+          const upperAddr = rawAddr.toLocaleUpperCase("tr-TR");
+          if (upperAddr !== citizenAddress) setCitizenAddress(upperAddr);
+        } else if (domAddr && domAddr !== citizenAddress) {
+          setCitizenAddress(domAddr);
+        }
+
+        if (livePhoneEl) {
+          const rawPhone = cleanLive('[data-live-field="citizenPhone"]') || "";
+          const fmtPhone = formatTurkishPhone(rawPhone);
+          if (fmtPhone !== citizenPhone) setCitizenPhone(fmtPhone);
+        } else if (domPhone && domPhone !== citizenPhone) {
+          setCitizenPhone(domPhone);
+        }
+      } else if (editorType === "komur") {
+        const domCoalPhone = cleanLive('[data-live-field="coal_phone"]');
+        if (domCoalPhone !== null) {
+          const fmt = formatTurkishPhone(domCoalPhone);
+          if (fmt !== coalForm.phone) {
+            setCoalForm((prev) => ({ ...prev, phone: fmt }));
+          }
+        }
+        const domCoalNotes = cleanLive('[data-live-field="coal_householdNotes"]');
+        if (domCoalNotes !== null) {
+          const upperNotes = domCoalNotes.toLocaleUpperCase("tr-TR");
+          if (upperNotes !== coalForm.householdNotes) {
+            setCoalForm((prev) => ({ ...prev, householdNotes: upperNotes }));
+          }
+        }
+      }
     }
+    recalculatePrintFit();
+  };
+
+  const handleSavePetition = async () => {
+    if (saving || (editingId && !isEditorDirty)) return;
+
+    const cleanName = citizenName.trim().toLocaleUpperCase("tr-TR");
+    const cleanTc = tcNo.replace(/\D/g, "").slice(0, 11);
     const cleanSubject = (
       subject.trim() || (editorType === "komur" ? "KÖMÜR YARDIMI" : "")
     ).toLocaleUpperCase("tr-TR");
+    const cleanMatbuAddress = citizenAddress.trim().toLocaleUpperCase("tr-TR");
+    const cleanMatbuPhoneDigits = normalizeTurkishPhoneDigits(citizenPhone);
 
     if (!cleanName || cleanTc.length !== 11) {
       toast.error(
@@ -2392,8 +2582,27 @@ export default function PetitionsPage() {
       return;
     }
 
+    if (editorType === "matbu") {
+      if (!cleanMatbuAddress) {
+        document.getElementById("matbu-address-input")?.focus();
+        toast.error("Matbu dilekçede Açık Adres girişi zorunludur!");
+        return;
+      }
+      if (!cleanMatbuPhoneDigits || cleanMatbuPhoneDigits.length < 10) {
+        document.getElementById("matbu-phone-input")?.focus();
+        toast.error("Matbu dilekçede geçerli bir Telefon No (en az 10 rakam) girişi zorunludur!");
+        return;
+      }
+    }
+
     const cleanHouseholdNo =
       editorType === "komur" ? normalizeHouseholdNoClient(coalForm.householdNo) : "";
+    const cleanCoalPhoneDigits =
+      editorType === "komur" ? normalizeTurkishPhoneDigits(coalForm.phone) : "";
+    const cleanCoalNeighborhood =
+      editorType === "komur" ? coalForm.neighborhood.trim().toLocaleUpperCase("tr-TR") : "";
+    const cleanCoalAddress =
+      editorType === "komur" ? coalForm.address.trim().toLocaleUpperCase("tr-TR") : "";
 
     if (editorType === "komur") {
       if (!cleanHouseholdNo) {
@@ -2424,26 +2633,46 @@ export default function PetitionsPage() {
         );
         return;
       }
-    }
 
-    // Kayıt öncesi Açık Adres alanında henüz ayrıştırılmamış tam adres varsa otomatik ayrıştır
-    let effectiveCoalForm = coalForm;
-    if (editorType === "komur" && coalForm.address.trim()) {
-      const autoParsed = parseTurkishOfficialAddress(coalForm.address);
-      if (autoParsed) {
-        effectiveCoalForm = {
-          ...coalForm,
-          neighborhood: autoParsed.neighborhood,
-          address: autoParsed.address,
-        };
-        setCoalForm(effectiveCoalForm);
+      if (!cleanCoalPhoneDigits || cleanCoalPhoneDigits.length < 10) {
+        setActiveExcelCell("D1");
+        document.getElementById("excel-cell-d1")?.focus();
+        toast.error(
+          "Kömür yardımı dilekçesinde Telefon No girişi zorunludur! Lütfen D1 hücresine geçerli bir telefon numarası girin."
+        );
+        return;
+      }
+
+      if (!cleanCoalNeighborhood) {
+        setActiveExcelCell("A4");
+        document.getElementById("excel-cell-a4")?.focus();
+        toast.error(
+          "Kömür yardımı dilekçesinde Mahalle / Köy girişi zorunludur! Lütfen A4 hücresini doldurun."
+        );
+        return;
+      }
+
+      if (!cleanCoalAddress) {
+        setActiveExcelCell("B4");
+        document.getElementById("excel-cell-b4")?.focus();
+        toast.error(
+          "Kömür yardımı dilekçesinde Açık Adres girişi zorunludur! Lütfen B4:C4 hücresini doldurun."
+        );
+        return;
       }
     }
 
-    // Kayıt öncesi canlı alanları ve 3 satır yüksekliği son kez senkronize et
-    syncLiveFieldsToEditor(cleanName, cleanTc, cleanSubject, editorDateStr);
+    // Kayıt öncesi canlı alanları ve 2 satır yüksekliği son kez senkronize et
+    syncLiveFieldsToEditor(
+      cleanName,
+      cleanTc,
+      cleanSubject,
+      editorDateStr,
+      cleanMatbuAddress,
+      cleanMatbuPhoneDigits
+    );
     if (editorType === "komur") {
-      syncCoalFieldsToEditor(effectiveCoalForm, editorDateStr);
+      syncCoalFieldsToEditor(coalForm, editorDateStr);
     }
 
     const htmlContent = editorRef.current?.innerHTML?.trim() || "";
@@ -2452,20 +2681,23 @@ export default function PetitionsPage() {
       return;
     }
 
-    const coalDataPayload =
+    const coalDataPayload: CoalPetitionData | null =
       editorType === "komur"
-        ? (() => {
-            const extracted = extractCoalDataFromEditorDom();
-            if (effectiveCoalForm !== coalForm) {
-              return {
-                ...extracted,
-                neighborhood: effectiveCoalForm.neighborhood,
-                address: effectiveCoalForm.address,
-              };
+        ? extractCoalDataFromEditorDom()
+        : editorType === "matbu"
+          ? {
+              householdSize: 1,
+              totalHouseholdIncome: 0,
+              perCapitaIncome: 0,
+              isRenter: false,
+              housingStatus: "Ev Sahibi",
+              rentAmount: 0,
+              hasDebt: false,
+              debtAmount: 0,
+              address: cleanMatbuAddress,
+              phone: cleanMatbuPhoneDigits,
             }
-            return extracted;
-          })()
-        : null;
+          : null;
 
     setSaving(true);
     try {
@@ -2488,6 +2720,7 @@ export default function PetitionsPage() {
       if (!res.ok) throw new Error(data.error || "Dilekçe kaydedilemedi");
 
       toast.dismiss();
+      setIsEditorDirty(false);
       setSaveSuccess(true);
       setTimeout(() => setSaveSuccess(false), 2500);
       if (editorType === "komur" && cleanHouseholdNo) {
@@ -2544,11 +2777,12 @@ export default function PetitionsPage() {
   const execFormat = (command: string, value?: string) => {
     editorRef.current?.focus();
     document.execCommand(command, false, value);
+    setIsEditorDirty(true);
   };
 
   const handlePrintCurrent = () => {
-    if (editorMode && !editingId) {
-      toast.error("Yazdırmak için önce dilekçeyi sisteme kaydedin.");
+    if ((editorMode && !editingId) || (!editorMode && !previewPetition?._id)) {
+      toast.error("Hiç kaydedilmeyen dilekçeler yazdırılamaz. Lütfen önce dilekçeyi sisteme kaydedin.");
       return;
     }
     toast.dismiss();
@@ -2607,9 +2841,6 @@ export default function PetitionsPage() {
       coalFilter: activeTab === "komur" ? coalFilter : "all",
       sortBy: effectiveSort,
     });
-    if (activeTab === "komur" && staffFilter !== "all") {
-      params.set("staffId", staffFilter);
-    }
     if (debouncedSearch.trim() && activeTab === "komur") {
       params.set("search", debouncedSearch.trim());
     }
@@ -2973,7 +3204,7 @@ export default function PetitionsPage() {
               {(!editingId || (editorType === "komur" && !savedHouseholdNo)) && (
                 <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-200 text-amber-700 text-[11px] font-semibold">
                   {!editingId
-                    ? "Yazdırma ve Word indirme kayıt sonrası aktif olur"
+                    ? "Hiç kaydedilmeyen dilekçeler yazdırılamaz"
                     : "Yazdırma için önce zorunlu Hane No bilgisini kaydedin"}
                 </span>
               )}
@@ -2983,7 +3214,7 @@ export default function PetitionsPage() {
                 disabled={!editingId || (editorType === "komur" && !savedHouseholdNo)}
                 title={
                   !editingId
-                    ? "Önce dilekçeyi sisteme kaydedin"
+                    ? "Hiç kaydedilmeyen dilekçeler yazdırılamaz. Lütfen önce dilekçeyi kaydedin."
                     : editorType === "komur" && !savedHouseholdNo
                       ? "Önce zorunlu Hane No bilgisini girip dilekçeyi kaydedin"
                       : "Yazdır / PDF"
@@ -3019,11 +3250,18 @@ export default function PetitionsPage() {
               </button>
               <button
                 type="button"
-                disabled={saving}
+                disabled={saving || (Boolean(editingId) && !isEditorDirty)}
                 onClick={handleSavePetition}
-                className={`px-5 py-2.5 rounded-xl text-white text-xs sm:text-sm font-bold flex items-center gap-2 transition-all shadow-lg disabled:opacity-50 ${
-                  saveSuccess
-                    ? "bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/30"
+                title={
+                  editingId && !isEditorDirty
+                    ? "Dilekçe kaydedildi. Değişiklik yapıldığında kaydet butonu tekrar aktif olur."
+                    : editingId
+                      ? "Değişiklikleri Kaydet"
+                      : "Dilekçeyi Sisteme Kaydet"
+                }
+                className={`px-5 py-2.5 rounded-xl text-white text-xs sm:text-sm font-bold flex items-center gap-2 transition-all shadow-lg disabled:opacity-45 disabled:cursor-not-allowed ${
+                  saveSuccess || (editingId && !isEditorDirty)
+                    ? "bg-emerald-600 shadow-emerald-600/20"
                     : "bg-blue-600 hover:bg-blue-700 shadow-blue-600/25"
                 }`}
               >
@@ -3031,6 +3269,11 @@ export default function PetitionsPage() {
                   <>
                     <CheckCircle2 className="w-4 h-4 text-white" />
                     Kaydedildi!
+                  </>
+                ) : editingId && !isEditorDirty ? (
+                  <>
+                    <CheckCircle2 className="w-4 h-4 text-white" />
+                    Kaydedildi (Değişiklik Yok)
                   </>
                 ) : (
                   <>
@@ -3044,75 +3287,221 @@ export default function PetitionsPage() {
 
           {/* Detaylı ve Matbu Dilekçeler İçin Standart Üst Kimlik Alanı */}
           {editorType !== "komur" && (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-3 border-t border-slate-100">
-              <div>
-                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                  Dilekçe Sahibi Adı Soyadı *
-                </label>
-                <input
-                  type="text"
-                  value={citizenName}
-                  onPaste={(e) => {
-                    const pasted = e.clipboardData?.getData("text");
-                    const parsed = parseCitizenNameAndTc(pasted);
-                    if (!parsed) return;
-                    e.preventDefault();
-                    setCitizenName(parsed.fullName);
-                    setTcNo(parsed.tcNo);
-                    syncLiveFieldsToEditor(parsed.fullName, parsed.tcNo, subject, editorDateStr);
-                    toast.success("Ad Soyad ve T.C. Kimlik No otomatik ayrıştırıldı.");
-                  }}
-                  onBlur={() => {
-                    const parsed = parseCitizenNameAndTc(citizenName);
-                    if (parsed) {
-                      setCitizenName(parsed.fullName);
-                      setTcNo(parsed.tcNo);
-                      syncLiveFieldsToEditor(parsed.fullName, parsed.tcNo, subject, editorDateStr);
-                    }
-                  }}
-                  onChange={(e) => {
-                    const val = applyUppercaseKeepCaret(e.target);
-                    setCitizenName(val);
-                    syncLiveFieldsToEditor(val, tcNo, subject, editorDateStr);
-                  }}
-                  placeholder="ÖRN: AHMET YILMAZ"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-blue-500 focus:outline-none text-sm font-semibold text-slate-900 uppercase"
-                />
+            <div className="space-y-3 pt-3 border-t border-slate-100">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Dilekçe Sahibi Adı Soyadı <span className="text-red-600">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    value={citizenName}
+                    onChange={(e) => {
+                      const val = applyUppercaseKeepCaret(e.target);
+                      setCitizenName(val);
+                      setIsEditorDirty(true);
+                      syncLiveFieldsToEditor(
+                        val,
+                        tcNo,
+                        subject,
+                        editorDateStr,
+                        citizenAddress,
+                        citizenPhone
+                      );
+                    }}
+                    placeholder="ÖRN: AHMET YILMAZ"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-blue-500 focus:outline-none text-sm font-semibold text-slate-900 uppercase"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    T.C. Kimlik No (Sadece Rakam) <span className="text-red-600">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={11}
+                    value={tcNo}
+                    onChange={(e) => {
+                      const val = applyDigitsKeepCaret(e.target, 11);
+                      setTcNo(val);
+                      setIsEditorDirty(true);
+                      syncLiveFieldsToEditor(
+                        citizenName,
+                        val,
+                        subject,
+                        editorDateStr,
+                        citizenAddress,
+                        citizenPhone
+                      );
+                    }}
+                    placeholder="11 haneli T.C. No"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-blue-500 focus:outline-none text-sm font-mono font-bold text-slate-900"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
+                    Dilekçe Konusu / Kısa Not
+                  </label>
+                  <input
+                    type="text"
+                    value={subject}
+                    onChange={(e) => {
+                      const val = applyUppercaseKeepCaret(e.target);
+                      setSubject(val);
+                      setIsEditorDirty(true);
+                      syncLiveFieldsToEditor(
+                        citizenName,
+                        tcNo,
+                        val,
+                        editorDateStr,
+                        citizenAddress,
+                        citizenPhone
+                      );
+                    }}
+                    placeholder="ÖRN: NAKDİ YARDIM TALEBİ"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-blue-500 focus:outline-none text-sm text-slate-900 uppercase"
+                  />
+                </div>
               </div>
-              <div>
-                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                  T.C. Kimlik No (Sadece Rakam) *
-                </label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={11}
-                  value={tcNo}
-                  onChange={(e) => {
-                    const val = applyDigitsKeepCaret(e.target, 11);
-                    setTcNo(val);
-                    syncLiveFieldsToEditor(citizenName, val, subject, editorDateStr);
-                  }}
-                  placeholder="11 haneli T.C. No"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-blue-500 focus:outline-none text-sm font-mono font-bold text-slate-900"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1">
-                  Dilekçe Konusu / Kısa Not
-                </label>
-                <input
-                  type="text"
-                  value={subject}
-                  onChange={(e) => {
-                    const val = applyUppercaseKeepCaret(e.target);
-                    setSubject(val);
-                    syncLiveFieldsToEditor(citizenName, tcNo, val, editorDateStr);
-                  }}
-                  placeholder="ÖRN: NAKDİ YARDIM TALEBİ"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-blue-500 focus:outline-none text-sm text-slate-900 uppercase"
-                />
-              </div>
+
+              {/* Matbu Dilekçe İçin Ad Soyad ve T.C. Kimlik Altında Zorunlu Adres ve Telefon Giriş Alanları */}
+              {editorType === "matbu" && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="sm:col-span-2">
+                    <label
+                      htmlFor="matbu-address-input"
+                      className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1"
+                    >
+                      Açık Adres (Mahalle, Cadde, Sokak, Kapı / Daire No){" "}
+                      <span className="text-red-600">*</span>
+                    </label>
+                    <input
+                      id="matbu-address-input"
+                      type="text"
+                      value={citizenAddress}
+                      onChange={(e) => {
+                        const val = applyUppercaseKeepCaret(e.target);
+                        setCitizenAddress(val);
+                        setIsEditorDirty(true);
+                        syncLiveFieldsToEditor(
+                          citizenName,
+                          tcNo,
+                          subject,
+                          editorDateStr,
+                          val,
+                          citizenPhone
+                        );
+                      }}
+                      placeholder="ÖRN: BABADEMİRTAŞ MAH. SEBİL SOK. NO:15 DAİRE:2 EDİRNE (Zorunlu)"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-emerald-600 focus:outline-none text-sm font-semibold text-slate-900 uppercase"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="matbu-phone-input"
+                      className="block text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1"
+                    >
+                      Telefon No <span className="text-red-600">*</span>
+                    </label>
+                    <input
+                      id="matbu-phone-input"
+                      type="tel"
+                      inputMode="tel"
+                      autoComplete="off"
+                      value={formatTurkishPhone(citizenPhone)}
+                      onPaste={(e) => {
+                        const pasted = e.clipboardData?.getData("text");
+                        if (!pasted) return;
+                        e.preventDefault();
+                        const input = e.currentTarget;
+                        const start = input.selectionStart ?? input.value.length;
+                        const end = input.selectionEnd ?? input.value.length;
+                        const pastedDigits = normalizeTurkishPhoneDigits(pasted);
+                        const combinedRaw =
+                          pastedDigits.length >= 10
+                            ? pasted
+                            : input.value.slice(0, start) + pasted + input.value.slice(end);
+                        const formatted = formatTurkishPhone(combinedRaw);
+                        setCitizenPhone(formatted);
+                        setIsEditorDirty(true);
+                        syncLiveFieldsToEditor(
+                          citizenName,
+                          tcNo,
+                          subject,
+                          editorDateStr,
+                          citizenAddress,
+                          formatted
+                        );
+                      }}
+                      onChange={(e) => {
+                        const input = e.target;
+                        const rawVal = input.value;
+                        const caret = input.selectionStart ?? rawVal.length;
+                        const prevFormatted = formatTurkishPhone(citizenPhone);
+                        const prevDigits = normalizeTurkishPhoneDigits(prevFormatted);
+                        let nextDigits = normalizeTurkishPhoneDigits(rawVal);
+
+                        let targetDigitCountBeforeCaret = normalizeTurkishPhoneDigits(
+                          rawVal.slice(0, caret)
+                        ).length;
+
+                        if (
+                          rawVal.length === prevFormatted.length - 1 &&
+                          nextDigits === prevDigits &&
+                          prevDigits.length > 0
+                        ) {
+                          const rawDigitsBeforeCaret = rawVal
+                            .slice(0, caret)
+                            .replace(/\D/g, "").length;
+                          if (rawDigitsBeforeCaret > 0) {
+                            nextDigits =
+                              prevDigits.slice(0, rawDigitsBeforeCaret - 1) +
+                              prevDigits.slice(rawDigitsBeforeCaret);
+                            targetDigitCountBeforeCaret = rawDigitsBeforeCaret - 1;
+                          }
+                        }
+
+                        const formatted = formatTurkishPhone(nextDigits);
+                        setCitizenPhone(formatted);
+                        setIsEditorDirty(true);
+                        syncLiveFieldsToEditor(
+                          citizenName,
+                          tcNo,
+                          subject,
+                          editorDateStr,
+                          citizenAddress,
+                          formatted
+                        );
+
+                        if (caret < rawVal.length || formatted !== rawVal) {
+                          requestAnimationFrame(() => {
+                            if (document.activeElement !== input) return;
+                            if (targetDigitCountBeforeCaret <= 0) {
+                              input.setSelectionRange(0, 0);
+                              return;
+                            }
+                            let seen = 0;
+                            let pos = formatted.length;
+                            for (let i = 0; i < formatted.length; i++) {
+                              if (/\d/.test(formatted[i])) {
+                                seen++;
+                                if (seen === targetDigitCountBeforeCaret) {
+                                  pos = i + 1;
+                                  break;
+                                }
+                              }
+                            }
+                            input.setSelectionRange(pos, pos);
+                          });
+                        }
+                      }}
+                      placeholder="0 5XX XXX XX XX (Zorunlu)"
+                      className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:border-emerald-600 focus:outline-none text-sm font-mono font-bold text-slate-900 tabular-nums"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -3153,6 +3542,7 @@ export default function PetitionsPage() {
                       setTcNo("");
                       setSubject(resetSubject);
                       setCoalForm(DEFAULT_COAL_FORM);
+                      setIsEditorDirty(true);
                       syncLiveFieldsToEditor("", "", resetSubject, editorDateStr);
                       syncCoalFieldsToEditor(DEFAULT_COAL_FORM, editorDateStr);
                       toast.success("Tablo hücreleri temizlendi.");
@@ -3283,32 +3673,10 @@ export default function PetitionsPage() {
                     type="text"
                     value={citizenName}
                     onFocus={() => setActiveExcelCell("A1")}
-                    onPaste={(e) => {
-                      const pasted = e.clipboardData?.getData("text");
-                      const parsed = parseCitizenNameAndTc(pasted);
-                      if (!parsed) return;
-                      e.preventDefault();
-                      setCitizenName(parsed.fullName);
-                      setTcNo(parsed.tcNo);
-                      syncLiveFieldsToEditor(parsed.fullName, parsed.tcNo, subject, editorDateStr);
-                      toast.success("Ad Soyad ve T.C. Kimlik No otomatik ayrıştırıldı.");
-                    }}
-                    onBlur={() => {
-                      const parsed = parseCitizenNameAndTc(citizenName);
-                      if (parsed) {
-                        setCitizenName(parsed.fullName);
-                        setTcNo(parsed.tcNo);
-                        syncLiveFieldsToEditor(
-                          parsed.fullName,
-                          parsed.tcNo,
-                          subject,
-                          editorDateStr
-                        );
-                      }
-                    }}
                     onChange={(e) => {
                       const val = applyUppercaseKeepCaret(e.target);
                       setCitizenName(val);
+                      setIsEditorDirty(true);
                       syncLiveFieldsToEditor(val, tcNo, subject, editorDateStr);
                     }}
                     placeholder="ÖRN: AHMET YILMAZ"
@@ -3337,6 +3705,7 @@ export default function PetitionsPage() {
                     onChange={(e) => {
                       const val = applyDigitsKeepCaret(e.target, 11);
                       setTcNo(val);
+                      setIsEditorDirty(true);
                       syncLiveFieldsToEditor(citizenName, val, subject, editorDateStr);
                     }}
                     placeholder="11 haneli T.C. No"
@@ -3411,6 +3780,7 @@ export default function PetitionsPage() {
                           scheduleCaretRestore(input, nextStart, nextEnd);
                         }
                         setCoalForm((prev) => ({ ...prev, householdNo: cleaned }));
+                        setIsEditorDirty(true);
                       }}
                       placeholder="ÖRN: 14520 (Zorunlu)"
                       className={`w-full bg-transparent text-sm font-mono font-extrabold tabular-nums placeholder:font-sans placeholder:text-slate-300 placeholder:font-normal focus:outline-none ${
@@ -3444,14 +3814,14 @@ export default function PetitionsPage() {
                   </div>
                 </div>
 
-                {/* D1: Telefon Numarası */}
+                {/* D1: Telefon Numarası (Zorunlu) */}
                 <div className="bg-white focus-within:bg-emerald-50/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41] transition-colors">
                   <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
                     <label
                       htmlFor="excel-cell-d1"
                       className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer"
                     >
-                      Telefon No
+                      Telefon No <span className="text-red-600">*</span>
                     </label>
                     <span className="font-mono text-[10px] font-bold text-slate-400">D1</span>
                   </div>
@@ -3478,6 +3848,7 @@ export default function PetitionsPage() {
                       const formatted = formatTurkishPhone(combinedRaw);
                       const next = { ...coalForm, phone: formatted };
                       setCoalForm(next);
+                      setIsEditorDirty(true);
                       syncCoalFieldsToEditor(next, editorDateStr);
                     }}
                     onChange={(e) => {
@@ -3512,6 +3883,7 @@ export default function PetitionsPage() {
                       const formatted = formatTurkishPhone(nextDigits);
                       const next = { ...coalForm, phone: formatted };
                       setCoalForm(next);
+                      setIsEditorDirty(true);
                       syncCoalFieldsToEditor(next, editorDateStr);
 
                       if (caret < rawVal.length || formatted !== rawVal) {
@@ -3536,7 +3908,7 @@ export default function PetitionsPage() {
                         });
                       }
                     }}
-                    placeholder="0 5XX XXX XX XX"
+                    placeholder="0 5XX XXX XX XX (Zorunlu)"
                     className="w-full px-2.5 py-2 bg-transparent text-sm font-mono font-bold text-slate-900 tabular-nums placeholder:font-sans placeholder:text-slate-300 placeholder:font-normal focus:outline-none"
                   />
                 </div>
@@ -3575,6 +3947,7 @@ export default function PetitionsPage() {
                         const digitsOnly = applyDigitsKeepCaret(e.target, 2);
                         const next = { ...coalForm, householdSize: digitsOnly };
                         setCoalForm(next);
+                        setIsEditorDirty(true);
                         syncCoalFieldsToEditor(next, editorDateStr);
                       }}
                       placeholder="1"
@@ -3609,6 +3982,7 @@ export default function PetitionsPage() {
                         const sanitized = applyCurrencyKeepCaret(e.target);
                         const next = { ...coalForm, totalHouseholdIncome: sanitized };
                         setCoalForm(next);
+                        setIsEditorDirty(true);
                         syncCoalFieldsToEditor(next, editorDateStr);
                       }}
                       placeholder="0"
@@ -3707,6 +4081,7 @@ export default function PetitionsPage() {
                         rentAmount: statusVal === "Kiracı" ? coalForm.rentAmount : "0",
                       };
                       setCoalForm(next);
+                      setIsEditorDirty(true);
                       syncCoalFieldsToEditor(next, editorDateStr);
                     }}
                     className="w-full px-2 py-2 bg-transparent text-sm font-bold text-slate-900 focus:outline-none cursor-pointer"
@@ -3752,6 +4127,7 @@ export default function PetitionsPage() {
                           rentAmount: sanitized,
                         };
                         setCoalForm(next);
+                        setIsEditorDirty(true);
                         syncCoalFieldsToEditor(next, editorDateStr);
                       }}
                       placeholder="0"
@@ -3800,6 +4176,7 @@ export default function PetitionsPage() {
                           hasDebt: amt > 0 || Boolean(coalForm.debtDescription.trim()),
                         };
                         setCoalForm(next);
+                        setIsEditorDirty(true);
                         syncCoalFieldsToEditor(next, editorDateStr);
                       }}
                       placeholder="0"
@@ -3836,6 +4213,7 @@ export default function PetitionsPage() {
                           parseTurkishCurrencyInput(coalForm.debtAmount) > 0,
                       };
                       setCoalForm(next);
+                      setIsEditorDirty(true);
                       syncCoalFieldsToEditor(next, editorDateStr);
                     }}
                     placeholder="KREDİ, ELEKTRİK/SU FATURASI VB."
@@ -3844,7 +4222,7 @@ export default function PetitionsPage() {
                 </div>
               </div>
 
-              {/* SATIR 4: A4 Mahalle / Köy | B4:D4 Açık Adres */}
+              {/* SATIR 4: A4 Mahalle / Köy (Zorunlu) | B4:C4 Açık Adres (Zorunlu) | D4 Dilekçe Konusu */}
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[36px_repeat(4,minmax(0,1fr))] border-b border-slate-300">
                 <div
                   aria-hidden="true"
@@ -3853,44 +4231,32 @@ export default function PetitionsPage() {
                   4
                 </div>
 
-                {/* A4: Mahalle / Köy (Salt Okunur • Açık Adresten Otomatik Ayrışır) */}
-                <div
-                  onClick={() => {
-                    document.getElementById("excel-cell-b4")?.focus();
-                  }}
-                  title="Bu alan salt okunurdur; Açık Adres (B4:C4) alanına tam adres yapıştırıldığında otomatik olarak doldurulur."
-                  className="bg-slate-100/85 border-b sm:border-b-0 sm:border-r border-slate-300 select-none cursor-not-allowed"
-                >
-                  <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-100/90 border-b border-slate-200/70">
+                {/* A4: Mahalle / Köy */}
+                <div className="bg-white focus-within:bg-emerald-50/45 focus-within:ring-2 focus-within:ring-inset focus-within:ring-[#107c41] transition-colors border-b sm:border-b-0 sm:border-r border-slate-300">
+                  <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
                     <label
                       htmlFor="excel-cell-a4"
-                      className="text-[10px] font-extrabold text-slate-600 uppercase tracking-wider flex items-center gap-1 cursor-not-allowed"
+                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer"
                     >
-                      <Lock className="w-2.5 h-2.5 text-slate-400 shrink-0" />
-                      <span>Mahalle / Köy</span>
-                      {/\bKÖYÜ?\b/.test(coalForm.neighborhood) ? (
-                        <span className="px-1.5 py-0.2 rounded bg-emerald-100 text-emerald-800 border border-emerald-300 text-[9px] font-extrabold">
-                          KÖY
-                        </span>
-                      ) : /\b(?:MAH\.?|MAHALLES[İI]|MH\.?)\b/.test(coalForm.neighborhood) ? (
-                        <span className="px-1.5 py-0.2 rounded bg-blue-100 text-blue-800 border border-blue-300 text-[9px] font-extrabold">
-                          MAHALLE
-                        </span>
-                      ) : null}
+                      Mahalle / Köy <span className="text-red-600">*</span>
                     </label>
-                    <span className="font-mono text-[10px] font-bold text-emerald-700">
-                      A4 • Oto
-                    </span>
+                    <span className="font-mono text-[10px] font-bold text-slate-400">A4</span>
                   </div>
                   <input
                     id="excel-cell-a4"
+                    data-excel-nav="true"
                     type="text"
-                    readOnly
-                    tabIndex={-1}
-                    aria-readonly="true"
                     value={coalForm.neighborhood}
-                    placeholder="OTOMATİK (ADRES YAPIŞTIRIN)"
-                    className="w-full px-2.5 py-2 bg-transparent text-sm font-extrabold text-slate-700 placeholder:text-slate-400 placeholder:text-xs placeholder:font-semibold focus:outline-none uppercase cursor-not-allowed pointer-events-none"
+                    onFocus={() => setActiveExcelCell("A4")}
+                    onChange={(e) => {
+                      const val = applyUppercaseKeepCaret(e.target);
+                      const next = { ...coalForm, neighborhood: val };
+                      setCoalForm(next);
+                      setIsEditorDirty(true);
+                      syncCoalFieldsToEditor(next, editorDateStr);
+                    }}
+                    placeholder="ÖRN: BABADEMİRTAŞ MAH. (Zorunlu)"
+                    className="w-full px-2.5 py-2 bg-transparent text-sm font-bold text-slate-900 placeholder:text-slate-300 placeholder:font-normal focus:outline-none uppercase"
                   />
                 </div>
 
@@ -3899,14 +4265,12 @@ export default function PetitionsPage() {
                   <div className="px-2.5 pt-1.5 pb-0.5 flex items-center justify-between gap-1 bg-slate-50/80 border-b border-slate-200/70">
                     <label
                       htmlFor="excel-cell-b4"
-                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer flex items-center gap-1.5 flex-wrap"
+                      className="text-[10px] font-extrabold text-slate-700 uppercase tracking-wider cursor-pointer"
                     >
-                      <span>Açık Adres (Cadde, Sokak, Bina / Kapı No, Daire)</span>
-                      <span className="px-1.5 py-0.2 rounded bg-emerald-100/80 text-emerald-800 text-[9px] font-bold normal-case tracking-normal">
-                        Yapıştırınca Otomatik Ayrıştırır
-                      </span>
+                      Açık Adres (Cadde, Sokak, Bina / Kapı No, Daire){" "}
+                      <span className="text-red-600">*</span>
                     </label>
-                    <span className="font-mono text-[10px] font-bold text-slate-400 shrink-0">B4:C4</span>
+                    <span className="font-mono text-[10px] font-bold text-slate-400">B4:C4</span>
                   </div>
                   <input
                     id="excel-cell-b4"
@@ -3914,50 +4278,14 @@ export default function PetitionsPage() {
                     type="text"
                     value={coalForm.address}
                     onFocus={() => setActiveExcelCell("B4")}
-                    onPaste={(e) => {
-                      const pasted = e.clipboardData?.getData("text");
-                      if (!pasted) return;
-                      const parsed = parseTurkishOfficialAddress(pasted);
-                      if (!parsed) return;
-                      e.preventDefault();
-                      const next: CoalFormState = {
-                        ...coalForm,
-                        neighborhood: parsed.neighborhood,
-                        address: parsed.address,
-                      };
-                      setCoalForm(next);
-                      syncCoalFieldsToEditor(next, editorDateStr);
-                      toast.success(
-                        parsed.kind === "koy"
-                          ? `Köy adresi otomatik ayrıştırıldı: ${parsed.neighborhood}`
-                          : `Mahalle adresi otomatik ayrıştırıldı: ${parsed.neighborhood}`
-                      );
-                    }}
-                    onBlur={() => {
-                      if (coalForm.address.trim()) {
-                        const parsed = parseTurkishOfficialAddress(coalForm.address);
-                        if (parsed) {
-                          const next: CoalFormState = {
-                            ...coalForm,
-                            neighborhood: parsed.neighborhood,
-                            address: parsed.address,
-                          };
-                          setCoalForm(next);
-                          syncCoalFieldsToEditor(next, editorDateStr);
-                        }
-                      }
-                    }}
                     onChange={(e) => {
                       const val = applyUppercaseKeepCaret(e.target);
-                      const next: CoalFormState = {
-                        ...coalForm,
-                        address: val,
-                        ...(!val.trim() ? { neighborhood: "" } : {}),
-                      };
+                      const next = { ...coalForm, address: val };
                       setCoalForm(next);
+                      setIsEditorDirty(true);
                       syncCoalFieldsToEditor(next, editorDateStr);
                     }}
-                    placeholder="TAM ADRESİ YAPIŞTIRIN (MAHALLE / KÖY OTOMATİK AYRIŞIR)..."
+                    placeholder="CADDE, SOKAK, BİNA NO, DAİRE... (Zorunlu)"
                     className="w-full px-2.5 py-2 bg-transparent text-sm font-semibold text-slate-900 placeholder:text-slate-300 placeholder:font-normal focus:outline-none uppercase"
                   />
                 </div>
@@ -3982,6 +4310,7 @@ export default function PetitionsPage() {
                     onChange={(e) => {
                       const val = applyUppercaseKeepCaret(e.target);
                       setSubject(val);
+                      setIsEditorDirty(true);
                       syncLiveFieldsToEditor(citizenName, tcNo, val, editorDateStr);
                     }}
                     placeholder="KÖMÜR YARDIMI"
@@ -4024,6 +4353,7 @@ export default function PetitionsPage() {
                       const val = applyUppercaseKeepCaret(e.target);
                       const next = { ...coalForm, householdNotes: val };
                       setCoalForm(next);
+                      setIsEditorDirty(true);
                       syncCoalFieldsToEditor(next, editorDateStr);
                     }}
                     placeholder="HANENİN ÖZEL DURUMU, KRONİK HASTALIK, ENGEL, ÖĞRENCİ DURUMU VEYA EK AÇIKLAMALARI BURAYA YAZINIZ..."
@@ -4217,7 +4547,7 @@ export default function PetitionsPage() {
                 ref={editorRef}
                 contentEditable
                 suppressContentEditableWarning
-                onInput={() => recalculatePrintFit()}
+                onInput={handleEditorDomInput}
                 className={`w-full min-h-[195mm] print:min-h-0 text-slate-900 text-[13px] leading-[1.32] focus:outline-none [&_h1]:text-xl [&_h1]:font-bold [&_h1]:mb-2 [&_h2]:text-lg [&_h2]:font-bold [&_h2]:mb-2 [&_p]:m-0 [&_p]:leading-[1.32] [&_table]:w-full [&_table]:!mt-[4pt] [&_table]:border-collapse [&_tr]:!h-auto [&_td]:!py-1 [&_td]:!px-2.5 [&_td]:!align-middle [&_td_p]:!m-0 [&_td_p]:!leading-[1.3] [&_th]:!py-1 [&_th]:!px-2.5 [&_th]:!align-middle [&_ul]:list-disc [&_ul]:pl-6 [&_ol]:list-decimal [&_ol]:pl-6 [&_[data-live-field]]:!font-normal [&_[data-live-field]]:uppercase [&_[data-value-cell='true']]:!font-normal [&_[data-value-cell='true']]:uppercase [&_[data-value-cell='true']_strong]:!font-normal [&_[data-value-cell='true']_b]:!font-normal ${
                   editorType === "matbu"
                     ? "[&_td]:!border-0 [&_th]:!border-0"
@@ -4826,22 +5156,7 @@ export default function PetitionsPage() {
                             {st.matbu}
                           </td>
                           <td className="py-2.5 px-4 text-right font-semibold text-amber-800 tabular-nums">
-                            {st.userId && st.komur > 0 ? (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setStaffFilter(st.userId!);
-                                  setCoalFilter("all");
-                                  handleSelectTab("komur");
-                                }}
-                                className="px-2 py-0.5 rounded-lg bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 font-extrabold transition-colors"
-                                title="Bu personelin aldığı kömür yardımı dilekçelerini listele"
-                              >
-                                {st.komur}
-                              </button>
-                            ) : (
-                              st.komur
-                            )}
+                            {st.komur}
                           </td>
                           <td className="py-2.5 px-4 text-right font-black text-slate-900 tabular-nums">
                             {st.total}
@@ -4927,79 +5242,8 @@ export default function PetitionsPage() {
               </div>
             </div>
 
-            {/* Sağ: Personel Filtresi (Kömür Sekmesi) + Sıralama & Sayfa Başına Kayıt Seçici */}
+            {/* Sağ: Sıralama & Sayfa Başına Kayıt Seçici (50, 100, 250, 500) */}
             <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {activeTab === "komur" && (
-                <div className="inline-flex items-center gap-1.5">
-                  <div className="relative inline-flex items-center">
-                    <UserIcon
-                      aria-hidden="true"
-                      className={`absolute left-2.5 w-3.5 h-3.5 pointer-events-none ${
-                        staffFilter !== "all" ? "text-amber-700" : "text-slate-400"
-                      }`}
-                    />
-                    <select
-                      id="coal-staff-filter-select"
-                      value={staffFilter}
-                      onChange={(e) => {
-                        setStaffFilter(e.target.value);
-                        setPage(1);
-                      }}
-                      aria-label="Kömür dilekçelerini personele göre filtrele"
-                      className={`h-9 pl-8 pr-3 rounded-xl border text-xs font-extrabold focus:outline-none transition-colors ${
-                        staffFilter !== "all"
-                          ? "border-amber-400 bg-amber-50 text-amber-950 hover:border-amber-500 focus:border-amber-600"
-                          : "border-slate-300 bg-white text-slate-700 hover:border-blue-400 focus:border-blue-600"
-                      }`}
-                    >
-                      <option value="all">
-                        Tüm Personeller ({stats.komurCount})
-                      </option>
-                      {[...stats.staffBreakdown]
-                        .filter((st) => Boolean(st.userId) && st.userId !== "unknown")
-                        .sort(
-                          (a, b) =>
-                            b.komur - a.komur ||
-                            formatStaffDisplayName(a.name, a.role, a.email, "").localeCompare(
-                              formatStaffDisplayName(b.name, b.role, b.email, ""),
-                              "tr"
-                            )
-                        )
-                        .map((st) => {
-                          const displayName = formatStaffDisplayName(
-                            st.name,
-                            st.role,
-                            st.email,
-                            "Personel"
-                          );
-                          const isCurrentUser =
-                            Boolean(userId) && String(st.userId) === String(userId);
-                          return (
-                            <option key={st.userId} value={st.userId}>
-                              {displayName}
-                              {isCurrentUser ? " (Ben)" : ""} ({st.komur})
-                            </option>
-                          );
-                        })}
-                    </select>
-                  </div>
-                  {staffFilter !== "all" && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setStaffFilter("all");
-                        setPage(1);
-                      }}
-                      title="Personel filtresini temizle"
-                      className="h-9 px-2.5 rounded-xl bg-amber-100 hover:bg-red-100 text-amber-900 hover:text-red-700 border border-amber-300 hover:border-red-300 text-xs font-extrabold inline-flex items-center gap-1 transition-colors"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                      <span>Tümünü Göster</span>
-                    </button>
-                  )}
-                </div>
-              )}
-
               <div className="inline-flex items-center gap-1.5">
                 <SlidersHorizontal className="w-3.5 h-3.5 text-slate-400 hidden sm:inline" />
                 <select
@@ -5076,9 +5320,7 @@ export default function PetitionsPage() {
                   }`}
                 >
                   <span>Tümü</span>
-                  <span className="tabular-nums opacity-80">
-                    ({staffFilter !== "all" ? stats.coalStats.filteredKomurCount ?? 0 : stats.komurCount})
-                  </span>
+                  <span className="tabular-nums opacity-80">({stats.komurCount})</span>
                 </button>
 
                 <button
@@ -5438,14 +5680,16 @@ export default function PetitionsPage() {
                             >
                               <Eye className="w-3.5 h-3.5" /> Görüntüle
                             </button>
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => handleOpenPetition(rec, "useAsTemplate")}
-                              className="px-2.5 py-1.5 rounded-xl text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 inline-flex items-center gap-1"
-                            >
-                              <CopyPlus className="w-3.5 h-3.5" /> Şablon
-                            </button>
+                            {rec.petitionType !== "komur" && (
+                              <button
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => handleOpenPetition(rec, "useAsTemplate")}
+                                className="px-2.5 py-1.5 rounded-xl text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 inline-flex items-center gap-1"
+                              >
+                                <CopyPlus className="w-3.5 h-3.5" /> Şablon
+                              </button>
+                            )}
                           </div>
                           <div className="flex items-center gap-1">
                             {canEdit && (
@@ -5831,28 +6075,6 @@ export default function PetitionsPage() {
                                   >
                                     <Eye className="w-3.5 h-3.5" />
                                   </button>
-                                  <button
-                                    type="button"
-                                    disabled={isBusy}
-                                    onClick={() => handleOpenPetition(rec, "useAsTemplate")}
-                                    className="h-7.5 px-2 rounded-lg text-[11px] font-extrabold text-emerald-800 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 transition-colors inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
-                                    title="Bu dilekçeyi şablon olarak kullanıp yeni dilekçe oluştur"
-                                  >
-                                    <CopyPlus className="w-3 h-3 shrink-0" />
-                                    <span>Şablon</span>
-                                  </button>
-                                  {isSuperAdmin && (
-                                    <button
-                                      type="button"
-                                      disabled={isBusy}
-                                      onClick={() => handleSetAsDefaultTemplate(rec)}
-                                      aria-label="Varsayılan şablon yap"
-                                      className="w-7.5 h-7.5 rounded-lg text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 transition-colors inline-flex items-center justify-center shrink-0"
-                                      title="Bu dilekçeyi tüm özellikleri ile varsayılan şablon yap"
-                                    >
-                                      <Sparkles className="w-3.5 h-3.5" />
-                                    </button>
-                                  )}
                                   {canEdit && (
                                     <button
                                       type="button"
@@ -6492,59 +6714,76 @@ export default function PetitionsPage() {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const rec = previewPetition;
-                    const now = new Date();
-                    setPreviewPetition(null);
-                    setEditingId(null);
-                    setEditorType(rec.petitionType);
-                    setEditorDateStr(formatDateDotTR(now));
-                    setCitizenName("");
-                    setTcNo("");
-                    setSubject(
-                      (
-                        rec.subject || (rec.petitionType === "komur" ? "KÖMÜR YARDIMI" : "")
-                      ).toLocaleUpperCase("tr-TR")
-                    );
-                    setCoalForm(DEFAULT_COAL_FORM);
-                    const resolvedName = formatStaffDisplayName(
-                      session?.user?.name,
-                      userRole,
-                      session?.user?.email
-                    );
-                    setEditorStaffInfo({
-                      name: resolvedName,
-                      title: formatStaffDisplayTitle(
-                        (session?.user as any)?.title,
-                        userRole,
-                        resolvedName,
-                        session?.user?.email
-                      ),
-                    });
-                    setEditorInitialHtml(
-                      normalizePetitionTableHtml(
-                        applyPetitionDateToHtml(rec.htmlContent || "<p></p>", now, true),
-                        rec.petitionType
-                      )
-                    );
-                    setEditorMode(true);
-                  }}
-                  className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold flex items-center gap-1.5"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  Şablon Olarak Kullan
-                </button>
-                {isSuperAdmin && (
+                {isPetitionEditable(previewPetition) && (
                   <button
                     type="button"
-                    onClick={() => handleSetAsDefaultTemplate(previewPetition)}
-                    className="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold flex items-center gap-1.5"
+                    onClick={() => handleOpenPetition(previewPetition, "edit")}
+                    className="px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 text-xs font-bold flex items-center gap-1.5"
                   >
-                    <Sparkles className="w-3.5 h-3.5" />
-                    Varsayılan Şablon Yap
+                    <Edit3 className="w-3.5 h-3.5" />
+                    Düzenle
                   </button>
+                )}
+                {previewPetition.petitionType !== "komur" && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const rec = previewPetition;
+                        const now = new Date();
+                        setPreviewPetition(null);
+                        setEditingId(null);
+                        setEditorType(rec.petitionType);
+                        setEditorDateStr(formatDateDotTR(now));
+                        setCitizenName("");
+                        setTcNo("");
+                        setSubject(
+                          (
+                            rec.subject || (rec.petitionType === "komur" ? "KÖMÜR YARDIMI" : "")
+                          ).toLocaleUpperCase("tr-TR")
+                        );
+                        setCitizenAddress("");
+                        setCitizenPhone("");
+                        setIsEditorDirty(false);
+                        setCoalForm(DEFAULT_COAL_FORM);
+                        const resolvedName = formatStaffDisplayName(
+                          session?.user?.name,
+                          userRole,
+                          session?.user?.email
+                        );
+                        setEditorStaffInfo({
+                          name: resolvedName,
+                          title: formatStaffDisplayTitle(
+                            (session?.user as any)?.title,
+                            userRole,
+                            resolvedName,
+                            session?.user?.email
+                          ),
+                        });
+                        setEditorInitialHtml(
+                          normalizePetitionTableHtml(
+                            applyPetitionDateToHtml(rec.htmlContent || "<p></p>", now, true),
+                            rec.petitionType
+                          )
+                        );
+                        setEditorMode(true);
+                      }}
+                      className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold flex items-center gap-1.5"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      Şablon Olarak Kullan
+                    </button>
+                    {isSuperAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => handleSetAsDefaultTemplate(previewPetition)}
+                        className="px-3.5 py-2 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-xs font-bold flex items-center gap-1.5"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        Varsayılan Şablon Yap
+                      </button>
+                    )}
+                  </>
                 )}
                 <button
                   type="button"

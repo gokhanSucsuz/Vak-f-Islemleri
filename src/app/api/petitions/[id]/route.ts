@@ -9,7 +9,47 @@ import {
   computeCoalHouseholdBlindKey,
   findDuplicateCoalHousehold,
 } from "@/app/api/petitions/route";
+import { formatStaffDisplayName } from "@/lib/staffIdentity";
 import { gunzipSync, gzipSync } from "zlib";
+
+function isPetitionOwnerOrAdmin(sessionUser: any, createdBy: any): boolean {
+  const userRole = sessionUser?.role;
+  if (userRole === "superadmin" || userRole === "manager") return true;
+
+  const currentUserId = String(sessionUser?.id || "").trim();
+  const ownerId = String(createdBy?._id || createdBy || "").trim();
+  if (currentUserId && ownerId && currentUserId === ownerId) return true;
+
+  const currentEmail = String(sessionUser?.email || "")
+    .trim()
+    .toLowerCase();
+  const ownerEmail = String(createdBy?.email || "")
+    .trim()
+    .toLowerCase();
+  if (currentEmail && ownerEmail && currentEmail === ownerEmail) return true;
+
+  const currentStaffName = formatStaffDisplayName(
+    sessionUser?.name,
+    userRole,
+    sessionUser?.email,
+    ""
+  )
+    .trim()
+    .toLocaleUpperCase("tr-TR");
+  const ownerStaffName = formatStaffDisplayName(
+    createdBy?.name,
+    undefined,
+    createdBy?.email,
+    ""
+  )
+    .trim()
+    .toLocaleUpperCase("tr-TR");
+  if (currentStaffName && ownerStaffName && currentStaffName === ownerStaffName) {
+    return true;
+  }
+
+  return false;
+}
 
 export async function GET(
   _req: Request,
@@ -33,12 +73,7 @@ export async function GET(
       return NextResponse.json({ error: "Dilekçe bulunamadı" }, { status: 404 });
     }
 
-    const userRole = (session.user as any)?.role;
-    const currentUserId = String((session.user as any)?.id || "");
-    const ownerId = String(doc.createdBy?._id || doc.createdBy || "");
-    const isAdminOrManager = userRole === "superadmin" || userRole === "manager";
-
-    if (!isAdminOrManager && ownerId !== currentUserId) {
+    if (!isPetitionOwnerOrAdmin(session.user, doc.createdBy)) {
       return NextResponse.json(
         {
           error:
@@ -113,56 +148,74 @@ export async function PUT(
       );
     }
 
-    if (petitionType === "komur" && !coalData?.householdNo) {
-      return NextResponse.json(
-        {
-          error:
-            "Kömür yardımı dilekçesinde Hane No girişi zorunludur! Daha önce Hane No girilmemiş dilekçelerde düzenleme kaydedilirken Hane No mutlaka girilmelidir.",
-          code: "MISSING_HOUSEHOLD_NO",
-        },
-        { status: 400 }
-      );
+    if (petitionType === "komur") {
+      if (!coalData?.householdNo) {
+        return NextResponse.json(
+          {
+            error:
+              "Kömür yardımı dilekçesinde Hane No girişi zorunludur! Daha önce Hane No girilmemiş dilekçelerde düzenleme kaydedilirken Hane No mutlaka girilmelidir.",
+            code: "MISSING_HOUSEHOLD_NO",
+          },
+          { status: 400 }
+        );
+      }
+      if (!coalData?.phone || coalData.phone.replace(/\D/g, "").length < 10) {
+        return NextResponse.json(
+          {
+            error: "Kömür yardımı dilekçesinde geçerli bir Telefon No girişi zorunludur!",
+            code: "MISSING_PHONE",
+          },
+          { status: 400 }
+        );
+      }
+      if (!coalData?.neighborhood || !coalData?.address) {
+        return NextResponse.json(
+          {
+            error: "Kömür yardımı dilekçesinde Mahalle / Köy ve Açık Adres alanlarının girişi zorunludur!",
+            code: "MISSING_ADDRESS",
+          },
+          { status: 400 }
+        );
+      }
+    }
+
+    if (petitionType === "matbu") {
+      if (!coalData?.address || !coalData.address.trim()) {
+        return NextResponse.json(
+          {
+            error: "Matbu dilekçede Açık Adres girişi zorunludur!",
+            code: "MISSING_MATBU_ADDRESS",
+          },
+          { status: 400 }
+        );
+      }
+      if (!coalData?.phone || coalData.phone.replace(/\D/g, "").length < 10) {
+        return NextResponse.json(
+          {
+            error: "Matbu dilekçede geçerli bir Telefon No girişi zorunludur!",
+            code: "MISSING_MATBU_PHONE",
+          },
+          { status: 400 }
+        );
+      }
     }
 
     await dbConnect();
 
-    const existing: any = await Petition.findById(id).select(
-      "createdBy createdAt petitionType coalData"
-    );
+    const existing: any = await Petition.findById(id)
+      .select("createdBy createdAt petitionType coalData")
+      .populate("createdBy", "name email title")
+      .lean();
     if (!existing) {
       return NextResponse.json({ error: "Dilekçe bulunamadı" }, { status: 404 });
     }
 
-    const userRole = (session.user as any)?.role;
-    const currentUserId = String((session.user as any)?.id || "");
-    const isOwner = String(existing.createdBy) === currentUserId;
-    const isAdminOrManager = userRole === "superadmin" || userRole === "manager";
-
-    if (!isAdminOrManager && !isOwner) {
+    if (!isPetitionOwnerOrAdmin(session.user, existing.createdBy)) {
       return NextResponse.json(
         {
           error:
             "Başka bir personelin dilekçesini düzenleyemez ve müdahale edemezsiniz.",
         },
-        { status: 403 }
-      );
-    }
-
-    const existingCoal =
-      existing.petitionType === "komur" || existing.coalData
-        ? sanitizeCoalData(existing.coalData)
-        : null;
-    const isLegacyMissingHouseholdNo =
-      existing.petitionType === "komur" && !existingCoal?.householdNo;
-
-    const ONE_DAY_MS = 24 * 60 * 60 * 1000;
-    if (
-      !isAdminOrManager &&
-      !isLegacyMissingHouseholdNo &&
-      Date.now() - new Date(existing.createdAt).getTime() >= ONE_DAY_MS
-    ) {
-      return NextResponse.json(
-        { error: "Sisteme kaydedildikten 1 gün geçen dilekçeler düzenlenemez." },
         { status: 403 }
       );
     }
@@ -262,17 +315,16 @@ export async function DELETE(
     const { id } = await params;
     await dbConnect();
 
-    const existing: any = await Petition.findById(id).select("createdBy citizenName tcNo");
+    const existing: any = await Petition.findById(id)
+      .select("createdBy citizenName tcNo")
+      .populate("createdBy", "name email title")
+      .lean();
     if (!existing) {
       return NextResponse.json({ error: "Dilekçe bulunamadı" }, { status: 404 });
     }
 
-    const userRole = (session.user as any)?.role;
     const userId = String((session.user as any)?.id || "");
-    const isOwner = String(existing.createdBy) === userId;
-    const isAdminOrManager = userRole === "superadmin" || userRole === "manager";
-
-    if (!isAdminOrManager && !isOwner) {
+    if (!isPetitionOwnerOrAdmin(session.user, existing.createdBy)) {
       return NextResponse.json(
         { error: "Başka bir personelin dilekçesini silme yetkiniz bulunmamaktadır." },
         { status: 403 }
