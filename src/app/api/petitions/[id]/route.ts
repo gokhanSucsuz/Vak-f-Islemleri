@@ -10,6 +10,7 @@ import {
   findDuplicateCoalHousehold,
 } from "@/app/api/petitions/route";
 import { formatStaffDisplayName } from "@/lib/staffIdentity";
+import { releaseCoalReportLockForPetition } from "@/lib/coalReporting";
 import { gunzipSync, gzipSync } from "zlib";
 
 function isPetitionOwnerOrAdmin(sessionUser: any, createdBy: any): boolean {
@@ -332,6 +333,7 @@ export async function DELETE(
     }
 
     await Petition.findByIdAndDelete(id);
+    await releaseCoalReportLockForPetition(id);
 
     await Log.create({
       userId: userId,

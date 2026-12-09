@@ -12,6 +12,7 @@ import Log from "@/models/Log";
 import { normalizeTurkish, toTurkishRegexPattern } from "@/lib/turkish";
 import { isEncryptionEnabled, decryptJson } from "@/lib/encryption";
 import { formatStaffDisplayName } from "@/lib/staffIdentity";
+import { getActiveReportedPetitionMap, CoalReportInfo } from "@/lib/coalReporting";
 import { gzipSync } from "zlib";
 
 const DEFAULT_POVERTY_THRESHOLD = 7368;
@@ -568,13 +569,16 @@ export async function GET(req: Request) {
       .select("coalData")
       .lean();
     const thresholdPromise = SystemSetting.findOne({ key: "povertyThreshold" }).lean();
+    const activeReportedPromise = getActiveReportedPetitionMap();
 
     const buildExtendedStats = (
       typeCounts: any[],
       allCoalDocs: any[],
       staffAgg: any[],
       allUsers: any[],
-      povertyThreshold: number
+      povertyThreshold: number,
+      reportedMap: Map<string, CoalReportInfo>,
+      activeBatchCount: number
     ) => {
       const detayliCount = typeCounts.find((c: any) => c._id === "detayli")?.count || 0;
       const matbuCount = typeCounts.find((c: any) => c._id === "matbu")?.count || 0;
@@ -585,6 +589,8 @@ export async function GET(req: Request) {
       let overLimitCount = 0;
       let renterCount = 0;
       let debtorCount = 0;
+      let reportedCount = 0;
+      let unreportedCount = 0;
       let totalPerCapitaSum = 0;
       let totalIncomeSum = 0;
       let totalDebtSum = 0;
@@ -596,6 +602,8 @@ export async function GET(req: Request) {
         else overLimitCount++;
         if (cd.isRenter || cd.rentAmount > 0) renterCount++;
         if (cd.hasDebt || cd.debtAmount > 0) debtorCount++;
+        if (reportedMap.has(String(cDoc._id))) reportedCount++;
+        else unreportedCount++;
         totalPerCapitaSum += cd.perCapitaIncome;
         totalIncomeSum += cd.totalHouseholdIncome;
         totalDebtSum += cd.debtAmount;
@@ -673,6 +681,9 @@ export async function GET(req: Request) {
           overLimitCount,
           renterCount,
           debtorCount,
+          reportedCount,
+          unreportedCount,
+          activeBatchCount,
           avgPerCapitaIncome:
             allCoalDocs.length > 0 ? Number((totalPerCapitaSum / allCoalDocs.length).toFixed(2)) : 0,
           totalIncomeSum: Number(totalIncomeSum.toFixed(2)),
@@ -684,21 +695,30 @@ export async function GET(req: Request) {
     };
 
     if (search || isCustomCoalSort) {
-      const [rawMatched, typeCounts, thresholdDoc, allCoalDocs, staffAgg, allUsers] =
-        await Promise.all([
-          Petition.find(query)
-            .select("-contentCompressed")
-            .populate("createdBy", "name email title")
-            .populate("updatedBy", "name email")
-            .sort(sortOptions)
-            .lean(),
-          statsPromise,
-          thresholdPromise,
-          allCoalDocsPromise,
-          staffAggPromise,
-          allUsersPromise,
-        ]);
+      const [
+        rawMatched,
+        typeCounts,
+        thresholdDoc,
+        allCoalDocs,
+        staffAgg,
+        allUsers,
+        activeReportedState,
+      ] = await Promise.all([
+        Petition.find(query)
+          .select("-contentCompressed")
+          .populate("createdBy", "name email title")
+          .populate("updatedBy", "name email")
+          .sort(sortOptions)
+          .lean(),
+        statsPromise,
+        thresholdPromise,
+        allCoalDocsPromise,
+        staffAggPromise,
+        allUsersPromise,
+        activeReportedPromise,
+      ]);
 
+      const { map: reportedMap, activeBatchCount } = activeReportedState;
       const rawT = Number((thresholdDoc as any)?.value);
       const povertyThreshold =
         Number.isFinite(rawT) && rawT >= 0 ? rawT : DEFAULT_POVERTY_THRESHOLD;
@@ -706,6 +726,8 @@ export async function GET(req: Request) {
       const normalizedDocs = rawMatched.map((doc: any) => ({
         ...doc,
         coalData: doc.petitionType === "komur" || doc.coalData ? getDocCoalData(doc) : null,
+        coalReportInfo:
+          doc.petitionType === "komur" ? reportedMap.get(String(doc._id)) || null : null,
       }));
 
       let filteredDocs = normalizedDocs;
@@ -716,6 +738,8 @@ export async function GET(req: Request) {
           if (coalFilter === "over") return cd.perCapitaIncome > povertyThreshold;
           if (coalFilter === "renter") return Boolean(cd.isRenter || cd.rentAmount > 0);
           if (coalFilter === "debtor") return Boolean(cd.hasDebt || cd.debtAmount > 0);
+          if (coalFilter === "unreported") return !doc.coalReportInfo;
+          if (coalFilter === "reported") return Boolean(doc.coalReportInfo);
           return true;
         });
       }
@@ -778,7 +802,15 @@ export async function GET(req: Request) {
           totalRecords: totalMatched,
           totalPages: Math.ceil(totalMatched / limit) || 1,
         },
-        stats: buildExtendedStats(typeCounts, allCoalDocs, staffAgg, allUsers, povertyThreshold),
+        stats: buildExtendedStats(
+          typeCounts,
+          allCoalDocs,
+          staffAgg,
+          allUsers,
+          povertyThreshold,
+          reportedMap,
+          activeBatchCount
+        ),
       });
     }
 
@@ -791,6 +823,7 @@ export async function GET(req: Request) {
       allCoalDocs,
       staffAgg,
       allUsers,
+      activeReportedState,
     ] = await Promise.all([
       Petition.find(query)
         .select("-contentCompressed")
@@ -806,8 +839,10 @@ export async function GET(req: Request) {
       allCoalDocsPromise,
       staffAggPromise,
       allUsersPromise,
+      activeReportedPromise,
     ]);
 
+    const { map: reportedMap, activeBatchCount } = activeReportedState;
     const rawT = Number((thresholdDoc as any)?.value);
     const povertyThreshold =
       Number.isFinite(rawT) && rawT >= 0 ? rawT : DEFAULT_POVERTY_THRESHOLD;
@@ -815,6 +850,8 @@ export async function GET(req: Request) {
     const mappedPetitions = pagePetitions.map((doc: any) => ({
       ...doc,
       coalData: doc.petitionType === "komur" || doc.coalData ? getDocCoalData(doc) : null,
+      coalReportInfo:
+        doc.petitionType === "komur" ? reportedMap.get(String(doc._id)) || null : null,
     }));
     const petitions = await attachReviewInfoToPetitions(mappedPetitions);
 
@@ -827,7 +864,15 @@ export async function GET(req: Request) {
         totalRecords: matchedCount,
         totalPages: Math.ceil(matchedCount / limit) || 1,
       },
-      stats: buildExtendedStats(typeCounts, allCoalDocs, staffAgg, allUsers, povertyThreshold),
+      stats: buildExtendedStats(
+        typeCounts,
+        allCoalDocs,
+        staffAgg,
+        allUsers,
+        povertyThreshold,
+        reportedMap,
+        activeBatchCount
+      ),
     });
   } catch (error: any) {
     console.error("Petitions GET error:", error);

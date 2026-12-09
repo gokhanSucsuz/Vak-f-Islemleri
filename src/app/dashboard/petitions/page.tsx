@@ -77,7 +77,14 @@ import {
 
 type PetitionKind = "detayli" | "matbu" | "komur";
 type PetitionMainTab = "detayli" | "matbu" | "komur" | "istatistik";
-type CoalQuickFilter = "all" | "eligible" | "over" | "renter" | "debtor";
+type CoalQuickFilter =
+  | "all"
+  | "eligible"
+  | "over"
+  | "renter"
+  | "debtor"
+  | "unreported"
+  | "reported";
 type PetitionFilterType = "all" | "general" | PetitionKind;
 type PetitionSortBy =
   | "date_desc"
@@ -310,6 +317,39 @@ interface PetitionReviewLinkInfo {
   waitingDays: number;
 }
 
+interface CoalPetitionReportInfo {
+  batchId: string;
+  batchNo: number;
+  format: "excel" | "pdf";
+  reportedAt: string;
+  reportedByName: string;
+}
+
+interface CoalReportBatchListItem {
+  _id: string;
+  batchNo: number;
+  format: "excel" | "pdf";
+  recordCount: number;
+  activeExistingCount: number;
+  eligibleCount: number;
+  overLimitCount: number;
+  povertyThreshold: number;
+  filterLabel: string;
+  status: "active" | "cancelled";
+  createdAt: string;
+  createdByName: string;
+  cancelledAt?: string | null;
+  cancelledByName?: string | null;
+  cancelReason?: string;
+  citizensPreview: Array<{
+    _id: string;
+    citizenName: string;
+    tcNo: string;
+    householdNo: string;
+    perCapitaIncome: number;
+  }>;
+}
+
 interface PetitionRecord {
   _id: string;
   petitionType: PetitionKind;
@@ -317,6 +357,7 @@ interface PetitionRecord {
   tcNo: string;
   subject?: string;
   coalData?: CoalPetitionData | null;
+  coalReportInfo?: CoalPetitionReportInfo | null;
   reviewInfo?: PetitionReviewLinkInfo | null;
   originalSize?: number;
   createdBy?: { _id: string; name: string; email: string; title?: string };
@@ -392,6 +433,9 @@ export default function PetitionsPage() {
       overLimitCount: number;
       renterCount: number;
       debtorCount: number;
+      reportedCount?: number;
+      unreportedCount?: number;
+      activeBatchCount?: number;
       avgPerCapitaIncome: number;
       totalIncomeSum: number;
       totalDebtSum: number;
@@ -418,6 +462,9 @@ export default function PetitionsPage() {
       overLimitCount: 0,
       renterCount: 0,
       debtorCount: 0,
+      reportedCount: 0,
+      unreportedCount: 0,
+      activeBatchCount: 0,
       avgPerCapitaIncome: 0,
       totalIncomeSum: 0,
       totalDebtSum: 0,
@@ -456,6 +503,27 @@ export default function PetitionsPage() {
   const [isEditingThreshold, setIsEditingThreshold] = useState(false);
   const [savingThreshold, setSavingThreshold] = useState(false);
   const [exportingReport, setExportingReport] = useState<"excel" | "pdf" | null>(null);
+  const [isCoalBatchesModalOpen, setIsCoalBatchesModalOpen] = useState(false);
+  const [coalBatchesLoading, setCoalBatchesLoading] = useState(false);
+  const [coalBatches, setCoalBatches] = useState<CoalReportBatchListItem[]>([]);
+  const [coalBatchesSummary, setCoalBatchesSummary] = useState<{
+    activeBatchCount: number;
+    cancelledBatchCount: number;
+    totalBatchCount: number;
+    totalCoalCount: number;
+    totalReportedCount: number;
+    totalUnreportedCount: number;
+  }>({
+    activeBatchCount: 0,
+    cancelledBatchCount: 0,
+    totalBatchCount: 0,
+    totalCoalCount: 0,
+    totalReportedCount: 0,
+    totalUnreportedCount: 0,
+  });
+  const [expandedBatchId, setExpandedBatchId] = useState<string | null>(null);
+  const [redownloadingBatchKey, setRedownloadingBatchKey] = useState<string | null>(null);
+  const [cancellingBatchId, setCancellingBatchId] = useState<string | null>(null);
 
   // Editor Workspace State (Sayfa içi Word Editörü)
   const [editorMode, setEditorMode] = useState(false);
@@ -859,6 +927,9 @@ export default function PetitionsPage() {
           overLimitCount: data.stats?.coalStats?.overLimitCount || 0,
           renterCount: data.stats?.coalStats?.renterCount || 0,
           debtorCount: data.stats?.coalStats?.debtorCount || 0,
+          reportedCount: data.stats?.coalStats?.reportedCount || 0,
+          unreportedCount: data.stats?.coalStats?.unreportedCount || 0,
+          activeBatchCount: data.stats?.coalStats?.activeBatchCount || 0,
           avgPerCapitaIncome: data.stats?.coalStats?.avgPerCapitaIncome || 0,
           totalIncomeSum: data.stats?.coalStats?.totalIncomeSum || 0,
           totalDebtSum: data.stats?.coalStats?.totalDebtSum || 0,
@@ -3026,11 +3097,282 @@ export default function PetitionsPage() {
 
   /**
    * Süper Admin (Gökhan SUÇSUZ) için Resmi Kurum Standartlarında Kömür Yardımı Excel & PDF Raporu
+   * Her kömür dilekçesi aktif bir raporda yalnızca 1 kez yer alabilir.
    */
-  const fetchAllRecordsForExport = async (): Promise<{
+  const fetchCoalBatches = useCallback(async () => {
+    if (!isOnlySuperAdmin) return;
+    setCoalBatchesLoading(true);
+    try {
+      const res = await fetch("/api/coal-reports");
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Rapor listeleri alınamadı");
+      setCoalBatches(Array.isArray(data.batches) ? data.batches : []);
+      if (data.summary) {
+        setCoalBatchesSummary(data.summary);
+      }
+    } catch (err: any) {
+      toast.error(err.message || "Rapor listeleri yüklenemedi");
+    } finally {
+      setCoalBatchesLoading(false);
+    }
+  }, [isOnlySuperAdmin]);
+
+  const handleOpenCoalBatchesModal = () => {
+    if (!isOnlySuperAdmin) return;
+    setIsCoalBatchesModalOpen(true);
+    void fetchCoalBatches();
+  };
+
+  const generateCoalExcelFile = async (params: {
     records: PetitionRecord[];
     threshold: number;
-  }> => {
+    batchNo: number;
+    reportDate?: Date | string;
+  }) => {
+    const { records, threshold, batchNo, reportDate } = params;
+    const XLSX = await import("xlsx");
+    const dateStr = formatDateDotTR(reportDate || new Date());
+    const rows: any[][] = [
+      ["T.C. EDİRNE VALİLİĞİ"],
+      ["SOSYAL YARDIMLAŞMA VE DAYANIŞMA VAKFI BAŞKANLIĞI"],
+      [
+        `KÖMÜR YARDIMI BAŞVURU VE MUHTAÇLIK ANALİZ RAPORU (Rapor No: #${batchNo} | Rapor Tarihi: ${dateStr} | Güncel Kişi Başı Muhtaçlık Sınırı: ${formatCurrencyTR(
+          threshold
+        )} TL)`,
+      ],
+      [],
+      [
+        "SIRA NO",
+        "HANE NO",
+        "ADI SOYADI",
+        "T.C. KİMLİK NO",
+        "TELEFON NO",
+        "MAHALLE / KÖY",
+        "AÇIK ADRES",
+        "HANE KİŞİ SAYISI",
+        "TOPLAM HANE GELİRİ (TL)",
+        "KİŞİ BAŞI MUHTAÇLIK (TL)",
+        "MUHTAÇLIK DURUMU",
+        "KONUT DURUMU",
+        "KİRA TUTARI (TL)",
+        "BORÇ TUTARI (TL)",
+        "BORÇ AÇIKLAMASI",
+        "HANE BİLGİLERİ / AÇIKLAMA",
+        "ALAN PERSONEL",
+        "BAŞVURU TARİHİ",
+      ],
+    ];
+
+    records.forEach((rec, idx) => {
+      const cd = rec.coalData;
+      const hhSize = cd?.householdSize ?? 1;
+      const totalInc = cd?.totalHouseholdIncome ?? 0;
+      const perCapita = cd?.perCapitaIncome ?? 0;
+      const isEligible = perCapita <= threshold;
+      const isRenter = Boolean(cd?.isRenter);
+      const rentAmt = isRenter ? cd?.rentAmount ?? 0 : 0;
+      const debtAmt = cd?.debtAmount ?? 0;
+      const fullAddress = [cd?.neighborhood, cd?.address].filter(Boolean).join(" ") || "-";
+
+      rows.push([
+        idx + 1,
+        cd?.householdNo || "-",
+        (rec.citizenName || "").toLocaleUpperCase("tr-TR"),
+        rec.tcNo || "",
+        formatTurkishPhone(cd?.phone) || "-",
+        cd?.neighborhood || "-",
+        fullAddress,
+        hhSize,
+        totalInc,
+        perCapita,
+        isEligible ? "SINIR ALTINDA (UYGUN)" : "SINIR ÜSTÜNDE",
+        isRenter ? "KİRACI" : (cd?.housingStatus || "EV SAHİBİ").toLocaleUpperCase("tr-TR"),
+        rentAmt,
+        debtAmt,
+        cd?.debtDescription || "-",
+        cd?.householdNotes || rec.subject || "-",
+        formatStaffDisplayName(rec.createdBy?.name, undefined, rec.createdBy?.email, "-"),
+        formatDateDotTR(rec.createdAt),
+      ]);
+    });
+
+    const ws = XLSX.utils.aoa_to_sheet(rows);
+    ws["!cols"] = [
+      { wch: 9 },
+      { wch: 14 },
+      { wch: 26 },
+      { wch: 15 },
+      { wch: 15 },
+      { wch: 20 },
+      { wch: 34 },
+      { wch: 16 },
+      { wch: 22 },
+      { wch: 22 },
+      { wch: 22 },
+      { wch: 16 },
+      { wch: 16 },
+      { wch: 16 },
+      { wch: 22 },
+      { wch: 36 },
+      { wch: 22 },
+      { wch: 15 },
+    ];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Kömür Yardımı Raporu");
+    XLSX.writeFile(wb, `Edirne_SYDV_Komur_Rapor_No_${batchNo}_${dateStr}.xlsx`);
+  };
+
+  const generateCoalPdfFile = async (params: {
+    records: PetitionRecord[];
+    threshold: number;
+    batchNo: number;
+    reportDate?: Date | string;
+    authorityName?: string;
+  }) => {
+    const { records, threshold, batchNo, reportDate, authorityName } = params;
+    const [{ default: jsPDF }, { default: autoTable }, { registerTurkishFont }] =
+      await Promise.all([
+        import("jspdf"),
+        import("jspdf-autotable"),
+        import("@/lib/pdfFont"),
+      ]);
+
+    const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+    const fontName = await registerTurkishFont(doc);
+    const dateStr = formatDateDotTR(reportDate || new Date());
+
+    const eligibleTotal = records.filter(
+      (r) => (r.coalData?.perCapitaIncome ?? 0) <= threshold
+    ).length;
+    const overTotal = records.length - eligibleTotal;
+
+    // Resmi Kurum Başlığı
+    doc.setFont(fontName, "bold");
+    doc.setFontSize(11);
+    doc.setTextColor(15, 23, 42);
+    doc.text("T.C.", 148.5, 11, { align: "center" });
+    doc.text("EDİRNE VALİLİĞİ", 148.5, 16, { align: "center" });
+    doc.setFontSize(10);
+    doc.text("SOSYAL YARDIMLAŞMA VE DAYANIŞMA VAKFI BAŞKANLIĞI", 148.5, 21, {
+      align: "center",
+    });
+    doc.setFontSize(11);
+    doc.setTextColor(180, 83, 9);
+    doc.text(
+      `KÖMÜR YARDIMI BAŞVURU VE MUHTAÇLIK ANALİZ RAPORU (RAPOR NO: #${batchNo})`,
+      148.5,
+      27,
+      { align: "center" }
+    );
+
+    // Üst Bilgi Şeridi
+    doc.setDrawColor(203, 213, 225);
+    doc.setFillColor(248, 250, 252);
+    doc.roundedRect(10, 30, 277, 10, 1.5, 1.5, "FD");
+    doc.setFont(fontName, "normal");
+    doc.setFontSize(8.3);
+    doc.setTextColor(30, 41, 59);
+    doc.text(`Rapor No: #${batchNo}  |  Tarih: ${dateStr}`, 14, 36.2);
+    doc.text(
+      `Muhtaçlık Sınırı: ${formatCurrencyTR(threshold)} TL`,
+      78,
+      36.2
+    );
+    doc.text(
+      `Toplam: ${records.length}  |  Uygun: ${eligibleTotal}  |  Sınır Üstü: ${overTotal}`,
+      146,
+      36.2
+    );
+    doc.text(`Rapor Yetkilisi: ${authorityName || "Gökhan SUÇSUZ"}`, 234, 36.2);
+
+    const tableBody = records.map((rec, idx) => {
+      const cd = rec.coalData;
+      const hhSize = cd?.householdSize ?? 1;
+      const fullAddr =
+        [cd?.neighborhood, cd?.address].filter(Boolean).join(" - ") || "-";
+
+      return [
+        String(idx + 1),
+        (rec.citizenName || "").toLocaleUpperCase("tr-TR"),
+        rec.tcNo || "-",
+        formatTurkishPhone(cd?.phone) || "-",
+        fullAddr,
+        `${hhSize} KİŞİ`,
+        cd?.householdNotes || rec.subject || "-",
+        `${formatStaffDisplayName(rec.createdBy?.name, undefined, rec.createdBy?.email, "-")}\n${formatDateDotTR(rec.createdAt)}`,
+      ];
+    });
+
+    autoTable(doc, {
+      startY: 43,
+      margin: { left: 10, right: 10, bottom: 14 },
+      head: [
+        [
+          "NO",
+          "ADI SOYADI",
+          "T.C. KİMLİK NO",
+          "TELEFON",
+          "ADRES / MAHALLE",
+          "KİŞİ",
+          "HANE BİLGİLERİ",
+          "PERSONEL / TARİH",
+        ],
+      ],
+      body: tableBody,
+      styles: {
+        font: fontName,
+        fontSize: 8.2,
+        cellPadding: 2.4,
+        textColor: [15, 23, 42],
+        lineColor: [203, 213, 225],
+        lineWidth: 0.2,
+        valign: "middle",
+        overflow: "linebreak",
+      },
+      headStyles: {
+        font: fontName,
+        fontStyle: "bold",
+        fillColor: [15, 23, 42],
+        textColor: [255, 255, 255],
+        halign: "center",
+      },
+      alternateRowStyles: {
+        fillColor: [241, 245, 249],
+      },
+      columnStyles: {
+        0: { cellWidth: 10, halign: "center" },
+        1: { cellWidth: 32, fontStyle: "bold" },
+        2: { cellWidth: 23, halign: "center" },
+        3: { cellWidth: 22, halign: "center" },
+        4: { cellWidth: 46 },
+        5: { cellWidth: 14, halign: "center" },
+        6: { cellWidth: 106, valign: "top" },
+        7: { cellWidth: 24, halign: "center" },
+      },
+      didDrawPage: (hookData) => {
+        const pageCount = (doc as any).internal.getNumberOfPages();
+        doc.setFont(fontName, "normal");
+        doc.setFontSize(8);
+        doc.setTextColor(100, 116, 139);
+        doc.text(
+          `T.C. Edirne Valiliği Sosyal Yardımlaşma ve Dayanışma Vakfı Başkanlığı — Resmi Rapor #${batchNo}`,
+          10,
+          203
+        );
+        doc.text(
+          `Sayfa ${hookData.pageNumber} / ${pageCount}`,
+          287,
+          203,
+          { align: "right" }
+        );
+      },
+    });
+
+    doc.save(`Edirne_SYDV_Komur_Rapor_No_${batchNo}_${dateStr}.pdf`);
+  };
+
+  const getEffectiveCoalExportParams = () => {
     const effectiveSort =
       activeTab === "komur" &&
       [
@@ -3051,291 +3393,291 @@ export default function PetitionsPage() {
       ].includes(sortBy)
         ? sortBy
         : "per_capita_asc";
-    const params = new URLSearchParams({
-      page: "1",
-      limit: "5000",
-      type: "komur",
-      coalFilter: activeTab === "komur" ? coalFilter : "all",
-      staffId: staffFilter,
-      sortBy: effectiveSort,
-    });
-    if (debouncedSearch.trim() && activeTab === "komur") {
-      params.set("search", debouncedSearch.trim());
-    }
-    const res = await fetch(`/api/petitions?${params.toString()}`);
-    if (!res.ok) throw new Error("Rapor verileri alınamadı");
-    const data = await res.json();
+    const effectiveCoalFilter =
+      activeTab === "komur" && coalFilter !== "reported" ? coalFilter : "all";
+    const effectiveSearch = activeTab === "komur" ? debouncedSearch.trim() : "";
     return {
-      records: data.petitions || [],
-      threshold:
-        typeof data.povertyThreshold === "number" ? data.povertyThreshold : povertyThreshold,
+      coalFilter: effectiveCoalFilter,
+      staffId: staffFilter,
+      search: effectiveSearch,
+      sortBy: effectiveSort,
     };
   };
 
-  const handleExportCoalExcel = async () => {
+  const initiateCoalReportExport = async (format: "excel" | "pdf") => {
     if (!isOnlySuperAdmin) return;
-    setExportingReport("excel");
+    setExportingReport(format);
     try {
-      const [{ records, threshold }, XLSX] = await Promise.all([
-        fetchAllRecordsForExport(),
-        import("xlsx"),
-      ]);
+      const scope = getEffectiveCoalExportParams();
+      const params = new URLSearchParams({
+        preview: "1",
+        coalFilter: scope.coalFilter,
+        staffId: scope.staffId,
+        sortBy: scope.sortBy,
+      });
+      if (scope.search) params.set("search", scope.search);
 
-      if (records.length === 0) {
-        toast.error("Raporlanacak kayıt bulunamadı.");
+      const previewRes = await fetch(`/api/coal-reports?${params.toString()}`);
+      const preview = await previewRes.json();
+      if (!previewRes.ok) {
+        throw new Error(preview.error || "Raporlanabilir kayıt kontrolü yapılamadı");
+      }
+
+      if (!preview.unreportedCount || preview.unreportedCount <= 0) {
+        if (preview.totalUnreportedAll === 0 && preview.totalCoalAll > 0) {
+          toast.error(
+            "Raporlanmamış yeni kömür dilekçesi bulunmamaktadır. Tüm kayıtlar daha önce raporlanmıştır."
+          );
+        } else {
+          toast.error(
+            "Seçili filtre kapsamında raporlanmamış kömür dilekçesi bulunamadı."
+          );
+        }
+        setExportingReport(null);
         return;
       }
 
-      const todayStr = formatDateDotTR(new Date());
-      const rows: any[][] = [
-        ["T.C. EDİRNE VALİLİĞİ"],
-        ["SOSYAL YARDIMLAŞMA VE DAYANIŞMA VAKFI BAŞKANLIĞI"],
-        [
-          `KÖMÜR YARDIMI BAŞVURU VE MUHTAÇLIK ANALİZ RAPORU (Rapor Tarihi: ${todayStr} | Güncel Kişi Başı Muhtaçlık Sınırı: ${formatCurrencyTR(
-            threshold
-          )} TL)`,
-        ],
-        [],
-        [
-          "SIRA NO",
-          "HANE NO",
-          "ADI SOYADI",
-          "T.C. KİMLİK NO",
-          "TELEFON NO",
-          "MAHALLE / KÖY",
-          "AÇIK ADRES",
-          "HANE KİŞİ SAYISI",
-          "TOPLAM HANE GELİRİ (TL)",
-          "KİŞİ BAŞI MUHTAÇLIK (TL)",
-          "MUHTAÇLIK DURUMU",
-          "KONUT DURUMU",
-          "KİRA TUTARI (TL)",
-          "BORÇ TUTARI (TL)",
-          "BORÇ AÇIKLAMASI",
-          "HANE BİLGİLERİ / AÇIKLAMA",
-          "ALAN PERSONEL",
-          "BAŞVURU TARİHİ",
-        ],
-      ];
+      setExportingReport(null);
+      setConfirmState({
+        isOpen: true,
+        title:
+          format === "excel"
+            ? `Resmi Excel Raporu (#${preview.nextBatchNo}) Oluştur`
+            : `Resmi PDF Raporu (#${preview.nextBatchNo}) Oluştur`,
+        type: "question",
+        confirmText:
+          format === "excel" ? "Onayla ve Excel Raporu Al" : "Onayla ve PDF Raporu Al",
+        message: (
+          <div className="space-y-2.5 text-slate-700">
+            <p>
+              <strong>Rapor No #{preview.nextBatchNo}</strong> ile{" "}
+              <strong className="text-emerald-700">
+                {preview.unreportedCount} adet raporlanmamış
+              </strong>{" "}
+              kömür yardımı dilekçesi resmi rapora dahil edilecektir.
+            </p>
+            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
+              <div>
+                <strong>Kapsam:</strong> {preview.filterLabel}
+              </div>
+              {preview.scopedAlreadyReportedCount > 0 && (
+                <div className="text-amber-800">
+                  <strong>Hariç Tutulan (Önceden Raporlanmış):</strong>{" "}
+                  {preview.scopedAlreadyReportedCount} kayıt
+                </div>
+              )}
+              <div>
+                <strong>Güncel Muhtaçlık Sınırı:</strong>{" "}
+                {formatCurrencyTR(preview.povertyThreshold)} ₺
+              </div>
+            </div>
+            <p className="text-xs text-slate-500 leading-relaxed">
+              Not: Her kömür dilekçesi yalnızca <strong>1 kez</strong> raporlanabilir.
+              Onayladığınızda bu rapordaki kayıtlar <strong>Raporlandı</strong> olarak
+              işaretlenir; yalnızca Süper Admin alınan raporu iptal ederse tekrar
+              raporlanabilir hale gelir.
+            </p>
+          </div>
+        ),
+        onConfirm: async () => {
+          setConfirmState((p) => ({ ...p, isLoading: true }));
+          setExportingReport(format);
+          try {
+            const createRes = await fetch("/api/coal-reports", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                format,
+                ...scope,
+              }),
+            });
+            const createData = await createRes.json();
+            if (!createRes.ok) {
+              throw new Error(createData.error || "Resmi rapor oluşturulamadı");
+            }
 
-      records.forEach((rec, idx) => {
-        const cd = rec.coalData;
-        const hhSize = cd?.householdSize ?? 1;
-        const totalInc = cd?.totalHouseholdIncome ?? 0;
-        const perCapita = cd?.perCapitaIncome ?? 0;
-        const isEligible = perCapita <= threshold;
-        const isRenter = Boolean(cd?.isRenter);
-        const rentAmt = isRenter ? cd?.rentAmount ?? 0 : 0;
-        const debtAmt = cd?.debtAmount ?? 0;
-        const fullAddress = [cd?.neighborhood, cd?.address].filter(Boolean).join(" ") || "-";
+            const lockedRecords: PetitionRecord[] = createData.records || [];
+            const batchNo = Number(createData.batch?.batchNo || preview.nextBatchNo);
+            const usedThreshold =
+              typeof createData.threshold === "number"
+                ? createData.threshold
+                : povertyThreshold;
 
-        rows.push([
-          idx + 1,
-          cd?.householdNo || "-",
-          (rec.citizenName || "").toLocaleUpperCase("tr-TR"),
-          rec.tcNo || "",
-          formatTurkishPhone(cd?.phone) || "-",
-          cd?.neighborhood || "-",
-          fullAddress,
-          hhSize,
-          totalInc,
-          perCapita,
-          isEligible ? "SINIR ALTINDA (UYGUN)" : "SINIR ÜSTÜNDE",
-          isRenter ? "KİRACI" : (cd?.housingStatus || "EV SAHİBİ").toLocaleUpperCase("tr-TR"),
-          rentAmt,
-          debtAmt,
-          cd?.debtDescription || "-",
-          cd?.householdNotes || rec.subject || "-",
-          formatStaffDisplayName(rec.createdBy?.name, undefined, rec.createdBy?.email, "-"),
-          formatDateDotTR(rec.createdAt),
-        ]);
+            if (format === "excel") {
+              await generateCoalExcelFile({
+                records: lockedRecords,
+                threshold: usedThreshold,
+                batchNo,
+                reportDate: createData.batch?.createdAt,
+              });
+              toast.success(
+                `Resmi Excel Raporu (#${batchNo} • ${lockedRecords.length} kayıt) oluşturuldu ve indirildi.`
+              );
+            } else {
+              await generateCoalPdfFile({
+                records: lockedRecords,
+                threshold: usedThreshold,
+                batchNo,
+                reportDate: createData.batch?.createdAt,
+              });
+              toast.success(
+                `Resmi PDF Raporu (#${batchNo} • ${lockedRecords.length} kayıt) oluşturuldu ve indirildi.`
+              );
+            }
+
+            setConfirmState((p) => ({ ...p, isOpen: false, isLoading: false }));
+            fetchPetitions();
+            if (isCoalBatchesModalOpen) void fetchCoalBatches();
+          } catch (err: any) {
+            toast.error(err.message || "Rapor oluşturulurken hata oluştu");
+            setConfirmState((p) => ({ ...p, isLoading: false }));
+            fetchPetitions();
+          } finally {
+            setExportingReport(null);
+          }
+        },
       });
-
-      const ws = XLSX.utils.aoa_to_sheet(rows);
-      ws["!cols"] = [
-        { wch: 9 },
-        { wch: 14 },
-        { wch: 26 },
-        { wch: 15 },
-        { wch: 15 },
-        { wch: 20 },
-        { wch: 34 },
-        { wch: 16 },
-        { wch: 22 },
-        { wch: 22 },
-        { wch: 22 },
-        { wch: 16 },
-        { wch: 16 },
-        { wch: 16 },
-        { wch: 22 },
-        { wch: 36 },
-        { wch: 22 },
-        { wch: 15 },
-      ];
-
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, "Kömür Yardımı Raporu");
-      XLSX.writeFile(wb, `Edirne_SYDV_Komur_Yardimi_Raporu_${todayStr}.xlsx`);
-      toast.success("Resmi Excel raporu (.xlsx) indirildi.");
     } catch (err: any) {
-      toast.error(err.message || "Excel raporu oluşturulamadı");
-    } finally {
+      toast.error(err.message || "Rapor hazırlanamadı");
       setExportingReport(null);
     }
   };
 
-  const handleExportCoalPdf = async () => {
-    if (!isOnlySuperAdmin) return;
-    setExportingReport("pdf");
-    try {
-      const [{ records, threshold }, { default: jsPDF }, { default: autoTable }, { registerTurkishFont }] =
-        await Promise.all([
-          fetchAllRecordsForExport(),
-          import("jspdf"),
-          import("jspdf-autotable"),
-          import("@/lib/pdfFont"),
-        ]);
+  const handleExportCoalExcel = () => initiateCoalReportExport("excel");
+  const handleExportCoalPdf = () => initiateCoalReportExport("pdf");
 
+  const handleRedownloadBatch = async (
+    batchId: string,
+    format: "excel" | "pdf"
+  ) => {
+    if (!isOnlySuperAdmin) return;
+    const key = `${batchId}:${format}`;
+    setRedownloadingBatchKey(key);
+    try {
+      const res = await fetch(`/api/coal-reports/${batchId}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Rapor verileri alınamadı");
+      const records: PetitionRecord[] = data.records || [];
       if (records.length === 0) {
-        toast.error("Raporlanacak kayıt bulunamadı.");
+        toast.error("Bu rapor listesinde görüntülenecek aktif kayıt kalmamış.");
         return;
       }
-
-      const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
-      const fontName = await registerTurkishFont(doc);
-      const todayStr = formatDateDotTR(new Date());
-
-      const eligibleTotal = records.filter(
-        (r) => (r.coalData?.perCapitaIncome ?? 0) <= threshold
-      ).length;
-      const overTotal = records.length - eligibleTotal;
-
-      // Resmi Kurum Başlığı
-      doc.setFont(fontName, "bold");
-      doc.setFontSize(11);
-      doc.setTextColor(15, 23, 42);
-      doc.text("T.C.", 148.5, 11, { align: "center" });
-      doc.text("EDİRNE VALİLİĞİ", 148.5, 16, { align: "center" });
-      doc.setFontSize(10);
-      doc.text("SOSYAL YARDIMLAŞMA VE DAYANIŞMA VAKFI BAŞKANLIĞI", 148.5, 21, {
-        align: "center",
-      });
-      doc.setFontSize(11);
-      doc.setTextColor(180, 83, 9);
-      doc.text("KÖMÜR YARDIMI BAŞVURU VE MUHTAÇLIK ANALİZ RAPORU", 148.5, 27, {
-        align: "center",
-      });
-
-      // Üst Bilgi Şeridi
-      doc.setDrawColor(203, 213, 225);
-      doc.setFillColor(248, 250, 252);
-      doc.roundedRect(10, 30, 277, 10, 1.5, 1.5, "FD");
-      doc.setFont(fontName, "normal");
-      doc.setFontSize(8.5);
-      doc.setTextColor(30, 41, 59);
-      doc.text(`Rapor Tarihi: ${todayStr}`, 14, 36.2);
-      doc.text(
-        `Güncel Kişi Başı Muhtaçlık Sınırı: ${formatCurrencyTR(threshold)} TL`,
-        68,
-        36.2
-      );
-      doc.text(
-        `Toplam Başvuru: ${records.length}  |  Sınır Altında (Uygun): ${eligibleTotal}  |  Sınır Üstünde: ${overTotal}`,
-        148,
-        36.2
-      );
-      doc.text("Rapor Yetkilisi: Gökhan SUÇSUZ", 238, 36.2);
-
-      const tableBody = records.map((rec, idx) => {
-        const cd = rec.coalData;
-        const hhSize = cd?.householdSize ?? 1;
-        const fullAddr =
-          [cd?.neighborhood, cd?.address].filter(Boolean).join(" - ") || "-";
-
-        return [
-          String(idx + 1),
-          (rec.citizenName || "").toLocaleUpperCase("tr-TR"),
-          rec.tcNo || "-",
-          formatTurkishPhone(cd?.phone) || "-",
-          fullAddr,
-          `${hhSize} KİŞİ`,
-          cd?.householdNotes || rec.subject || "-",
-          `${formatStaffDisplayName(rec.createdBy?.name, undefined, rec.createdBy?.email, "-")}\n${formatDateDotTR(rec.createdAt)}`,
-        ];
-      });
-
-      autoTable(doc, {
-        startY: 43,
-        margin: { left: 10, right: 10, bottom: 14 },
-        head: [
-          [
-            "NO",
-            "ADI SOYADI",
-            "T.C. KİMLİK NO",
-            "TELEFON",
-            "ADRES / MAHALLE",
-            "KİŞİ",
-            "HANE BİLGİLERİ",
-            "PERSONEL / TARİH",
-          ],
-        ],
-        body: tableBody,
-        styles: {
-          font: fontName,
-          fontSize: 8.2,
-          cellPadding: 2.4,
-          textColor: [15, 23, 42],
-          lineColor: [203, 213, 225],
-          lineWidth: 0.2,
-          valign: "middle",
-          overflow: "linebreak",
-        },
-        headStyles: {
-          font: fontName,
-          fontStyle: "bold",
-          fillColor: [15, 23, 42],
-          textColor: [255, 255, 255],
-          halign: "center",
-        },
-        alternateRowStyles: {
-          fillColor: [241, 245, 249],
-        },
-        columnStyles: {
-          0: { cellWidth: 10, halign: "center" },
-          1: { cellWidth: 32, fontStyle: "bold" },
-          2: { cellWidth: 23, halign: "center" },
-          3: { cellWidth: 22, halign: "center" },
-          4: { cellWidth: 46 },
-          5: { cellWidth: 14, halign: "center" },
-          6: { cellWidth: 106, valign: "top" },
-          7: { cellWidth: 24, halign: "center" },
-        },
-        didDrawPage: (hookData) => {
-          const pageCount = (doc as any).internal.getNumberOfPages();
-          doc.setFont(fontName, "normal");
-          doc.setFontSize(8);
-          doc.setTextColor(100, 116, 139);
-          doc.text(
-            "T.C. Edirne Valiliği Sosyal Yardımlaşma ve Dayanışma Vakfı Başkanlığı — Resmi Kurumsal Rapor",
-            10,
-            203
-          );
-          doc.text(
-            `Sayfa ${hookData.pageNumber} / ${pageCount}`,
-            287,
-            203,
-            { align: "right" }
-          );
-        },
-      });
-
-      doc.save(`Edirne_SYDV_Komur_Yardimi_Raporu_${todayStr}.pdf`);
-      toast.success("Resmi PDF raporu (.pdf) indirildi.");
+      const batchNo = Number(data.batch?.batchNo || 1);
+      const usedThreshold =
+        typeof data.threshold === "number" ? data.threshold : povertyThreshold;
+      if (format === "excel") {
+        await generateCoalExcelFile({
+          records,
+          threshold: usedThreshold,
+          batchNo,
+          reportDate: data.batch?.createdAt,
+        });
+      } else {
+        await generateCoalPdfFile({
+          records,
+          threshold: usedThreshold,
+          batchNo,
+          reportDate: data.batch?.createdAt,
+          authorityName: data.batch?.createdByName,
+        });
+      }
+      toast.success(`Rapor #${batchNo} (${format.toUpperCase()}) tekrar indirildi.`);
     } catch (err: any) {
-      toast.error(err.message || "PDF raporu oluşturulamadı");
+      toast.error(err.message || "Rapor tekrar indirilemedi");
     } finally {
-      setExportingReport(null);
+      setRedownloadingBatchKey(null);
     }
+  };
+
+  const handleCancelBatch = (batch: CoalReportBatchListItem) => {
+    if (!isOnlySuperAdmin || batch.status === "cancelled") return;
+    setConfirmState({
+      isOpen: true,
+      title: `Rapor #${batch.batchNo} Listesini İptal Et`,
+      type: "danger",
+      confirmText: "Evet, Raporu İptal Et",
+      message: (
+        <div className="space-y-2">
+          <p>
+            <strong>Rapor #{batch.batchNo}</strong> ({batch.recordCount} kömür dilekçesi)
+            rapor listesini iptal etmek istediğinize emin misiniz?
+          </p>
+          <p className="text-xs text-slate-500">
+            İptal işlemi sonrası bu raporda yer alan tüm dilekçeler{" "}
+            <strong>Raporlanmamış</strong> durumuna döner ve yeni raporlarda tekrar yer
+            alabilir. Dilekçe kayıtları silinmez.
+          </p>
+        </div>
+      ),
+      onConfirm: async () => {
+        setConfirmState((p) => ({ ...p, isLoading: true }));
+        setCancellingBatchId(batch._id);
+        try {
+          const res = await fetch(`/api/coal-reports/${batch._id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({}),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "Rapor iptal edilemedi");
+          toast.success(
+            `Rapor #${batch.batchNo} iptal edildi. Kayıtlar tekrar raporlanabilir duruma geldi.`
+          );
+          setConfirmState((p) => ({ ...p, isOpen: false, isLoading: false }));
+          void fetchCoalBatches();
+          fetchPetitions();
+        } catch (err: any) {
+          toast.error(err.message || "İptal işlemi başarısız");
+          setConfirmState((p) => ({ ...p, isLoading: false }));
+        } finally {
+          setCancellingBatchId(null);
+        }
+      },
+    });
+  };
+
+  const handleCancelAllBatches = () => {
+    if (!isOnlySuperAdmin || coalBatchesSummary.activeBatchCount === 0) return;
+    setConfirmState({
+      isOpen: true,
+      title: "Tüm Aktif Kömür Raporlarını İptal Et",
+      type: "danger",
+      confirmText: "Tüm Listeleri İptal Et",
+      message: (
+        <div className="space-y-2">
+          <p>
+            Şu anda aktif olan <strong>{coalBatchesSummary.activeBatchCount} adet</strong>{" "}
+            rapor listesinin tamamını iptal etmek istediğinize emin misiniz?
+          </p>
+          <p className="text-xs text-slate-500">
+            Tüm listeler iptal edildiğinde o ana kadarki tüm kömür dilekçeleri tekrar
+            raporlanabilir duruma geçecektir.
+          </p>
+        </div>
+      ),
+      onConfirm: async () => {
+        setConfirmState((p) => ({ ...p, isLoading: true }));
+        setCancellingBatchId("ALL");
+        try {
+          const res = await fetch("/api/coal-reports?all=true", {
+            method: "DELETE",
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "Listeler iptal edilemedi");
+          toast.success(
+            `${data.cancelledCount} aktif rapor listesi iptal edildi. Tüm kömür dilekçeleri artık yeniden raporlanabilir.`
+          );
+          setConfirmState((p) => ({ ...p, isOpen: false, isLoading: false }));
+          void fetchCoalBatches();
+          fetchPetitions();
+        } catch (err: any) {
+          toast.error(err.message || "Toplu iptal işlemi başarısız");
+          setConfirmState((p) => ({ ...p, isLoading: false }));
+        } finally {
+          setCancellingBatchId(null);
+        }
+      },
+    });
   };
 
   const toggleCoalSort = (
@@ -5366,10 +5708,13 @@ export default function PetitionsPage() {
                     disabled={exportingReport !== null}
                     onClick={handleExportCoalExcel}
                     className="h-9 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs transition-colors disabled:opacity-50"
+                    title="Yalnızca henüz raporlanmamış kömür dilekçeleri için Resmi Excel Raporu oluştur"
                   >
                     <FileSpreadsheet className="w-3.5 h-3.5" />
                     <span>
-                      {exportingReport === "excel" ? "Hazırlanıyor..." : "Resmi Excel Raporu (.xlsx)"}
+                      {exportingReport === "excel"
+                        ? "Hazırlanıyor..."
+                        : `Resmi Excel Raporu (${stats.coalStats.unreportedCount ?? 0})`}
                     </span>
                   </button>
                   <button
@@ -5377,10 +5722,25 @@ export default function PetitionsPage() {
                     disabled={exportingReport !== null}
                     onClick={handleExportCoalPdf}
                     className="h-9 px-3 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs transition-colors disabled:opacity-50"
+                    title="Yalnızca henüz raporlanmamış kömür dilekçeleri için Resmi PDF Raporu oluştur"
                   >
                     <Download className="w-3.5 h-3.5" />
                     <span>
-                      {exportingReport === "pdf" ? "Hazırlanıyor..." : "Resmi PDF Raporu (.pdf)"}
+                      {exportingReport === "pdf"
+                        ? "Hazırlanıyor..."
+                        : `Resmi PDF Raporu (${stats.coalStats.unreportedCount ?? 0})`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenCoalBatchesModal}
+                    className="h-9 px-3 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs transition-colors"
+                    title="Alınan kömür rapor listelerini görüntüle, tekrar indir veya iptal et"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>Alınan Raporlar</span>
+                    <span className="px-1.5 py-0.2 rounded bg-amber-500 text-slate-950 text-[11px] font-black tabular-nums">
+                      {stats.coalStats.activeBatchCount ?? 0}
                     </span>
                   </button>
                 </div>
@@ -5846,9 +6206,47 @@ export default function PetitionsPage() {
                   <span>Borçlular</span>
                   <span className="tabular-nums">({stats.coalStats.debtorCount})</span>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCoalFilter(coalFilter === "unreported" ? "all" : "unreported");
+                    setSortBy("per_capita_asc");
+                    setPage(1);
+                  }}
+                  className={`h-7.5 px-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    coalFilter === "unreported"
+                      ? "bg-amber-600 text-white shadow-2xs"
+                      : "bg-white text-amber-900 border border-amber-300 hover:bg-amber-50"
+                  }`}
+                  title="Henüz hiçbir resmi kömür raporunda adı geçmemiş kayıtlar"
+                >
+                  <Clock className="w-3 h-3 shrink-0" />
+                  <span>Raporlanmamış</span>
+                  <span className="tabular-nums">({stats.coalStats.unreportedCount ?? 0})</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCoalFilter(coalFilter === "reported" ? "all" : "reported");
+                    setSortBy("per_capita_asc");
+                    setPage(1);
+                  }}
+                  className={`h-7.5 px-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    coalFilter === "reported"
+                      ? "bg-teal-700 text-white shadow-2xs"
+                      : "bg-white text-teal-900 border border-teal-300 hover:bg-teal-50"
+                  }`}
+                  title="Daha önce alınan aktif bir raporda yer almış kayıtlar"
+                >
+                  <CheckCircle2 className="w-3 h-3 shrink-0" />
+                  <span>Raporlanan</span>
+                  <span className="tabular-nums">({stats.coalStats.reportedCount ?? 0})</span>
+                </button>
               </div>
 
-              {/* Sağ: Muhtaçlık Sınırı Bilgisi / Güncelleme + Süper Admin Excel & PDF Rapor */}
+              {/* Sağ: Muhtaçlık Sınırı Bilgisi / Güncelleme + Süper Admin Excel & PDF Rapor + Rapor Yönetimi */}
               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                 {isOnlySuperAdmin ? (
                   <>
@@ -5904,10 +6302,14 @@ export default function PetitionsPage() {
                       disabled={exportingReport !== null}
                       onClick={handleExportCoalExcel}
                       className="h-7.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap shadow-2xs transition-colors disabled:opacity-50"
-                      title="Resmi Kurum Standartlarında Excel Raporu İndir"
+                      title="Yalnızca raporlanmamış yeni kömür dilekçeleri için Resmi Excel Raporu oluştur ve indir"
                     >
                       <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
-                      <span>{exportingReport === "excel" ? "..." : "Excel Raporu"}</span>
+                      <span>
+                        {exportingReport === "excel"
+                          ? "..."
+                          : `Excel Raporu (${stats.coalStats.unreportedCount ?? 0})`}
+                      </span>
                     </button>
 
                     <button
@@ -5915,10 +6317,27 @@ export default function PetitionsPage() {
                       disabled={exportingReport !== null}
                       onClick={handleExportCoalPdf}
                       className="h-7.5 px-2.5 rounded-lg bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold inline-flex items-center gap-1 whitespace-nowrap shadow-2xs transition-colors disabled:opacity-50"
-                      title="Resmi Kurum Standartlarında Türkçe PDF Raporu İndir"
+                      title="Yalnızca raporlanmamış yeni kömür dilekçeleri için Resmi PDF Raporu oluştur ve indir"
                     >
                       <Download className="w-3.5 h-3.5 shrink-0" />
-                      <span>{exportingReport === "pdf" ? "..." : "PDF Raporu"}</span>
+                      <span>
+                        {exportingReport === "pdf"
+                          ? "..."
+                          : `PDF Raporu (${stats.coalStats.unreportedCount ?? 0})`}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleOpenCoalBatchesModal}
+                      className="h-7.5 px-2.5 rounded-lg bg-indigo-700 hover:bg-indigo-800 text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shadow-2xs transition-colors"
+                      title="Alınan resmi kömür rapor listelerini görüntüle, tekrar indir veya iptal et"
+                    >
+                      <FileText className="w-3.5 h-3.5 shrink-0" />
+                      <span>Alınan Raporlar</span>
+                      <span className="px-1.5 py-0.2 rounded bg-white/20 text-white text-[10.5px] font-black tabular-nums">
+                        {stats.coalStats.activeBatchCount ?? 0}
+                      </span>
                     </button>
                   </>
                 ) : (
@@ -6007,6 +6426,22 @@ export default function PetitionsPage() {
 
                     {activeTab === "komur" && cd && (
                       <div className="space-y-2 pt-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {rec.coalReportInfo ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-300 text-[10.5px] font-extrabold tabular-nums">
+                              <CheckCircle2 className="w-3 h-3 text-teal-600 shrink-0" />
+                              <span>
+                                Rapor #{rec.coalReportInfo.batchNo} •{" "}
+                                {formatDateDotTR(rec.coalReportInfo.reportedAt)}
+                              </span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-300 text-[10.5px] font-bold">
+                              <Clock className="w-3 h-3 text-amber-700 shrink-0" />
+                              <span>Raporlanmadı</span>
+                            </span>
+                          )}
+                        </div>
                         <div className="grid grid-cols-2 gap-2">
                           <div
                             className={`p-2 rounded-xl border text-xs ${
@@ -6471,6 +6906,26 @@ export default function PetitionsPage() {
                                 ) : (
                                   <span className="px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
                                     Hane No Girilmemiş
+                                  </span>
+                                )}
+                                {rec.coalReportInfo ? (
+                                  <span
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-300 text-[10.5px] font-extrabold"
+                                    title={`Rapor #${rec.coalReportInfo.batchNo} (${formatDateDotTR(rec.coalReportInfo.reportedAt)}) — Bir kayıt aktif raporda yalnızca 1 kez yer alabilir`}
+                                  >
+                                    <CheckCircle2 className="w-3 h-3 text-teal-600 shrink-0" />
+                                    <span>
+                                      Rapor #{rec.coalReportInfo.batchNo} •{" "}
+                                      {formatDateDotTR(rec.coalReportInfo.reportedAt)}
+                                    </span>
+                                  </span>
+                                ) : (
+                                  <span
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-bold"
+                                    title="Henüz hiçbir resmi kömür raporuna dahil edilmedi"
+                                  >
+                                    <Clock className="w-2.5 h-2.5 text-slate-500 shrink-0" />
+                                    <span>Raporlanmadı</span>
                                   </span>
                                 )}
                               </div>
@@ -7634,7 +8089,256 @@ export default function PetitionsPage() {
         </div>
       )}
 
-      {/* Silme ve İncelemeye Aktarım Onay Modalı */}
+      {/* ================================================================= */}
+      {/* SÜPER ADMİN ÖZEL: ALINAN KÖMÜR RAPOR LİSTELERİ & İPTAL YÖNETİMİ    */}
+      {/* ================================================================= */}
+      {isOnlySuperAdmin && isCoalBatchesModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 print:hidden">
+          <div
+            className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm"
+            onClick={() => setIsCoalBatchesModalOpen(false)}
+          />
+          <div className="relative w-full max-w-4xl bg-white rounded-3xl shadow-2xl border border-slate-200 z-10 max-h-[90vh] flex flex-col overflow-hidden">
+            {/* Başlık */}
+            <div className="px-5 py-4 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <span className="p-2 rounded-xl bg-amber-500 text-slate-950 shrink-0">
+                  <FileText className="w-4 h-4" />
+                </span>
+                <div>
+                  <h3 className="text-base font-extrabold leading-tight">
+                    Alınan Kömür Rapor Listeleri & İptal Yönetimi
+                  </h3>
+                  <p className="text-xs text-slate-300 mt-0.5">
+                    Bir kömür dilekçesi yalnızca 1 aktif raporda yer alabilir. İptal edilen raporlardaki kayıtlar tekrar raporlanabilir.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsCoalBatchesModalOpen(false)}
+                aria-label="Modalı kapat"
+                className="p-2 rounded-xl text-slate-300 hover:text-white hover:bg-slate-800 transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Özet Şeridi & Toplu İptal */}
+            <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="px-2.5 py-1 rounded-lg bg-teal-50 border border-teal-200 text-teal-900 font-extrabold tabular-nums">
+                  Aktif Rapor: {coalBatchesSummary.activeBatchCount}
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 font-extrabold tabular-nums">
+                  Raporlanan Kayıt: {coalBatchesSummary.totalReportedCount}
+                </span>
+                <span className="px-2.5 py-1 rounded-lg bg-amber-50 border border-amber-300 text-amber-950 font-extrabold tabular-nums">
+                  Rapor Bekleyen: {coalBatchesSummary.totalUnreportedCount}
+                </span>
+                {coalBatchesSummary.cancelledBatchCount > 0 && (
+                  <span className="px-2.5 py-1 rounded-lg bg-slate-200/80 border border-slate-300 text-slate-700 font-bold tabular-nums">
+                    İptal Edilen: {coalBatchesSummary.cancelledBatchCount}
+                  </span>
+                )}
+              </div>
+
+              {coalBatchesSummary.activeBatchCount > 0 && (
+                <button
+                  type="button"
+                  disabled={cancellingBatchId !== null}
+                  onClick={handleCancelAllBatches}
+                  className="px-3 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs transition-colors disabled:opacity-50"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Tüm Aktif Raporları İptal Et</span>
+                </button>
+              )}
+            </div>
+
+            {/* Liste İçeriği */}
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3 bg-slate-50/40">
+              {coalBatchesLoading ? (
+                <div className="py-12 flex items-center justify-center gap-2 text-sm text-slate-500">
+                  <div className="w-5 h-5 border-2 border-amber-600 border-t-transparent rounded-full animate-spin" />
+                  Rapor listeleri yükleniyor...
+                </div>
+              ) : coalBatches.length === 0 ? (
+                <div className="py-12 text-center space-y-2">
+                  <AlertCircle className="w-10 h-10 text-slate-300 mx-auto" />
+                  <p className="text-sm font-bold text-slate-600">
+                    Henüz oluşturulmuş bir kömür raporu bulunmamaktadır.
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    Excel Raporu veya PDF Raporu butonlarını kullanarak ilk raporunuzu oluşturabilirsiniz.
+                  </p>
+                </div>
+              ) : (
+                coalBatches.map((batch) => {
+                  const isActive = batch.status === "active";
+                  const isExpanded = expandedBatchId === batch._id;
+                  return (
+                    <div
+                      key={batch._id}
+                      className={`rounded-2xl border overflow-hidden transition-colors ${
+                        isActive
+                          ? "bg-white border-slate-200 shadow-2xs"
+                          : "bg-slate-100/70 border-slate-200/80 opacity-85"
+                      }`}
+                    >
+                      <div className="p-3.5 sm:p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+                        <div className="space-y-1.5 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="px-2.5 py-0.5 rounded-lg bg-slate-900 text-white text-xs font-black tabular-nums">
+                              Rapor #{batch.batchNo}
+                            </span>
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[11px] font-extrabold uppercase border ${
+                                batch.format === "excel"
+                                  ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                  : "bg-red-50 text-red-800 border-red-200"
+                              }`}
+                            >
+                              {batch.format === "excel" ? "EXCEL (.xlsx)" : "PDF (.pdf)"}
+                            </span>
+                            {isActive ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-300 text-[11px] font-extrabold">
+                                <CheckCircle2 className="w-3 h-3 text-teal-600" />
+                                Aktif Rapor Listesi
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-red-100 text-red-800 border border-red-200 text-[11px] font-extrabold">
+                                <X className="w-3 h-3 text-red-600" />
+                                İptal Edildi
+                              </span>
+                            )}
+                            <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-200 text-[11px] font-extrabold tabular-nums">
+                              {batch.recordCount} Başvuru (Uygun: {batch.eligibleCount} | Sınır Üstü: {batch.overLimitCount})
+                            </span>
+                          </div>
+
+                          <div className="text-xs text-slate-600 flex flex-wrap items-center gap-x-3 gap-y-1">
+                            <span>
+                              <strong>Oluşturan:</strong> {batch.createdByName}
+                            </span>
+                            <span className="font-mono tabular-nums">
+                              <strong>Tarih:</strong> {formatDateDotTR(batch.createdAt)}
+                            </span>
+                            <span>
+                              <strong>Kapsam:</strong> {batch.filterLabel}
+                            </span>
+                          </div>
+
+                          {!isActive && (
+                            <div className="text-[11px] text-red-800 bg-red-50/80 border border-red-200 rounded-lg px-2.5 py-1 inline-block">
+                              <strong>İptal Bilgisi:</strong>{" "}
+                              {batch.cancelledAt ? formatDateDotTR(batch.cancelledAt) : "-"} •{" "}
+                              {batch.cancelledByName || "Gökhan SUÇSUZ"} — Bu rapordaki kayıtlar yeniden raporlanabilir durumdadır.
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setExpandedBatchId(isExpanded ? null : batch._id)
+                            }
+                            className="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold inline-flex items-center gap-1 transition-colors"
+                          >
+                            <Users className="w-3.5 h-3.5" />
+                            <span>Kayıtlar ({batch.citizensPreview.length})</span>
+                            {isExpanded ? (
+                              <ChevronUp className="w-3.5 h-3.5" />
+                            ) : (
+                              <ChevronDown className="w-3.5 h-3.5" />
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={redownloadingBatchKey !== null}
+                            onClick={() => handleRedownloadBatch(batch._id, "excel")}
+                            className="px-2.5 py-1.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-extrabold inline-flex items-center gap-1 transition-colors disabled:opacity-50"
+                            title="Bu rapor listesini Excel olarak tekrar indir (yeni rapor sayılmaz)"
+                          >
+                            <FileSpreadsheet className="w-3.5 h-3.5" />
+                            <span>
+                              {redownloadingBatchKey === `${batch._id}:excel`
+                                ? "..."
+                                : "Excel"}
+                            </span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={redownloadingBatchKey !== null}
+                            onClick={() => handleRedownloadBatch(batch._id, "pdf")}
+                            className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-extrabold inline-flex items-center gap-1 transition-colors disabled:opacity-50"
+                            title="Bu rapor listesini PDF olarak tekrar indir (yeni rapor sayılmaz)"
+                          >
+                            <Download className="w-3.5 h-3.5" />
+                            <span>
+                              {redownloadingBatchKey === `${batch._id}:pdf` ? "..." : "PDF"}
+                            </span>
+                          </button>
+
+                          {isActive && (
+                            <button
+                              type="button"
+                              disabled={cancellingBatchId !== null}
+                              onClick={() => handleCancelBatch(batch)}
+                              className="px-2.5 py-1.5 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-extrabold inline-flex items-center gap-1 transition-colors disabled:opacity-50"
+                              title="Bu rapor listesini iptal et ve içindeki kayıtları tekrar raporlanabilir yap"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                              <span>Raporu İptal Et</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {isExpanded && (
+                        <div className="border-t border-slate-200 bg-slate-50/75 p-3 max-h-60 overflow-y-auto">
+                          {batch.citizensPreview.length === 0 ? (
+                            <p className="text-xs text-slate-400 text-center py-2">
+                              Bu listedeki dilekçe kayıtları sistemden silinmiş.
+                            </p>
+                          ) : (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                              {batch.citizensPreview.map((cit, cIdx) => (
+                                <div
+                                  key={`${batch._id}-${cit._id}`}
+                                  className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 text-xs flex items-center justify-between gap-2"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="font-bold text-slate-900 truncate uppercase">
+                                      {cIdx + 1}. {cit.citizenName}
+                                    </div>
+                                    <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                                      TC: {cit.tcNo}
+                                      {cit.householdNo ? ` • #${cit.householdNo}` : ""}
+                                    </div>
+                                  </div>
+                                  <span className="font-mono text-[11px] font-extrabold text-slate-700 tabular-nums shrink-0">
+                                    {formatCurrencyTR(cit.perCapitaIncome)} ₺
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Silme, Raporlama ve İncelemeye Aktarım Onay Modalı */}
       <ModernConfirmDialog
         isOpen={confirmState.isOpen}
         title={confirmState.title}
