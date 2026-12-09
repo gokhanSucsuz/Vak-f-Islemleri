@@ -6,7 +6,7 @@ import dbConnect from "@/lib/db";
 import PetitionReview from "@/models/PetitionReview";
 import Log from "@/models/Log";
 import { extractNeighborhoodAndAddress } from "@/lib/turkish";
-import { computeReviewWaitMetrics } from "../route";
+import { computeReviewWaitMetrics, stripPhoneFromAddress } from "../route";
 
 function normalizePhoneDigits(raw: any): string {
   if (!raw) return "";
@@ -52,6 +52,21 @@ export async function PUT(
 
     const body = await req.json();
     const currentUserId = (session.user as any).id;
+    const isSuperAdmin =
+      String((session.user as any).role || "").trim().toLowerCase() === "superadmin";
+
+    const wasReviewed = existing.status === "reviewed";
+
+    // İncelemesi tamamlanmış bir kaydın durumunu yalnızca Süper Admin geri alabilir
+    if (wasReviewed && body.status && body.status !== "reviewed" && !isSuperAdmin) {
+      return NextResponse.json(
+        {
+          error:
+            "İncelemesi tamamlanmış bir kaydın durumunu yalnızca Süper Admin geri alabilir.",
+        },
+        { status: 403 }
+      );
+    }
 
     if (typeof body.citizenName === "string" && body.citizenName.trim()) {
       existing.citizenName = body.citizenName.trim().toLocaleUpperCase("tr-TR");
@@ -66,20 +81,27 @@ export async function PUT(
       existing.phone = normalizePhoneDigits(body.phone);
     }
     if (typeof body.address === "string" || typeof body.neighborhood === "string") {
-      let nextAddress =
+      const rawAddrObj =
         typeof body.address === "string"
-          ? body.address.trim().toLocaleUpperCase("tr-TR")
-          : existing.address || "";
+          ? stripPhoneFromAddress(body.address)
+          : stripPhoneFromAddress(existing.address);
+      let nextAddress = rawAddrObj.cleanAddress;
       let nextNeighborhood =
         typeof body.neighborhood === "string"
-          ? body.neighborhood.trim().toLocaleUpperCase("tr-TR")
-          : existing.neighborhood || "";
+          ? stripPhoneFromAddress(body.neighborhood).cleanAddress
+          : stripPhoneFromAddress(existing.neighborhood).cleanAddress;
+
+      if (!existing.phone && rawAddrObj.extractedPhone) {
+        existing.phone = rawAddrObj.extractedPhone;
+      }
 
       if (nextAddress && !nextNeighborhood) {
         const parsed = extractNeighborhoodAndAddress(nextAddress);
         if (parsed.neighborhood) {
-          nextNeighborhood = parsed.neighborhood;
-          nextAddress = parsed.remainingAddress || nextAddress;
+          nextNeighborhood = stripPhoneFromAddress(parsed.neighborhood).cleanAddress;
+          nextAddress = stripPhoneFromAddress(
+            parsed.remainingAddress || nextAddress
+          ).cleanAddress;
         }
       }
       existing.address = nextAddress;
@@ -116,10 +138,13 @@ export async function PUT(
 
     await existing.save();
 
+    const revertedToPending = wasReviewed && existing.status === "pending";
+
     await Log.create({
       userId: currentUserId,
-      action:
-        existing.status === "reviewed"
+      action: revertedToPending
+        ? "DİLEKÇE İNCELEME DURUMU GERİ ALINDI"
+        : existing.status === "reviewed"
           ? "DİLEKÇE İNCELEMESİ TAMAMLANDI"
           : "İNCELENECEK DİLEKÇE GÜNCELLENDİ",
       details: `${existing.citizenName} (${existing.tcNo}) inceleme durumu: ${
@@ -178,6 +203,19 @@ export async function DELETE(
     const existing: any = await PetitionReview.findById(id).lean();
     if (!existing) {
       return NextResponse.json({ error: "İnceleme kaydı bulunamadı." }, { status: 404 });
+    }
+
+    const isSuperAdmin =
+      String((session.user as any).role || "").trim().toLowerCase() === "superadmin";
+
+    if (existing.status === "reviewed" && !isSuperAdmin) {
+      return NextResponse.json(
+        {
+          error:
+            "İncelemesi tamamlanmış kayıtları yalnızca Süper Admin silebilir.",
+        },
+        { status: 403 }
+      );
     }
 
     await PetitionReview.findByIdAndDelete(id);

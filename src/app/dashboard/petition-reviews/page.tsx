@@ -28,6 +28,7 @@ import {
   SlidersHorizontal,
   Printer,
   RotateCcw,
+  Lock,
 } from "lucide-react";
 import ModernConfirmDialog, { DialogType } from "@/components/ModernConfirmDialog";
 import PaginationControls from "@/components/PaginationControls";
@@ -67,6 +68,7 @@ interface PetitionReviewRecord {
   neighborhood?: string;
   address?: string;
   subject?: string;
+  requestedAidType?: string;
   petitionSummary?: string;
   petitionCreatedAt?: string;
   petitionCreatedBy?: StaffRef | null;
@@ -171,6 +173,24 @@ function formatTurkishPhone(raw: string | undefined | null): string {
   return `${d.slice(0, 1)} ${d.slice(1, 4)} ${d.slice(4, 7)} ${d.slice(7, 9)} ${d.slice(9, 11)}`;
 }
 
+function sanitizeAddressDisplay(rawAddress: string | undefined | null): string {
+  if (!rawAddress) return "";
+  return String(rawAddress)
+    .replace(/[\u00a0\u2003\u2002]/g, " ")
+    .replace(
+      /(?:^|[\s,|;/•-])(?:CEP\s*)?(?:TELEFON(?:U|\s*NO|\s*NUMARASI)?|TEL(?:\s*NO)?|GSM|[İI]LET[İI]Ş[İI]M(?:\s*NO)?)\s*[:.]?\s*(?:\+?90|0)?\s*[2-9]?\d{0,2}[\s.-]*\d{0,3}[\s.-]*\d{0,2}[\s.-]*\d{0,2}/gi,
+      " "
+    )
+    .replace(
+      /(?:\+?90\s*|0\s*)?5\d{2}[\s.-]*\d{3}[\s.-]*\d{2}[\s.-]*\d{2}|\b0\s*[2348]\d{2}[\s.-]*\d{3}[\s.-]*\d{2}[\s.-]*\d{2}\b/g,
+      " "
+    )
+    .replace(/\s+(?:ADI\s*SOYADI|AD\s*SOYAD|T\.?\s*C\.?\s*KİMLİK|[İI]MZA)\s*:[\s\S]*$/i, "")
+    .replace(/\s+/g, " ")
+    .replace(/^[\s,;|:/-]+|[\s,;|:/-]+$/g, "")
+    .trim();
+}
+
 function highlightMatch(text: string, query: string): React.ReactNode {
   const clean = query.trim();
   if (!clean || !text) return text;
@@ -197,6 +217,8 @@ export default function PetitionReviewsPage() {
   const { data: session } = useSession();
   const currentUserId = (session?.user as any)?.id || "";
   const currentUserRole = (session?.user as any)?.role || "";
+  const isSuperAdmin =
+    String(currentUserRole || "").trim().toLowerCase() === "superadmin";
 
   // Sekme & Filtre Durumları (Varsayılan: İnceleme Bekleyenler, En Erken Eklenen Üstte)
   const [activeTab, setActiveTab] = useState<ReviewTab>("pending");
@@ -436,9 +458,9 @@ export default function PetitionReviewsPage() {
       tcNo: rec.tcNo || "",
       petitionType: rec.petitionType || "detayli",
       phone: formatTurkishPhone(rec.phone || ""),
-      neighborhood: rec.neighborhood || "",
-      address: rec.address || "",
-      subject: rec.subject || "",
+      neighborhood: sanitizeAddressDisplay(rec.neighborhood),
+      address: sanitizeAddressDisplay(rec.address),
+      subject: rec.requestedAidType || rec.subject || "",
       petitionSummary: rec.petitionSummary || "",
       status: mode === "complete" ? "reviewed" : rec.status,
       reviewedAt: toInputDateValue(rec.reviewedAt || new Date()),
@@ -533,6 +555,11 @@ export default function PetitionReviewsPage() {
   };
 
   const handleDeleteReview = (rec: PetitionReviewRecord) => {
+    if (rec.status === "reviewed" && !isSuperAdmin) {
+      toast.error("İncelemesi tamamlanmış kayıtları yalnızca Süper Admin silebilir.");
+      return;
+    }
+
     setConfirmState({
       isOpen: true,
       title: "İnceleme Kaydını Listeden Kaldır",
@@ -564,6 +591,60 @@ export default function PetitionReviewsPage() {
           fetchReviews();
         } catch (err: any) {
           toast.error(err.message || "Silme hatası");
+          setConfirmState((p) => ({ ...p, isLoading: false }));
+        }
+      },
+    });
+  };
+
+  const handleRevertReviewStatus = (rec: PetitionReviewRecord) => {
+    if (!isSuperAdmin) {
+      toast.error(
+        "Tamamlanmış inceleme durumunu yalnızca Süper Admin geri alabilir."
+      );
+      return;
+    }
+    if (rec.status !== "reviewed") return;
+
+    setConfirmState({
+      isOpen: true,
+      title: "Tamamlanmış İncelemeyi Geri Al",
+      type: "warning",
+      confirmText: "Evet, İnceleme Bekliyor Durumuna Al",
+      message: (
+        <div className="space-y-2">
+          <p>
+            <strong>{rec.citizenName}</strong> (T.C.: <strong>{rec.tcNo}</strong>) adına
+            tamamlanmış olan inceleme kaydını geri alarak tekrar{" "}
+            <strong>İnceleme Bekliyor</strong> durumuna döndürmek istiyor musunuz?
+          </p>
+          <p className="text-xs text-slate-600 bg-amber-50 border border-amber-200 rounded-xl p-2.5">
+            Bu işlem sonrasında kayıt tekrar İnceleme Bekleyenler listesine döner ve dilekçe
+            ekranındaki rozet <strong>İncelenecek</strong> olarak güncellenir.
+          </p>
+        </div>
+      ),
+      onConfirm: async () => {
+        setConfirmState((p) => ({ ...p, isLoading: true }));
+        try {
+          const res = await fetch(`/api/petition-reviews/${rec._id}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              status: "pending",
+              reviewedAt: null,
+              reviewedBy: null,
+            }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "Durum geri alınamadı");
+          toast.success(
+            `${rec.citizenName} inceleme durumu İnceleme Bekliyor olarak geri alındı.`
+          );
+          setConfirmState((p) => ({ ...p, isOpen: false, isLoading: false }));
+          fetchReviews();
+        } catch (err: any) {
+          toast.error(err.message || "İşlem başarısız");
           setConfirmState((p) => ({ ...p, isLoading: false }));
         }
       },
@@ -690,10 +771,12 @@ export default function PetitionReviewsPage() {
 
       const tableBody = records.map((rec, idx) => {
         const typeStr = rec.petitionType === "matbu" ? "MATBU" : "DETAYLI";
-        const fullAddr =
-          [rec.neighborhood, rec.address].filter(Boolean).join(" - ") || "-";
+        const cleanNeigh = sanitizeAddressDisplay(rec.neighborhood);
+        const cleanAddr = sanitizeAddressDisplay(rec.address);
+        const fullAddr = [cleanNeigh, cleanAddr].filter(Boolean).join(" - ") || "-";
+        const primaryTopic = rec.requestedAidType || rec.subject;
         const topicAndSummary =
-          [rec.subject, rec.petitionSummary]
+          [primaryTopic, rec.petitionSummary]
             .filter(Boolean)
             .filter((v, i, a) => a.indexOf(v) === i)
             .join(" / ") || "-";
@@ -871,9 +954,9 @@ export default function PetitionReviewsPage() {
           rec.citizenName || "-",
           rec.tcNo || "-",
           formatTurkishPhone(rec.phone) || "-",
-          rec.neighborhood || "-",
-          rec.address || "-",
-          rec.subject || "-",
+          sanitizeAddressDisplay(rec.neighborhood) || "-",
+          sanitizeAddressDisplay(rec.address) || "-",
+          rec.requestedAidType || rec.subject || "-",
           rec.petitionSummary || "-",
           formatDateDotTR(rec.transferredAt),
           transferredStaff,
@@ -1732,37 +1815,53 @@ export default function PetitionReviewsPage() {
                     )
                   : "-";
 
+                const cleanNeigh = sanitizeAddressDisplay(rec.neighborhood);
+                const cleanAddr = sanitizeAddressDisplay(rec.address);
+                const primaryAidText = (rec.requestedAidType || rec.subject || "").trim();
+                const canDeleteRecord = rec.status !== "reviewed" || isSuperAdmin;
+
                 return (
                   <div
                     key={`mob-rev-${rec._id}`}
-                    className={`p-3.5 space-y-2.5 ${
+                    className={`p-3 space-y-2 ${
                       idx % 2 === 1 ? "bg-slate-50/90" : "bg-white"
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <div className="text-sm font-extrabold text-slate-900 uppercase">
+                        <div className="text-[13px] font-extrabold text-slate-900 uppercase leading-tight">
                           {highlightMatch(rec.citizenName, debouncedSearch)}
                         </div>
-                        <div className="font-mono text-xs font-bold text-slate-600 tabular-nums">
-                          TC: {highlightMatch(rec.tcNo, debouncedSearch)}
+                        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-0.5 text-[11px] font-mono font-semibold text-slate-600 tabular-nums">
+                          <span>TC: {highlightMatch(rec.tcNo, debouncedSearch)}</span>
+                          {rec.phone && (
+                            <span className="inline-flex items-center gap-0.5 text-slate-700">
+                              <Phone className="w-3 h-3 text-slate-400" />
+                              {highlightMatch(formatTurkishPhone(rec.phone), debouncedSearch)}
+                            </span>
+                          )}
                         </div>
                       </div>
-                      <span className="font-mono text-xs font-bold text-slate-500 tabular-nums">
-                        #{rowNumber}
-                      </span>
+                      <div className="text-right shrink-0">
+                        <span className="font-mono text-xs font-bold text-slate-500 tabular-nums">
+                          #{rowNumber}
+                        </span>
+                        <div className="text-[10px] font-extrabold text-indigo-700">
+                          {rec.petitionType === "matbu" ? "Matbu" : "Detaylı"}
+                        </div>
+                      </div>
                     </div>
 
                     {/* Bekleme Süresi ve Durum Kutusu */}
                     <div
-                      className={`p-2.5 rounded-xl border text-xs ${
+                      className={`px-2.5 py-2 rounded-xl border text-xs ${
                         rec.status === "reviewed"
-                          ? "bg-emerald-50 border-emerald-300 text-emerald-950"
+                          ? "bg-emerald-50/80 border-emerald-300 text-emerald-950"
                           : rec.waitingDays >= 7
-                            ? "bg-red-50 border-red-300 text-red-950"
+                            ? "bg-red-50/90 border-red-300 text-red-950"
                             : rec.waitingDays >= 3
-                              ? "bg-amber-50 border-amber-300 text-amber-950"
-                              : "bg-blue-50 border-blue-200 text-blue-950"
+                              ? "bg-amber-50/90 border-amber-300 text-amber-950"
+                              : "bg-blue-50/90 border-blue-200 text-blue-950"
                       }`}
                     >
                       {rec.status === "reviewed" ? (
@@ -1776,8 +1875,8 @@ export default function PetitionReviewsPage() {
                               {formatDateDotTR(rec.reviewedAt)}
                             </span>
                           </div>
-                          <div>
-                            İnceleyen Personel: <strong>{reviewerStaffName}</strong>
+                          <div className="text-[11px]">
+                            İnceleyen: <strong>{reviewerStaffName}</strong>
                           </div>
                           {rec.reviewNotes && (
                             <div className="text-[11px] pt-0.5">
@@ -1792,64 +1891,48 @@ export default function PetitionReviewsPage() {
                             <span>{rec.waitingLabel}</span>
                           </span>
                           <span className="font-mono text-[11px] tabular-nums">
-                            Aktarım: {formatDateDotTR(rec.transferredAt)}
+                            {formatDateDotTR(rec.transferredAt)}
                           </span>
                         </div>
                       )}
                     </div>
 
-                    {(rec.neighborhood || rec.address || rec.phone) && (
-                      <div className="text-xs text-slate-700 space-y-1">
-                        {(rec.neighborhood || rec.address) && (
-                          <div>
-                            <span className="font-bold text-slate-500">Adres: </span>
-                            <span>
-                              {highlightMatch(
-                                [rec.neighborhood, rec.address].filter(Boolean).join(" — "),
-                                debouncedSearch
-                              )}
-                            </span>
-                          </div>
-                        )}
-                        {rec.phone && (
-                          <div>
-                            <span className="font-bold text-slate-500">Telefon: </span>
-                            <span className="font-mono font-semibold tabular-nums">
-                              {highlightMatch(formatTurkishPhone(rec.phone), debouncedSearch)}
-                            </span>
-                          </div>
-                        )}
+                    {(cleanNeigh || cleanAddr) && (
+                      <div className="text-xs text-slate-700">
+                        <span className="font-bold text-slate-500">Adres: </span>
+                        <span>
+                          {highlightMatch(
+                            [cleanNeigh, cleanAddr].filter(Boolean).join(" — "),
+                            debouncedSearch
+                          )}
+                        </span>
                       </div>
                     )}
 
-                    {(rec.subject || rec.petitionSummary) && (
-                      <div className="text-xs text-slate-700 bg-slate-100/80 p-2 rounded-lg">
-                        {rec.subject && (
-                          <div className="font-bold text-slate-900">
-                            Konu: {highlightMatch(rec.subject, debouncedSearch)}
+                    {(primaryAidText || rec.petitionSummary) && (
+                      <div className="text-xs text-slate-700 bg-slate-100/80 p-2 rounded-lg space-y-0.5">
+                        {primaryAidText && (
+                          <div className="font-extrabold text-slate-900 leading-snug">
+                            <span className="text-[10px] font-bold text-indigo-700 uppercase mr-1">
+                              Talep Edilen Yardım:
+                            </span>
+                            {highlightMatch(primaryAidText, debouncedSearch)}
                           </div>
                         )}
-                        {rec.petitionSummary && rec.petitionSummary !== rec.subject && (
-                          <div className="text-[11px] text-slate-600 mt-0.5">
+                        {rec.petitionSummary && rec.petitionSummary !== primaryAidText && (
+                          <div className="text-[11px] text-slate-600 leading-snug">
                             {highlightMatch(rec.petitionSummary, debouncedSearch)}
                           </div>
                         )}
                       </div>
                     )}
 
-                    <div className="text-[11px] text-slate-500 flex items-center justify-between">
-                      <span>Aktaran: {transferredStaffName}</span>
-                      <span className="font-mono tabular-nums">
-                        {formatDateDotTR(rec.transferredAt)}
-                      </span>
-                    </div>
-
-                    <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between gap-2 flex-wrap">
+                    <div className="pt-1.5 border-t border-slate-200/70 flex items-center justify-between gap-2 flex-wrap">
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
                           onClick={() => openCompleteReviewModal(rec, "complete")}
-                          className={`px-3 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1 text-white ${
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1 text-white ${
                             rec.status === "reviewed"
                               ? "bg-emerald-600 hover:bg-emerald-700"
                               : "bg-blue-600 hover:bg-blue-700"
@@ -1857,7 +1940,7 @@ export default function PetitionReviewsPage() {
                         >
                           <ClipboardCheck className="w-3.5 h-3.5" />
                           <span>
-                            {rec.status === "reviewed" ? "İncelemeyi Güncelle" : "İncele / Tamamla"}
+                            {rec.status === "reviewed" ? "Detay" : "İncele"}
                           </span>
                         </button>
                         {rec.sourcePetitionId && (
@@ -1865,7 +1948,7 @@ export default function PetitionReviewsPage() {
                             type="button"
                             disabled={loadingSourceId === rec._id}
                             onClick={() => handleOpenSourcePetition(rec)}
-                            className="px-2.5 py-1.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-bold inline-flex items-center gap-1"
+                            className="px-2 py-1.5 rounded-lg bg-slate-100 text-slate-800 text-xs font-bold inline-flex items-center gap-1"
                           >
                             <Eye className="w-3.5 h-3.5" />
                             <span>Dilekçe</span>
@@ -1873,18 +1956,38 @@ export default function PetitionReviewsPage() {
                         )}
                       </div>
                       <div className="flex items-center gap-1">
+                        {rec.status === "reviewed" && isSuperAdmin && (
+                          <button
+                            type="button"
+                            onClick={() => handleRevertReviewStatus(rec)}
+                            className="p-1.5 rounded-lg text-amber-700 bg-amber-50 border border-amber-200"
+                            title="Tamamlandı durumunu geri al"
+                          >
+                            <RotateCcw className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => openCompleteReviewModal(rec, "edit")}
-                          className="p-2 rounded-xl text-indigo-600 bg-indigo-50"
+                          className="p-1.5 rounded-lg text-indigo-600 bg-indigo-50"
                           aria-label="Düzenle"
                         >
                           <Edit3 className="w-3.5 h-3.5" />
                         </button>
                         <button
                           type="button"
+                          disabled={!canDeleteRecord}
                           onClick={() => handleDeleteReview(rec)}
-                          className="p-2 rounded-xl text-red-600 bg-red-50"
+                          title={
+                            canDeleteRecord
+                              ? "Listeden kaldır"
+                              : "İncelemesi tamamlanmış kayıtları yalnızca Süper Admin silebilir"
+                          }
+                          className={`p-1.5 rounded-lg ${
+                            canDeleteRecord
+                              ? "text-red-600 bg-red-50"
+                              : "text-slate-400 bg-slate-100 opacity-50 cursor-not-allowed"
+                          }`}
                           aria-label="Listeden sil"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -1897,38 +2000,32 @@ export default function PetitionReviewsPage() {
             )}
           </div>
 
-          {/* Masaüstü Görünüm: Resmi Zebra Desenli Tablo */}
+          {/* Masaüstü Görünüm: Derli Toplu, Alan Tasarruflu ve Modern Zebra Tablo */}
           <div
             tabIndex={0}
             role="region"
             aria-labelledby="reviews-list-heading"
             className="hidden md:block w-full overflow-x-auto"
           >
-            <table className="w-full text-left border-collapse text-xs sm:text-sm">
+            <table className="w-full text-left border-collapse text-xs">
               <thead>
-                <tr className="bg-slate-800 text-white border-b border-slate-700 text-[11px] font-extrabold uppercase tracking-wider">
-                  <th scope="col" className="py-2.5 px-3 w-[54px] text-center">
-                    No
+                <tr className="bg-slate-800 text-white border-b border-slate-700 text-[10.5px] font-extrabold uppercase tracking-wider">
+                  <th scope="col" className="py-2 px-2.5 w-[92px]">
+                    No / Tür
                   </th>
-                  <th scope="col" className="py-2.5 px-3 w-[95px]">
-                    Tür
+                  <th scope="col" className="py-2 px-2.5 w-[17%]">
+                    Başvuru Sahibi / Tel
                   </th>
-                  <th scope="col" className="py-2.5 px-3 w-[19%]">
-                    Başvuru Sahibi / T.C. / Tel
-                  </th>
-                  <th scope="col" className="py-2.5 px-3 w-[19%]">
+                  <th scope="col" className="py-2 px-2.5 w-[17%]">
                     Mahalle / Köy & Açık Adres
                   </th>
-                  <th scope="col" className="py-2.5 px-3">
+                  <th scope="col" className="py-2 px-2.5 w-[28%]">
                     Dilekçe Konusu & Talep Özeti
                   </th>
-                  <th scope="col" className="py-2.5 px-3 w-[155px]">
-                    Bekleme Süresi
+                  <th scope="col" className="py-2 px-2.5 w-[21%]">
+                    Bekleme & İnceleme Durumu
                   </th>
-                  <th scope="col" className="py-2.5 px-3 w-[205px]">
-                    İnceleme Durumu & Personel
-                  </th>
-                  <th scope="col" className="py-2.5 px-3 w-[215px] text-right">
+                  <th scope="col" className="py-2 px-2.5 w-[160px] text-right">
                     İşlemler
                   </th>
                 </tr>
@@ -1936,7 +2033,7 @@ export default function PetitionReviewsPage() {
               <tbody className="divide-y divide-slate-200/70">
                 {loading ? (
                   <tr>
-                    <td colSpan={8} className="py-10 text-center text-slate-500">
+                    <td colSpan={6} className="py-10 text-center text-slate-500 text-sm">
                       <div className="flex items-center justify-center gap-2">
                         <div className="w-5 h-5 border-2 border-blue-600 border-t-transparent rounded-full animate-spin" />
                         İncelenecek dilekçeler yükleniyor...
@@ -1945,7 +2042,7 @@ export default function PetitionReviewsPage() {
                   </tr>
                 ) : reviews.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-10 text-center text-slate-400">
+                    <td colSpan={6} className="py-10 text-center text-slate-400 text-sm">
                       Bu sekmede veya filtrede kayıtlı incelenecek dilekçe bulunamadı.
                     </td>
                   </tr>
@@ -1966,44 +2063,49 @@ export default function PetitionReviewsPage() {
                           "Personel"
                         )
                       : "-";
+                    const cleanNeigh = sanitizeAddressDisplay(rec.neighborhood);
+                    const cleanAddr = sanitizeAddressDisplay(rec.address);
+                    const primaryAidText = (rec.requestedAidType || rec.subject || "").trim();
+                    const canDeleteRecord = rec.status !== "reviewed" || isSuperAdmin;
 
                     return (
                       <tr
                         key={rec._id}
                         className={`${
-                          idx % 2 === 1 ? "bg-slate-50/95" : "bg-white"
+                          idx % 2 === 1 ? "bg-slate-50/90" : "bg-white"
                         } hover:bg-blue-50/55 transition-colors group`}
                       >
-                        <td className="py-2.5 px-3 align-middle text-center font-mono text-xs font-bold text-slate-500 tabular-nums">
-                          {rowNumber}
-                        </td>
-
-                        <td className="py-2.5 px-3 align-middle">
-                          {rec.petitionType === "matbu" ? (
-                            <span className="inline-flex items-center gap-1 text-xs font-extrabold text-emerald-800">
-                              <FileCheck2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                              <span>Matbu</span>
+                        <td className="py-2 px-2.5 align-middle">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono text-[11px] font-extrabold text-slate-400 tabular-nums">
+                              #{rowNumber}
                             </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-xs font-extrabold text-indigo-800">
-                              <FilePlus2 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                              <span>Detaylı</span>
-                            </span>
-                          )}
-                          <div className="text-[10.5px] font-mono text-slate-500 mt-0.5 tabular-nums">
+                            {rec.petitionType === "matbu" ? (
+                              <span className="inline-flex items-center gap-0.5 text-[11px] font-extrabold text-emerald-800">
+                                <FileCheck2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                                <span>Matbu</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-0.5 text-[11px] font-extrabold text-indigo-800">
+                                <FilePlus2 className="w-3 h-3 text-indigo-600 shrink-0" />
+                                <span>Detaylı</span>
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] font-mono text-slate-500 mt-0.5 tabular-nums">
                             {formatDateDotTR(rec.transferredAt)}
                           </div>
                         </td>
 
-                        <td className="py-2.5 px-3 align-middle">
-                          <div className="font-bold text-slate-900 uppercase">
+                        <td className="py-2 px-2.5 align-middle">
+                          <div className="font-extrabold text-[12.5px] text-slate-900 uppercase leading-tight">
                             {highlightMatch(rec.citizenName, debouncedSearch)}
                           </div>
-                          <div className="font-mono text-xs font-semibold text-slate-500 mt-0.5 tabular-nums">
+                          <div className="font-mono text-[11px] font-semibold text-slate-500 mt-0.5 tabular-nums">
                             TC: {highlightMatch(rec.tcNo, debouncedSearch)}
                           </div>
                           {rec.phone && (
-                            <div className="text-[11px] font-mono font-semibold text-slate-600 mt-0.5 inline-flex items-center gap-1 tabular-nums">
+                            <div className="text-[11px] font-mono font-bold text-slate-700 mt-0.5 inline-flex items-center gap-1 tabular-nums">
                               <Phone className="w-3 h-3 text-slate-400 shrink-0" />
                               <span>
                                 {highlightMatch(formatTurkishPhone(rec.phone), debouncedSearch)}
@@ -2012,147 +2114,128 @@ export default function PetitionReviewsPage() {
                           )}
                         </td>
 
-                        <td className="py-2.5 px-3 align-middle">
-                          {rec.neighborhood || rec.address ? (
+                        <td className="py-2 px-2.5 align-middle">
+                          {cleanNeigh || cleanAddr ? (
                             <div className="space-y-0.5">
-                              {rec.neighborhood && (
-                                <div className="text-xs font-extrabold text-slate-800 inline-flex items-center gap-1">
+                              {cleanNeigh && (
+                                <div className="text-[11.5px] font-extrabold text-slate-800 inline-flex items-center gap-1 leading-tight">
                                   <MapPin className="w-3 h-3 text-blue-600 shrink-0" />
-                                  <span>{highlightMatch(rec.neighborhood, debouncedSearch)}</span>
+                                  <span>{highlightMatch(cleanNeigh, debouncedSearch)}</span>
                                 </div>
                               )}
-                              {rec.address && (
+                              {cleanAddr && (
                                 <div className="text-[11px] text-slate-600 line-clamp-2 leading-snug">
-                                  {highlightMatch(rec.address, debouncedSearch)}
+                                  {highlightMatch(cleanAddr, debouncedSearch)}
                                 </div>
                               )}
                             </div>
                           ) : (
-                            <span className="text-xs text-slate-400 italic">
+                            <span className="text-[11px] text-slate-400 italic">
                               Adres belirtilmemiş
                             </span>
                           )}
                         </td>
 
-                        <td className="py-2.5 px-3 align-middle max-w-[280px]">
-                          {rec.subject && (
-                            <div className="font-bold text-slate-800 text-xs uppercase truncate">
-                              {highlightMatch(rec.subject, debouncedSearch)}
+                        <td className="py-2 px-2.5 align-middle min-w-[230px]">
+                          {primaryAidText ? (
+                            <div className="space-y-0.5">
+                              <div className="text-[12px] font-extrabold text-slate-900 uppercase leading-snug break-words">
+                                <span className="inline-block text-[9.5px] font-extrabold tracking-wide text-indigo-700 bg-indigo-50 border border-indigo-200/80 rounded px-1 py-0.2 mr-1.5 align-middle">
+                                  YARDIM TÜRÜ
+                                </span>
+                                {highlightMatch(primaryAidText, debouncedSearch)}
+                              </div>
+                              {rec.petitionSummary && rec.petitionSummary !== primaryAidText && (
+                                <div
+                                  className="text-[11px] text-slate-600 line-clamp-2 leading-snug"
+                                  title={rec.petitionSummary}
+                                >
+                                  {highlightMatch(rec.petitionSummary, debouncedSearch)}
+                                </div>
+                              )}
                             </div>
-                          )}
-                          {rec.petitionSummary && rec.petitionSummary !== rec.subject ? (
+                          ) : rec.petitionSummary ? (
                             <div
-                              className="text-[11px] text-slate-600 line-clamp-2 mt-0.5 leading-snug"
+                              className="text-[11.5px] text-slate-700 line-clamp-3 leading-snug"
                               title={rec.petitionSummary}
                             >
                               {highlightMatch(rec.petitionSummary, debouncedSearch)}
                             </div>
                           ) : (
-                            !rec.subject && (
-                              <span className="text-xs text-slate-400">-</span>
-                            )
+                            <span className="text-xs text-slate-400">-</span>
                           )}
                         </td>
 
-                        <td className="py-2.5 px-3 align-middle">
+                        <td className="py-2 px-2.5 align-middle">
                           {rec.status === "reviewed" ? (
-                            <div className="inline-flex flex-col px-2.5 py-1 rounded-xl border bg-emerald-50/70 border-emerald-300 text-emerald-950">
-                              <span className="text-xs font-black tabular-nums">
-                                {rec.waitingDays === 0
-                                  ? "Aynı Gün"
-                                  : `${rec.waitingDays} Gün Bekledi`}
-                              </span>
-                              <span className="text-[10px] font-bold text-emerald-700">
-                                İnceleme Tamamlandı
-                              </span>
-                            </div>
-                          ) : (
-                            <div
-                              className={`inline-flex flex-col px-2.5 py-1 rounded-xl border ${
-                                rec.waitingDays >= 7
-                                  ? "bg-red-50 border-red-400 text-red-950"
-                                  : rec.waitingDays >= 3
-                                    ? "bg-amber-50 border-amber-400 text-amber-950"
-                                    : "bg-blue-50 border-blue-300 text-blue-950"
-                              }`}
-                            >
-                              <span className="text-xs sm:text-sm font-black tabular-nums">
-                                {rec.waitingDays === 0
-                                  ? "Bugün (0 Gün)"
-                                  : `${rec.waitingDays} Gündür Bekliyor`}
-                              </span>
-                              <span
-                                className={`text-[10px] font-extrabold uppercase tracking-wider ${
-                                  rec.waitingDays >= 7
-                                    ? "text-red-700"
-                                    : rec.waitingDays >= 3
-                                      ? "text-amber-800"
-                                      : "text-blue-700"
-                                }`}
-                              >
-                                {rec.waitingDays >= 7
-                                  ? "Öncelikli / Gecikmiş"
-                                  : "İnceleme Sırada"}
-                              </span>
-                            </div>
-                          )}
-                        </td>
-
-                        <td className="py-2.5 px-3 align-middle">
-                          {rec.status === "reviewed" ? (
-                            <div className="space-y-0.5">
-                              <div className="inline-flex items-center gap-1 text-xs font-extrabold text-emerald-800">
-                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                                <span>İncelendi ({formatDateDotTR(rec.reviewedAt)})</span>
+                            <div className="rounded-xl border border-emerald-200 bg-emerald-50/60 px-2.5 py-1.5 space-y-0.5">
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-emerald-800">
+                                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                  <span>İncelendi</span>
+                                </span>
+                                <span className="text-[10px] font-mono font-bold text-emerald-700 tabular-nums">
+                                  {formatDateDotTR(rec.reviewedAt)} •{" "}
+                                  {rec.waitingDays === 0 ? "Aynı Gün" : `${rec.waitingDays}G`}
+                                </span>
                               </div>
-                              <div className="text-[11px] font-semibold text-slate-700">
+                              <div className="text-[11px] text-slate-700 truncate">
                                 İnceleyen: <strong>{reviewerStaffName}</strong>
                               </div>
                               {rec.reviewNotes && (
                                 <div
-                                  className="text-[11px] text-emerald-900 bg-emerald-50 border border-emerald-200 rounded-lg px-2 py-0.5 mt-0.5 line-clamp-2"
+                                  className="text-[10.5px] text-emerald-950/90 line-clamp-1 font-medium"
                                   title={rec.reviewNotes}
                                 >
-                                  {highlightMatch(rec.reviewNotes, debouncedSearch)}
+                                  Not: {highlightMatch(rec.reviewNotes, debouncedSearch)}
                                 </div>
                               )}
                             </div>
                           ) : (
-                            <div className="space-y-0.5">
-                              <div className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-800">
-                                <Clock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                                <span>İnceleme Bekliyor</span>
+                            <div
+                              className={`rounded-xl border px-2.5 py-1.5 space-y-0.5 ${
+                                rec.waitingDays >= 7
+                                  ? "bg-red-50/90 border-red-300 text-red-950"
+                                  : rec.waitingDays >= 3
+                                    ? "bg-amber-50/90 border-amber-300 text-amber-950"
+                                    : "bg-blue-50/80 border-blue-200 text-blue-950"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-1.5">
+                                <span className="inline-flex items-center gap-1 text-[11.5px] font-black tabular-nums">
+                                  <Clock className="w-3 h-3 shrink-0" />
+                                  <span>
+                                    {rec.waitingDays === 0
+                                      ? "Bugün (0 Gün)"
+                                      : `${rec.waitingDays} Gündür Bekliyor`}
+                                  </span>
+                                </span>
                               </div>
-                              <div className="text-[11px] text-slate-600">
-                                Aktaran: <strong>{transferredStaffName}</strong>
-                              </div>
-                              <div className="text-[10.5px] font-mono text-slate-500 tabular-nums">
-                                Aktarım: {formatDateDotTR(rec.transferredAt)}
+                              <div className="text-[10.5px] text-slate-600 truncate">
+                                Aktaran: <strong className="text-slate-800">{transferredStaffName}</strong>
                               </div>
                             </div>
                           )}
                         </td>
 
-                        <td className="py-2.5 px-3 align-middle text-right">
+                        <td className="py-2 px-2.5 align-middle text-right">
                           <div className="inline-flex items-center justify-end gap-1">
                             <button
                               type="button"
                               onClick={() => openCompleteReviewModal(rec, "complete")}
-                              className={`h-7.5 px-2.5 rounded-lg text-[11px] font-extrabold text-white inline-flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap shadow-2xs ${
+                              className={`h-7 px-2 rounded-lg text-[11px] font-extrabold text-white inline-flex items-center gap-1 transition-colors shrink-0 whitespace-nowrap shadow-2xs ${
                                 rec.status === "reviewed"
                                   ? "bg-emerald-600 hover:bg-emerald-700"
                                   : "bg-blue-600 hover:bg-blue-700"
                               }`}
                               title={
                                 rec.status === "reviewed"
-                                  ? "İnceleme tarihini, personelini veya tespit notunu güncelle"
+                                  ? "İnceleme tarihini, personelini veya tespit notunu görüntüle / güncelle"
                                   : "Dilekçeyi incelendi olarak işaretle ve inceleme notu gir"
                               }
                             >
-                              <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
-                              <span>
-                                {rec.status === "reviewed" ? "İnceleme Detayı" : "İncele / Tamamla"}
-                              </span>
+                              <ClipboardCheck className="w-3 h-3 shrink-0" />
+                              <span>{rec.status === "reviewed" ? "Detay" : "İncele"}</span>
                             </button>
 
                             {rec.sourcePetitionId && (
@@ -2160,7 +2243,7 @@ export default function PetitionReviewsPage() {
                                 type="button"
                                 disabled={loadingSourceId === rec._id}
                                 onClick={() => handleOpenSourcePetition(rec)}
-                                className="w-7.5 h-7.5 rounded-lg bg-slate-100 hover:bg-blue-600 text-slate-700 hover:text-white inline-flex items-center justify-center transition-colors shrink-0"
+                                className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-blue-600 text-slate-700 hover:text-white inline-flex items-center justify-center transition-colors shrink-0"
                                 title="Asıl Dilekçe Metnini Görüntüle / Yazdır"
                               >
                                 <Eye className="w-3.5 h-3.5" />
@@ -2170,17 +2253,37 @@ export default function PetitionReviewsPage() {
                             <button
                               type="button"
                               onClick={() => openCompleteReviewModal(rec, "edit")}
-                              className="w-7.5 h-7.5 rounded-lg text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 inline-flex items-center justify-center transition-colors shrink-0"
+                              className="w-7 h-7 rounded-lg text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 inline-flex items-center justify-center transition-colors shrink-0"
                               title="Kayıt Bilgilerini Düzenle"
                             >
                               <Edit3 className="w-3.5 h-3.5" />
                             </button>
 
+                            {rec.status === "reviewed" && isSuperAdmin && (
+                              <button
+                                type="button"
+                                onClick={() => handleRevertReviewStatus(rec)}
+                                className="w-7 h-7 rounded-lg text-amber-700 bg-amber-50 hover:bg-amber-100 border border-amber-300/80 inline-flex items-center justify-center transition-colors shrink-0"
+                                title="Tamamlandı Durumunu Geri Al (İnceleme Bekliyor'a Döndür)"
+                              >
+                                <RotateCcw className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+
                             <button
                               type="button"
+                              disabled={!canDeleteRecord}
                               onClick={() => handleDeleteReview(rec)}
-                              className="w-7.5 h-7.5 rounded-lg text-red-600 bg-red-50 hover:bg-red-100 border border-red-200/80 inline-flex items-center justify-center transition-colors shrink-0"
-                              title="İncelenecekler Listesinden Kaldır (Asıl dilekçe silinmez)"
+                              className={`w-7 h-7 rounded-lg border inline-flex items-center justify-center transition-colors shrink-0 ${
+                                canDeleteRecord
+                                  ? "text-red-600 bg-red-50 hover:bg-red-100 border-red-200/80"
+                                  : "text-slate-400 bg-slate-100 border-slate-200 opacity-45 cursor-not-allowed"
+                              }`}
+                              title={
+                                canDeleteRecord
+                                  ? "İncelenecekler Listesinden Kaldır (Asıl dilekçe silinmez)"
+                                  : "İncelemesi tamamlanmış kayıtları yalnızca Süper Admin silebilir"
+                              }
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -2255,13 +2358,23 @@ export default function PetitionReviewsPage() {
                   <div className="inline-flex rounded-xl p-1 bg-slate-200/80 gap-1">
                     <button
                       type="button"
+                      disabled={
+                        reviewModalRecord.status === "reviewed" && !isSuperAdmin
+                      }
+                      title={
+                        reviewModalRecord.status === "reviewed" && !isSuperAdmin
+                          ? "Tamamlanmış inceleme durumunu yalnızca Süper Admin geri alabilir"
+                          : undefined
+                      }
                       onClick={() =>
                         setModalForm((prev) => ({ ...prev, status: "pending" }))
                       }
                       className={`px-3 py-1.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1 transition-all ${
-                        modalForm.status === "pending"
-                          ? "bg-amber-600 text-white shadow-xs"
-                          : "text-slate-700 hover:text-slate-900"
+                        reviewModalRecord.status === "reviewed" && !isSuperAdmin
+                          ? "opacity-45 cursor-not-allowed text-slate-500"
+                          : modalForm.status === "pending"
+                            ? "bg-amber-600 text-white shadow-xs"
+                            : "text-slate-700 hover:text-slate-900"
                       }`}
                     >
                       <Clock className="w-3.5 h-3.5" />
@@ -2288,6 +2401,16 @@ export default function PetitionReviewsPage() {
                     </button>
                   </div>
                 </div>
+
+                {reviewModalRecord.status === "reviewed" && !isSuperAdmin && (
+                  <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-900">
+                    <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                    <span>
+                      Bu inceleme tamamlanmıştır. Tamamlandı durumunu geri alma veya kaydı
+                      silme yetkisi yalnızca Süper Admin&apos;dedir.
+                    </span>
+                  </div>
+                )}
 
                 {modalForm.status === "reviewed" && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-slate-200/80">

@@ -2661,6 +2661,12 @@ export default function PetitionsPage() {
         if (digits && digits !== tcNo) setTcNo(digits);
       }
 
+      const domSubject = cleanLive('[data-live-field="subject"]');
+      if (domSubject !== null) {
+        const upperSubj = domSubject.toLocaleUpperCase("tr-TR");
+        if (upperSubj !== subject) setSubject(upperSubj);
+      }
+
       if (editorType === "matbu") {
         const { address: domAddr, phone: domPhone } = extractMatbuContactFromHtml(root);
         const liveAddrEl = root.querySelector<HTMLElement>(

@@ -79,123 +79,366 @@ function decodeHtmlEntities(input: string): string {
     .replace(/&quot;/gi, '"')
     .replace(/&#39;/gi, "'")
     .replace(/&lt;/gi, "<")
-    .replace(/&gt;/gi, ">");
+    .replace(/&gt;/gi, ">")
+    .replace(/&ccedil;/gi, "ç")
+    .replace(/&Ccedil;/gi, "Ç")
+    .replace(/&ouml;/gi, "ö")
+    .replace(/&Ouml;/gi, "Ö")
+    .replace(/&uuml;/gi, "ü")
+    .replace(/&Uuml;/gi, "Ü")
+    .replace(/&#304;/g, "İ")
+    .replace(/&#305;/g, "ı")
+    .replace(/&#286;/g, "Ğ")
+    .replace(/&#287;/g, "ğ")
+    .replace(/&#350;/g, "Ş")
+    .replace(/&#351;/g, "ş");
 }
+
+/**
+ * Adres metninin içinde yanlışlıkla yer almış telefon/GSM ibarelerini ve numaralarını
+ * temizler; varsa yakaladığı telefon numarasını ayrı olarak döndürür.
+ */
+export function stripPhoneFromAddress(rawAddress: string | undefined | null): {
+  cleanAddress: string;
+  extractedPhone: string;
+} {
+  if (!rawAddress) return { cleanAddress: "", extractedPhone: "" };
+  let text = String(rawAddress).replace(/[\u00a0\u2003\u2002]/g, " ").trim();
+  if (!text) return { cleanAddress: "", extractedPhone: "" };
+
+  let extractedPhone = "";
+
+  // 1. Etiketli telefon bloklarını yakala ve temizle (Örn: "Tel: 0 535 335 89 27", "Telefon No: 0535...")
+  const labeledPhoneRegex =
+    /(?:^|[\s,|;/•-])(?:CEP\s*)?(?:TELEFON(?:U|\s*NO|\s*NUMARASI)?|TEL(?:\s*NO)?|GSM|[İI]LET[İI]Ş[İI]M(?:\s*NO)?)\s*[:.]?\s*((?:\+?90|0)?\s*[2-9]\d{2}[\s.-]*\d{3}[\s.-]*\d{2}[\s.-]*\d{2})?/gi;
+
+  text = text.replace(labeledPhoneRegex, (_full, numPart) => {
+    if (!extractedPhone && numPart) {
+      const norm = normalizePhoneDigits(numPart);
+      if (norm.length >= 10) extractedPhone = norm;
+    }
+    return " ";
+  });
+
+  // 2. Adres içine gömülmüş etiketsiz GSM/sabit telefon numaralarını temizle
+  const barePhoneRegex =
+    /(?:\+?90\s*|0\s*)?5\d{2}[\s.-]*\d{3}[\s.-]*\d{2}[\s.-]*\d{2}|\b0\s*[2348]\d{2}[\s.-]*\d{3}[\s.-]*\d{2}[\s.-]*\d{2}\b/g;
+
+  text = text.replace(barePhoneRegex, (match) => {
+    if (!extractedPhone) {
+      const norm = normalizePhoneDigits(match);
+      if (norm.length >= 10) extractedPhone = norm;
+    }
+    return " ";
+  });
+
+  // 3. Adres hücresine karışabilecek Adı Soyadı / T.C. / İmza kuyruklarını temizle
+  text = text.replace(
+    /\s+(?:ADI\s*SOYADI|AD\s*SOYAD|T\.?\s*C\.?\s*KİMLİK|[İI]MZA)\s*:[\s\S]*$/i,
+    ""
+  );
+
+  // Başlangıç/bitiş fazla noktalama işaretlerini temizle
+  text = text
+    .replace(/\s+/g, " ")
+    .replace(/^[\s,;|:/-]+|[\s,;|:/-]+$/g, "")
+    .trim()
+    .toLocaleUpperCase("tr-TR");
+
+  return { cleanAddress: text, extractedPhone };
+}
+
+function splitHtmlToLines(fragmentHtml: string): string[] {
+  return decodeHtmlEntities(
+    fragmentHtml
+      .replace(/<style[\s\S]*?<\/style>/gi, " ")
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<\/(p|div|li|h[1-6])>/gi, "\n")
+      .replace(/<[^>]+>/g, " ")
+  )
+    .split("\n")
+    .map((line) => line.replace(/[\u00a0\u2003\u2002]/g, " ").replace(/\s+/g, " ").trim())
+    .filter((line) => line.length > 0 && !/^[_.\s…-]+$/.test(line));
+}
+
+function isPureLabelText(text: string): boolean {
+  const clean = text.replace(/[\u00a0\u2003\u2002]/g, " ").replace(/\s+/g, " ").trim();
+  const colonIdx = clean.indexOf(":");
+  if (colonIdx === -1) return true;
+  const afterColon = clean.slice(colonIdx + 1).trim();
+  return !afterColon || /^[_.\s…-]+$/.test(afterColon);
+}
+
+const REQUESTED_AID_LABEL_RE =
+  /TALEP\s*ET[TİI]Ğ[İI]\s*YARDIM|TALEP\s*ED[İI]LEN\s*YARDIM|YARDIM\s*TÜRÜ|YARDIM\s*TALEB[İI]/i;
+const SUBJECT_LABEL_RE =
+  /MÜRACAAT\s*KONUSU|D[İI]LEKÇE\s*KONUSU|TALEP\s*KONUSU|^KONU(?:SU)?$/i;
+const ADDRESS_LABEL_RE =
+  /^(?:ADRES[İI]?|AÇIK\s*ADRES[İI]?|[İI]KAMET(?:GAH)?\s*ADRES[İI]?|EV\s*ADRES[İI]?)$/i;
+const PHONE_LABEL_RE =
+  /^(?:TELEFON(?:\s*NO|\s*NUMARASI)?|CEP\s*TELEFONU|TEL(?:\s*NO)?|[İI]LET[İI]Ş[İI]M(?:\s*NO)?|GSM)$/i;
+const SUMMARY_LABEL_RE =
+  /AÇIKLAMA|BEYAN|HANE\s*B[İI]LG[İI]|TALEP\s*ÖZET[İI]|D[İI]LEKÇE\s*METN[İI]/i;
 
 function extractFieldsFromPetitionHtml(html: string): {
   phone: string;
   address: string;
   neighborhood: string;
   subject: string;
+  requestedAidType: string;
   summary: string;
 } {
   if (!html) {
-    return { phone: "", address: "", neighborhood: "", subject: "", summary: "" };
+    return {
+      phone: "",
+      address: "",
+      neighborhood: "",
+      subject: "",
+      requestedAidType: "",
+      summary: "",
+    };
   }
 
   let phone = "";
   let address = "";
   let subject = "";
+  let requestedAidType = "";
   let summary = "";
 
-  // 1. data-live-field spanlarından doğrudan yakala
-  const phoneLiveMatch = html.match(
-    /<[^>]*data-live-field=["']phone["'][^>]*>([\s\S]*?)<\/[^>]+>/i
-  );
+  const assignAddressCandidate = (rawVal: string) => {
+    const { cleanAddress, extractedPhone } = stripPhoneFromAddress(rawVal);
+    if (!phone && extractedPhone) {
+      phone = extractedPhone;
+    }
+    if (!address && cleanAddress) {
+      address = cleanAddress;
+    }
+  };
+
+  // 1. data-live-field spanlarından doğrudan yakala (Matbu + Detaylı)
+  const phoneLiveMatch =
+    html.match(/<[^>]*data-live-field=["']citizenPhone["'][^>]*>([\s\S]*?)<\/[^>]+>/i) ||
+    html.match(/<[^>]*data-live-field=["']phone["'][^>]*>([\s\S]*?)<\/[^>]+>/i) ||
+    html.match(/<[^>]*data-live-field=["']coal_phone["'][^>]*>([\s\S]*?)<\/[^>]+>/i);
   if (phoneLiveMatch?.[1]) {
-    phone = normalizePhoneDigits(decodeHtmlEntities(phoneLiveMatch[1].replace(/<[^>]+>/g, " ")));
+    const p = normalizePhoneDigits(
+      decodeHtmlEntities(phoneLiveMatch[1].replace(/<[^>]+>/g, " "))
+    );
+    if (p.length >= 10) phone = p;
   }
 
-  const addrLiveMatch = html.match(
-    /<[^>]*data-live-field=["']address["'][^>]*>([\s\S]*?)<\/[^>]+>/i
-  );
+  const addrLiveMatch =
+    html.match(/<[^>]*data-live-field=["']citizenAddress["'][^>]*>([\s\S]*?)<\/[^>]+>/i) ||
+    html.match(/<[^>]*data-live-field=["']address["'][^>]*>([\s\S]*?)<\/[^>]+>/i) ||
+    html.match(/<[^>]*data-live-field=["']coal_address["'][^>]*>([\s\S]*?)<\/[^>]+>/i);
   if (addrLiveMatch?.[1]) {
-    address = decodeHtmlEntities(addrLiveMatch[1].replace(/<[^>]+>/g, " "))
-      .replace(/\s+/g, " ")
-      .trim()
-      .toLocaleUpperCase("tr-TR");
+    assignAddressCandidate(
+      decodeHtmlEntities(addrLiveMatch[1].replace(/<[^>]+>/g, " "))
+    );
   }
 
   const subjLiveMatch = html.match(
     /<[^>]*data-live-field=["']subject["'][^>]*>([\s\S]*?)<\/[^>]+>/i
   );
   if (subjLiveMatch?.[1]) {
-    subject = decodeHtmlEntities(subjLiveMatch[1].replace(/<[^>]+>/g, " "))
+    const subjVal = decodeHtmlEntities(subjLiveMatch[1].replace(/<[^>]+>/g, " "))
+      .replace(/[\u00a0\u2003\u2002]/g, " ")
       .replace(/\s+/g, " ")
       .trim()
       .toLocaleUpperCase("tr-TR");
+    if (subjVal && !/^[_.\s…-]+$/.test(subjVal)) {
+      subject = subjVal;
+    }
   }
 
-  // 2. Tablo satırlarından (Detaylı dilekçe tablosu: ADRESİ, TELEFON NUMARASI, AÇIKLAMA, MÜRACAAT KONUSU)
+  const processLabelValuePair = (rawLabel: string, rawValue: string) => {
+    const cleanLabel = rawLabel
+      .replace(/[:.\s…_-]+$/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLocaleUpperCase("tr-TR");
+    const cleanVal = rawValue
+      .replace(/^[:\s]+/, "")
+      .replace(/[\u00a0\u2003\u2002]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+
+    if (!cleanLabel || !cleanVal || /^[_.\s…-]+$/.test(cleanVal)) return;
+
+    if (REQUESTED_AID_LABEL_RE.test(cleanLabel)) {
+      const upper = cleanVal.toLocaleUpperCase("tr-TR");
+      if (!requestedAidType) requestedAidType = upper;
+      if (!subject) subject = upper;
+    } else if (
+      SUBJECT_LABEL_RE.test(cleanLabel) ||
+      cleanLabel.includes("MÜRACAAT KONUSU") ||
+      cleanLabel.includes("TALEP KONUSU") ||
+      cleanLabel.includes("DİLEKÇE KONUSU")
+    ) {
+      if (!subject) subject = cleanVal.toLocaleUpperCase("tr-TR");
+    } else if (
+      ADDRESS_LABEL_RE.test(cleanLabel) ||
+      cleanLabel.includes("ADRES") ||
+      cleanLabel.includes("İKAMET")
+    ) {
+      assignAddressCandidate(cleanVal);
+    } else if (
+      PHONE_LABEL_RE.test(cleanLabel) ||
+      cleanLabel.includes("TELEFON") ||
+      cleanLabel === "TEL" ||
+      cleanLabel === "TEL NO" ||
+      cleanLabel === "GSM"
+    ) {
+      if (!phone) {
+        const p = normalizePhoneDigits(cleanVal);
+        if (p.length >= 10) phone = p;
+      }
+    } else if (SUMMARY_LABEL_RE.test(cleanLabel)) {
+      if (!summary) summary = cleanVal.toLocaleUpperCase("tr-TR");
+    }
+  };
+
+  // Satır içi "Etiket: Değer" çizgilerini işle (Matbu tek hücredeki Adres + Tel gibi)
+  const processCellInlineLines = (cellHtml: string) => {
+    const lines = splitHtmlToLines(cellHtml);
+    let collectingField: "address" | "requestedAid" | null = null;
+    const addrBuf: string[] = [];
+
+    for (const line of lines) {
+      const colonIdx = line.indexOf(":");
+      if (colonIdx > 1 && colonIdx < 48) {
+        const keyPart = line
+          .slice(0, colonIdx)
+          .replace(/\s+/g, " ")
+          .trim()
+          .toLocaleUpperCase("tr-TR");
+        const valPart = line.slice(colonIdx + 1).trim();
+
+        if (PHONE_LABEL_RE.test(keyPart) || /^(?:TELEFON|CEP\s*TEL|TEL|GSM)/.test(keyPart)) {
+          collectingField = null;
+          if (!phone && valPart) {
+            const p = normalizePhoneDigits(valPart);
+            if (p.length >= 10) phone = p;
+          }
+          continue;
+        }
+        if (ADDRESS_LABEL_RE.test(keyPart) || /^(?:ADRES|AÇIK\s*ADRES|[İI]KAMET)/.test(keyPart)) {
+          collectingField = "address";
+          if (valPart && !/^[_.\s…-]+$/.test(valPart)) {
+            addrBuf.push(valPart);
+          }
+          continue;
+        }
+        if (REQUESTED_AID_LABEL_RE.test(keyPart)) {
+          collectingField = "requestedAid";
+          if (valPart && !/^[_.\s…-]+$/.test(valPart)) {
+            if (!requestedAidType) requestedAidType = valPart.toLocaleUpperCase("tr-TR");
+            if (!subject) subject = valPart.toLocaleUpperCase("tr-TR");
+          }
+          continue;
+        }
+        collectingField = null;
+        processLabelValuePair(keyPart, valPart);
+        continue;
+      }
+
+      if (collectingField === "address") {
+        // Adres alt satırı devam ediyor (Örn: EDİRNE MERKEZ/EDİRNE), telefon veya TC değilse ekle
+        if (!/^(?:T\.?C\.?|ADI\s*SOYADI|İMZA|TEL|TELEFON)/i.test(line)) {
+          addrBuf.push(line);
+        } else {
+          collectingField = null;
+        }
+      }
+    }
+
+    if (!address && addrBuf.length > 0) {
+      assignAddressCandidate(addrBuf.join(" "));
+    }
+  };
+
+  // 2. Tablo satırlarından çıkarım (Detaylı 2/3/4 sütunlu tablolar ve Matbu alt tablosu)
   const trRegex = /<tr[^>]*>([\s\S]*?)<\/tr>/gi;
   let trMatch: RegExpExecArray | null;
   while ((trMatch = trRegex.exec(html)) !== null) {
     const rowHtml = trMatch[1];
     const cellRegex = /<t[dh][^>]*>([\s\S]*?)<\/t[dh]>/gi;
+    const rawCellsHtml: string[] = [];
     const cells: string[] = [];
     let cMatch: RegExpExecArray | null;
+
     while ((cMatch = cellRegex.exec(rowHtml)) !== null) {
-      const cleanCell = decodeHtmlEntities(
-        cMatch[1]
-          .replace(/<br\s*\/?>/gi, " ")
-          .replace(/<\/p>/gi, " ")
-          .replace(/<[^>]+>/g, " ")
-      )
-        .replace(/\s+/g, " ")
-        .trim();
-      cells.push(cleanCell);
+      rawCellsHtml.push(cMatch[1]);
+      const lines = splitHtmlToLines(cMatch[1]);
+      cells.push(lines.join(" ").trim());
     }
 
-    if (cells.length >= 2) {
-      const labelUpper = cells[0].toLocaleUpperCase("tr-TR");
-      const valText = cells.slice(1).join(" ").trim();
-      if (!valText) continue;
+    // Her hücrenin kendi içindeki satır içi "Etiket: Değer" yapılarını her durumda kontrol et
+    for (const ch of rawCellsHtml) {
+      processCellInlineLines(ch);
+    }
 
-      if (!address && (labelUpper.includes("ADRES") || labelUpper.includes("İKAMET"))) {
-        address = valText.toLocaleUpperCase("tr-TR");
-      } else if (!phone && (labelUpper.includes("TELEFON") || labelUpper.includes("TEL"))) {
-        const p = normalizePhoneDigits(valText);
-        if (p.length >= 10) phone = p;
-      } else if (
-        !subject &&
-        (labelUpper.includes("MÜRACAAT KONUSU") ||
-          labelUpper.includes("TALEP KONUSU") ||
-          labelUpper === "KONU" ||
-          labelUpper === "KONUSU")
-      ) {
-        subject = valText.toLocaleUpperCase("tr-TR");
-      } else if (
-        !summary &&
-        (labelUpper.includes("AÇIKLAMA") ||
-          labelUpper.includes("BEYAN") ||
-          labelUpper.includes("HANE BİLGİ"))
-      ) {
-        summary = valText.toLocaleUpperCase("tr-TR");
+    if (cells.length === 2) {
+      if (isPureLabelText(cells[0])) {
+        processLabelValuePair(cells[0], cells[1]);
+      }
+    } else if (cells.length === 3 && cells[1] === ":") {
+      if (isPureLabelText(cells[0])) {
+        processLabelValuePair(cells[0], cells[2]);
+      }
+    } else if (cells.length >= 3) {
+      let i = 0;
+      while (i + 1 < cells.length) {
+        const lbl = cells[i];
+        if (isPureLabelText(lbl) && !/^:$/.test(lbl)) {
+          if (cells[i + 1] === ":" && i + 2 < cells.length) {
+            processLabelValuePair(lbl, cells[i + 2]);
+            i += 3;
+            continue;
+          }
+          processLabelValuePair(lbl, cells[i + 1]);
+          i += 2;
+          continue;
+        }
+        i += 1;
       }
     }
   }
 
-  // 3. Düz metin üzerinden yedek telefon/adres/özet yakalama
-  const plainLines = decodeHtmlEntities(
-    html
-      .replace(/<style[\s\S]*?<\/style>/gi, " ")
-      .replace(/<br\s*\/?>/gi, "\n")
-      .replace(/<\/(p|div|tr|li)>/gi, "\n")
-      .replace(/<[^>]+>/g, " ")
-  )
-    .split("\n")
-    .map((l) => l.replace(/\s+/g, " ").trim())
-    .filter(Boolean);
-
-  for (const line of plainLines) {
+  // 3. Düz metin üzerinden yedek telefon/adres/talep edilen yardım/özet yakalama
+  const plainLines = splitHtmlToLines(html);
+  for (let idx = 0; idx < plainLines.length; idx++) {
+    const line = plainLines[idx];
     const up = line.toLocaleUpperCase("tr-TR");
-    if (!address && /^ADRES[İI]?\s*:/.test(up)) {
-      const extracted = line.replace(/^[^:]+:\s*/, "").trim();
-      if (extracted) address = extracted.toLocaleUpperCase("tr-TR");
-    }
-    if (!phone && /^(TEL|TELEFON)[^:]*:/.test(up)) {
-      const extracted = normalizePhoneDigits(line.replace(/^[^:]+:\s*/, ""));
-      if (extracted.length >= 10) phone = extracted;
+    const colonIdx = line.indexOf(":");
+
+    if (colonIdx > 1 && colonIdx < 50) {
+      const k = line.slice(0, colonIdx).trim().toLocaleUpperCase("tr-TR");
+      const v = line.slice(colonIdx + 1).trim();
+
+      if (REQUESTED_AID_LABEL_RE.test(k) && v && !/^[_.\s…-]+$/.test(v)) {
+        if (!requestedAidType) requestedAidType = v.toLocaleUpperCase("tr-TR");
+        if (!subject) subject = v.toLocaleUpperCase("tr-TR");
+      } else if (ADDRESS_LABEL_RE.test(k) && v && !/^[_.\s…-]+$/.test(v)) {
+        const nextLine = plainLines[idx + 1] || "";
+        const combined =
+          nextLine &&
+          !nextLine.includes(":") &&
+          !/^(?:T\.?C\.?|ADI\s*SOYADI|İMZA|TEL|TELEFON)/i.test(nextLine) &&
+          /EDİRNE|MERKEZ|MAH|KÖY|SOK|SK\.?|CAD|NO:/i.test(nextLine)
+            ? `${v} ${nextLine}`
+            : v;
+        assignAddressCandidate(combined);
+      } else if (PHONE_LABEL_RE.test(k) && v && !phone) {
+        const p = normalizePhoneDigits(v);
+        if (p.length >= 10) phone = p;
+      }
+    } else if (!requestedAidType && REQUESTED_AID_LABEL_RE.test(up)) {
+      const nextLine = plainLines[idx + 1] || "";
+      if (nextLine && nextLine.length < 180 && !nextLine.includes(":")) {
+        requestedAidType = nextLine.toLocaleUpperCase("tr-TR");
+        if (!subject) subject = requestedAidType;
+      }
     }
   }
 
@@ -213,6 +456,7 @@ function extractFieldsFromPetitionHtml(html: string): {
       if (u.includes("YARDIMLAŞMA VE DAYANIŞMA VAKFI")) return false;
       if (u === "EDİRNE") return false;
       if (/^(ADRES|TEL|TELEFON|T\.?C\.?\s*KİMLİK|ADI SOYADI|İMZA)/.test(u)) return false;
+      if (REQUESTED_AID_LABEL_RE.test(u) && l.length < 40) return false;
       return l.length > 15;
     });
     if (bodyLines.length > 0) {
@@ -220,13 +464,19 @@ function extractFieldsFromPetitionHtml(html: string): {
     }
   }
 
+  // Son güvenlik katmanı: adresteki tüm telefon kalıntılarını kesin temizle
+  const finalCleanAddrObj = stripPhoneFromAddress(address);
+  if (!phone && finalCleanAddrObj.extractedPhone) {
+    phone = finalCleanAddrObj.extractedPhone;
+  }
+
   let neighborhood = "";
-  let cleanAddress = address;
-  if (address) {
-    const parsedAddr = extractNeighborhoodAndAddress(address);
+  let cleanAddress = finalCleanAddrObj.cleanAddress;
+  if (cleanAddress) {
+    const parsedAddr = extractNeighborhoodAndAddress(cleanAddress);
     if (parsedAddr.neighborhood) {
-      neighborhood = parsedAddr.neighborhood;
-      cleanAddress = parsedAddr.remainingAddress || address;
+      neighborhood = stripPhoneFromAddress(parsedAddr.neighborhood).cleanAddress;
+      cleanAddress = stripPhoneFromAddress(parsedAddr.remainingAddress || cleanAddress).cleanAddress;
     }
   }
 
@@ -234,7 +484,8 @@ function extractFieldsFromPetitionHtml(html: string): {
     phone,
     address: cleanAddress,
     neighborhood,
-    subject,
+    subject: requestedAidType || subject,
+    requestedAidType,
     summary,
   };
 }
@@ -268,18 +519,110 @@ export async function GET(req: Request) {
       User.find({}).select("_id name email role title").lean(),
     ]);
 
-    // Tüm kayıtlar için bekleme süresi metriklerini hesapla
+    // Tüm kayıtlar için bekleme süresi metriklerini hesapla ve adres alanından telefon kalıntılarını arındır
     const enrichedAll = allDocsRaw.map((doc: any) => {
       const waitInfo = computeReviewWaitMetrics(doc);
+      const addrCleaned = stripPhoneFromAddress(doc.address);
+      const neighCleaned = stripPhoneFromAddress(doc.neighborhood);
+      let cleanAddr = addrCleaned.cleanAddress;
+      let cleanNeigh = neighCleaned.cleanAddress;
+      if (cleanAddr && !cleanNeigh) {
+        const parsedAddr = extractNeighborhoodAndAddress(cleanAddr);
+        if (parsedAddr.neighborhood) {
+          cleanNeigh = stripPhoneFromAddress(parsedAddr.neighborhood).cleanAddress;
+          cleanAddr = stripPhoneFromAddress(
+            parsedAddr.remainingAddress || cleanAddr
+          ).cleanAddress;
+        }
+      }
+      const cleanPhone =
+        normalizePhoneDigits(doc.phone) ||
+        addrCleaned.extractedPhone ||
+        neighCleaned.extractedPhone ||
+        "";
+
       return {
         ...doc,
         _id: String(doc._id),
         sourcePetitionId: doc.sourcePetitionId ? String(doc.sourcePetitionId) : null,
+        phone: cleanPhone,
+        neighborhood: cleanNeigh,
+        address: cleanAddr,
+        requestedAidType: "",
         waitingDays: waitInfo.waitingDays,
         waitingLabel: waitInfo.waitingLabel,
         urgencyLevel: waitInfo.urgencyLevel,
       };
     });
+
+    // Kaynak dilekçesi olan ve konu/yardım türü/adres bilgisi eksik olan veya detayı gereken kayıtlar için kaynak HTML'den TALEP ETTİĞİ YARDIM TÜRÜ bilgisini zenginleştir
+    const hydrateSourceIds = Array.from(
+      new Set(
+        enrichedAll
+          .filter((d) => d.sourcePetitionId)
+          .map((d) => d.sourcePetitionId as string)
+      )
+    );
+
+    if (hydrateSourceIds.length > 0) {
+      const validObjIds = hydrateSourceIds
+        .filter((sid) => mongoose.Types.ObjectId.isValid(sid))
+        .map((sid) => new mongoose.Types.ObjectId(sid));
+
+      if (validObjIds.length > 0) {
+        const sourcePetitions: any[] = await Petition.find({
+          _id: { $in: validObjIds },
+        })
+          .select("_id subject contentCompressed coalData")
+          .lean();
+
+        const sourceMap = new Map<string, any>();
+        for (const sp of sourcePetitions) {
+          let htmlContent = "";
+          try {
+            if (sp.contentCompressed) {
+              const rawBuf = Buffer.isBuffer(sp.contentCompressed)
+                ? sp.contentCompressed
+                : Buffer.from(sp.contentCompressed.buffer || sp.contentCompressed);
+              const decryptedBuf = decryptBuffer(rawBuf);
+              htmlContent = gunzipSync(decryptedBuf).toString("utf8");
+            }
+          } catch {
+            htmlContent = "";
+          }
+          const extracted = extractFieldsFromPetitionHtml(htmlContent);
+          sourceMap.set(String(sp._id), {
+            petitionSubject: String(sp.subject || "").trim().toLocaleUpperCase("tr-TR"),
+            ...extracted,
+          });
+        }
+
+        for (const item of enrichedAll) {
+          if (!item.sourcePetitionId) continue;
+          const src = sourceMap.get(item.sourcePetitionId);
+          if (!src) continue;
+
+          if (src.requestedAidType) {
+            item.requestedAidType = src.requestedAidType;
+          }
+          if (!item.subject) {
+            item.subject = src.requestedAidType || src.petitionSubject || src.subject || "";
+          }
+          if (!item.petitionSummary && src.summary) {
+            item.petitionSummary = src.summary;
+          }
+          if (!item.address && src.address) {
+            item.address = src.address;
+          }
+          if (!item.neighborhood && src.neighborhood) {
+            item.neighborhood = src.neighborhood;
+          }
+          if (!item.phone && src.phone) {
+            item.phone = src.phone;
+          }
+        }
+      }
+    }
 
     // Global İstatistikleri Hesapla
     let pendingCount = 0;
@@ -479,6 +822,7 @@ export async function GET(req: Request) {
             d.neighborhood,
             d.address,
             d.subject,
+            d.requestedAidType,
             d.petitionSummary,
             d.reviewNotes,
             reviewerName,
@@ -662,29 +1006,44 @@ export async function POST(req: Request) {
 
       const htmlExtracted = extractFieldsFromPetitionHtml(htmlContent);
 
+      const rawCoalAddrObj = stripPhoneFromAddress(rawCoal?.address);
       const rawPhone =
-        normalizePhoneDigits(rawCoal?.phone) || htmlExtracted.phone || "";
-      const rawAddress = String(rawCoal?.address || htmlExtracted.address || "")
+        normalizePhoneDigits(rawCoal?.phone) ||
+        htmlExtracted.phone ||
+        rawCoalAddrObj.extractedPhone ||
+        "";
+      const rawAddress = (rawCoalAddrObj.cleanAddress || htmlExtracted.address || "")
         .trim()
         .toLocaleUpperCase("tr-TR");
-      let rawNeighborhood = String(rawCoal?.neighborhood || htmlExtracted.neighborhood || "")
-        .trim()
-        .toLocaleUpperCase("tr-TR");
+      let rawNeighborhood = stripPhoneFromAddress(
+        rawCoal?.neighborhood || htmlExtracted.neighborhood || ""
+      ).cleanAddress;
       let finalAddress = rawAddress;
 
       if (rawAddress && !rawNeighborhood) {
         const parsed = extractNeighborhoodAndAddress(rawAddress);
         if (parsed.neighborhood) {
-          rawNeighborhood = parsed.neighborhood;
-          finalAddress = parsed.remainingAddress || rawAddress;
+          rawNeighborhood = stripPhoneFromAddress(parsed.neighborhood).cleanAddress;
+          finalAddress = stripPhoneFromAddress(
+            parsed.remainingAddress || rawAddress
+          ).cleanAddress;
         }
       }
 
-      const finalSubject = String(sourcePetition.subject || htmlExtracted.subject || "")
+      const petSubject = String(sourcePetition.subject || "")
+        .trim()
+        .toLocaleUpperCase("tr-TR");
+      const finalSubject = String(
+        htmlExtracted.requestedAidType || petSubject || htmlExtracted.subject || ""
+      )
         .trim()
         .toLocaleUpperCase("tr-TR");
       const finalSummary = String(
-        rawCoal?.householdNotes || htmlExtracted.summary || finalSubject || ""
+        rawCoal?.householdNotes ||
+          htmlExtracted.summary ||
+          (petSubject && petSubject !== finalSubject ? petSubject : "") ||
+          finalSubject ||
+          ""
       )
         .trim()
         .toLocaleUpperCase("tr-TR");
@@ -762,19 +1121,17 @@ export async function POST(req: Request) {
       .toLocaleUpperCase("tr-TR");
     const tcNo = String(body.tcNo || "").replace(/\D/g, "").slice(0, 11);
     const petitionType = body.petitionType === "matbu" ? "matbu" : "detayli";
-    const phone = normalizePhoneDigits(body.phone);
-    let neighborhood = String(body.neighborhood || "")
-      .trim()
-      .toLocaleUpperCase("tr-TR");
-    let address = String(body.address || "")
-      .trim()
-      .toLocaleUpperCase("tr-TR");
+    const manualAddrCleaned = stripPhoneFromAddress(body.address);
+    const phone =
+      normalizePhoneDigits(body.phone) || manualAddrCleaned.extractedPhone || "";
+    let neighborhood = stripPhoneFromAddress(body.neighborhood).cleanAddress;
+    let address = manualAddrCleaned.cleanAddress;
 
     if (address && !neighborhood) {
       const parsed = extractNeighborhoodAndAddress(address);
       if (parsed.neighborhood) {
-        neighborhood = parsed.neighborhood;
-        address = parsed.remainingAddress || address;
+        neighborhood = stripPhoneFromAddress(parsed.neighborhood).cleanAddress;
+        address = stripPhoneFromAddress(parsed.remainingAddress || address).cleanAddress;
       }
     }
 
