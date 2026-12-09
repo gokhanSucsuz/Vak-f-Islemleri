@@ -58,6 +58,9 @@ import {
   ChevronDown,
   ChevronUp,
   RotateCcw,
+  ClipboardCheck,
+  Clock,
+  Send,
 } from "lucide-react";
 import ModernConfirmDialog, { DialogType } from "@/components/ModernConfirmDialog";
 import PaginationControls from "@/components/PaginationControls";
@@ -296,6 +299,17 @@ interface TemplateInfo {
   updatedAt: string;
 }
 
+interface PetitionReviewLinkInfo {
+  reviewId: string;
+  status: "pending" | "reviewed";
+  transferredAt: string;
+  transferredByName: string;
+  reviewedAt?: string | null;
+  reviewedByName?: string | null;
+  reviewNotes?: string;
+  waitingDays: number;
+}
+
 interface PetitionRecord {
   _id: string;
   petitionType: PetitionKind;
@@ -303,6 +317,7 @@ interface PetitionRecord {
   tcNo: string;
   subject?: string;
   coalData?: CoalPetitionData | null;
+  reviewInfo?: PetitionReviewLinkInfo | null;
   originalSize?: number;
   createdBy?: { _id: string; name: string; email: string; title?: string };
   updatedBy?: { _id: string; name: string; email: string };
@@ -693,6 +708,7 @@ export default function PetitionsPage() {
     title: string;
     message: React.ReactNode;
     type: DialogType;
+    confirmText?: string;
     onConfirm?: () => void;
     isLoading?: boolean;
   }>({ isOpen: false, title: "", message: null, type: "danger" });
@@ -2890,6 +2906,7 @@ export default function PetitionsPage() {
       isOpen: true,
       title: "Dilekçeyi Sil",
       type: "danger",
+      confirmText: "Onayla",
       message: (
         <span>
           <strong>{record.citizenName}</strong> ({record.tcNo}) adına kayıtlı dilekçeyi kalıcı olarak
@@ -2908,6 +2925,61 @@ export default function PetitionsPage() {
         } catch (err: any) {
           toast.error(err.message || "Silme hatası");
           setConfirmState((p) => ({ ...p, isLoading: false }));
+        }
+      },
+    });
+  };
+
+  const handleTransferToReview = (record: PetitionRecord) => {
+    if (record.petitionType === "komur") return;
+    if (record.reviewInfo) {
+      toast.error(
+        "Bu dilekçe daha önce İncelenecek Dilekçeler listesine aktarılmıştır. Aynı dilekçe yalnızca bir kez aktarılabilir."
+      );
+      return;
+    }
+
+    const typeLabel = record.petitionType === "matbu" ? "Matbu" : "Detaylı";
+    setConfirmState({
+      isOpen: true,
+      title: "İncelenecek Dilekçeler Listesine Aktar",
+      type: "question",
+      confirmText: "Evet, İncelemeye Aktar",
+      message: (
+        <div className="space-y-2">
+          <p>
+            <strong>{record.citizenName}</strong> (T.C.: <strong>{record.tcNo}</strong>) adına
+            kayıtlı <strong>{typeLabel} Dilekçe</strong> içerisindeki başvuru, adres, telefon ve
+            talep bilgilerini <strong>İncelenecek Dilekçeler</strong> sayfasına aktarmak
+            istediğinize emin misiniz?
+          </p>
+          <p className="text-xs text-slate-500">
+            Not: Onay verdiğinizde dilekçe üzerinde <strong>İncelenecek</strong> rozeti görünür ve
+            aynı dilekçe yalnızca bir kez inceleme listesine aktarılabilir.
+          </p>
+        </div>
+      ),
+      onConfirm: async () => {
+        setConfirmState((p) => ({ ...p, isLoading: true }));
+        try {
+          const res = await fetch("/api/petition-reviews", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sourcePetitionId: record._id }),
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            throw new Error(data.error || "İnceleme listesine aktarılamadı");
+          }
+          toast.success(
+            `${record.citizenName} adına kayıtlı dilekçe İncelenecek Dilekçeler sayfasına aktarıldı.`
+          );
+          setConfirmState((p) => ({ ...p, isOpen: false, isLoading: false }));
+          fetchPetitions();
+        } catch (err: any) {
+          toast.error(err.message || "Aktarım sırasında hata oluştu");
+          setConfirmState((p) => ({ ...p, isLoading: false }));
+          fetchPetitions();
         }
       },
     });
@@ -6044,10 +6116,52 @@ export default function PetitionsPage() {
                       <span className="font-mono tabular-nums">{formatDateDotTR(rec.createdAt)}</span>
                     </div>
 
+                    {/* Detaylı ve Matbu Dilekçelerde İncelenecek / İncelendi Rozeti ve İnceleme Bilgisi */}
+                    {rec.petitionType !== "komur" && rec.reviewInfo && (
+                      <div
+                        className={`p-2 rounded-xl border text-[11px] leading-snug ${
+                          rec.reviewInfo.status === "reviewed"
+                            ? "bg-emerald-50/90 border-emerald-200 text-emerald-900"
+                            : "bg-amber-50/90 border-amber-300 text-amber-950"
+                        }`}
+                      >
+                        {rec.reviewInfo.status === "reviewed" ? (
+                          <div className="space-y-0.5">
+                            <div className="font-extrabold inline-flex items-center gap-1 text-emerald-800">
+                              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                              <span>İncelendi</span>
+                            </div>
+                            <div className="font-semibold text-emerald-950">
+                              {formatDateDotTR(rec.reviewInfo.reviewedAt)} tarihinde{" "}
+                              <strong>{rec.reviewInfo.reviewedByName || "Personel"}</strong>{" "}
+                              tarafından inceleme yapıldı.
+                            </div>
+                            {rec.reviewInfo.reviewNotes && (
+                              <div className="text-[10.5px] text-emerald-800/90">
+                                Not: {rec.reviewInfo.reviewNotes}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="font-extrabold inline-flex items-center gap-1 text-amber-900">
+                              <Clock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
+                              <span>İncelenecek</span>
+                            </span>
+                            <span className="font-mono font-bold text-[10.5px] text-amber-800 tabular-nums">
+                              {rec.reviewInfo.waitingDays === 0
+                                ? "Bugün incelemeye aktarıldı"
+                                : `${rec.reviewInfo.waitingDays} gündür inceleme bekliyor`}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+
                     <div className="pt-2 border-t border-slate-200/70 flex items-center justify-between gap-2 flex-wrap">
                       {hasAccess ? (
                         <>
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
                             <button
                               type="button"
                               disabled={isBusy}
@@ -6057,14 +6171,47 @@ export default function PetitionsPage() {
                               <Eye className="w-3.5 h-3.5" /> Görüntüle
                             </button>
                             {rec.petitionType !== "komur" && (
-                              <button
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => handleOpenPetition(rec, "useAsTemplate")}
-                                className="px-2.5 py-1.5 rounded-xl text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 inline-flex items-center gap-1"
-                              >
-                                <CopyPlus className="w-3.5 h-3.5" /> Şablon
-                              </button>
+                              <>
+                                {!rec.reviewInfo ? (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => handleTransferToReview(rec)}
+                                    className="px-2.5 py-1.5 rounded-xl text-xs font-extrabold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-300 inline-flex items-center gap-1"
+                                  >
+                                    <Send className="w-3.5 h-3.5 text-amber-700" />
+                                    <span>İncelemeye Aktar</span>
+                                  </button>
+                                ) : (
+                                  <span
+                                    className={`px-2.5 py-1.5 rounded-xl text-xs font-extrabold inline-flex items-center gap-1 border select-none ${
+                                      rec.reviewInfo.status === "reviewed"
+                                        ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                        : "bg-amber-100/80 text-amber-900 border-amber-300"
+                                    }`}
+                                  >
+                                    {rec.reviewInfo.status === "reviewed" ? (
+                                      <>
+                                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                                        <span>İncelendi</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Clock className="w-3.5 h-3.5 text-amber-700" />
+                                        <span>İncelenecek</span>
+                                      </>
+                                    )}
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => handleOpenPetition(rec, "useAsTemplate")}
+                                  className="px-2.5 py-1.5 rounded-xl text-xs font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 inline-flex items-center gap-1"
+                                >
+                                  <CopyPlus className="w-3.5 h-3.5" /> Şablon
+                                </button>
+                              </>
                             )}
                           </div>
                           <div className="flex items-center gap-1">
@@ -6090,10 +6237,22 @@ export default function PetitionsPage() {
                           </div>
                         </>
                       ) : (
-                        <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400">
-                          <Lock className="w-3.5 h-3.5" />
-                          Başka Personele Ait (Görüntülenemez)
-                        </span>
+                        <div className="w-full flex items-center justify-between gap-2 flex-wrap">
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-400">
+                            <Lock className="w-3.5 h-3.5" />
+                            Başka Personele Ait
+                          </span>
+                          {rec.petitionType !== "komur" && !rec.reviewInfo && (
+                            <button
+                              type="button"
+                              onClick={() => handleTransferToReview(rec)}
+                              className="px-2.5 py-1.5 rounded-xl text-xs font-extrabold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-300 inline-flex items-center gap-1"
+                            >
+                              <Send className="w-3.5 h-3.5 text-amber-700" />
+                              <span>İncelemeye Aktar</span>
+                            </button>
+                          )}
+                        </div>
                       )}
                     </div>
                   </div>
@@ -6700,7 +6859,7 @@ export default function PetitionsPage() {
                     <th
                       scope="col"
                       className={`py-2.5 px-3 text-right ${
-                        isSuperAdmin ? "w-[244px]" : "w-[208px]"
+                        isSuperAdmin ? "w-[335px]" : "w-[300px]"
                       }`}
                     >
                       İşlemler
@@ -6753,17 +6912,43 @@ export default function PetitionsPage() {
                           </td>
 
                           <td className="py-2.5 px-3 align-middle overflow-hidden">
-                            {rec.petitionType === "matbu" ? (
-                              <span className="inline-flex items-center gap-1 text-xs font-extrabold text-emerald-800">
-                                <FileCheck2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                                <span>Matbu</span>
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 text-xs font-extrabold text-indigo-800">
-                                <FilePlus2 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                                <span>Detaylı</span>
-                              </span>
-                            )}
+                            <div className="flex flex-col items-start gap-1">
+                              {rec.petitionType === "matbu" ? (
+                                <span className="inline-flex items-center gap-1 text-xs font-extrabold text-emerald-800">
+                                  <FileCheck2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                  <span>Matbu</span>
+                                </span>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 text-xs font-extrabold text-indigo-800">
+                                  <FilePlus2 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                                  <span>Detaylı</span>
+                                </span>
+                              )}
+
+                              {rec.reviewInfo?.status === "pending" && (
+                                <span
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-extrabold whitespace-nowrap"
+                                  title={
+                                    rec.reviewInfo.waitingDays === 0
+                                      ? `Bugün (${formatDateDotTR(rec.reviewInfo.transferredAt)}) ${rec.reviewInfo.transferredByName} tarafından incelemeye aktarıldı`
+                                      : `${rec.reviewInfo.waitingDays} gündür inceleme bekliyor (${formatDateDotTR(rec.reviewInfo.transferredAt)} • ${rec.reviewInfo.transferredByName})`
+                                  }
+                                >
+                                  <Clock className="w-2.5 h-2.5 text-amber-700 shrink-0" />
+                                  <span>İncelenecek</span>
+                                </span>
+                              )}
+
+                              {rec.reviewInfo?.status === "reviewed" && (
+                                <span
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-extrabold whitespace-nowrap"
+                                  title={`${formatDateDotTR(rec.reviewInfo.reviewedAt)} tarihinde ${rec.reviewInfo.reviewedByName || "Personel"} tarafından inceleme yapıldı`}
+                                >
+                                  <CheckCircle2 className="w-2.5 h-2.5 text-emerald-700 shrink-0" />
+                                  <span>İncelendi</span>
+                                </span>
+                              )}
+                            </div>
                           </td>
 
                           <td className="py-2.5 px-3 align-middle min-w-0 overflow-hidden">
@@ -6779,6 +6964,29 @@ export default function PetitionsPage() {
                             <div className="text-slate-700 text-xs sm:text-sm truncate uppercase">
                               {rec.subject ? highlightMatch(rec.subject, debouncedSearch) : "-"}
                             </div>
+                            {rec.reviewInfo?.status === "reviewed" && (
+                              <div
+                                className="mt-1 text-[11px] font-semibold text-emerald-800 truncate"
+                                title={
+                                  rec.reviewInfo.reviewNotes
+                                    ? `${formatDateDotTR(rec.reviewInfo.reviewedAt)} tarihinde ${rec.reviewInfo.reviewedByName || "Personel"} tarafından inceleme yapıldı • Not: ${rec.reviewInfo.reviewNotes}`
+                                    : `${formatDateDotTR(rec.reviewInfo.reviewedAt)} tarihinde ${rec.reviewInfo.reviewedByName || "Personel"} tarafından inceleme yapıldı`
+                                }
+                              >
+                                {formatDateDotTR(rec.reviewInfo.reviewedAt)} tarihinde{" "}
+                                <span className="font-extrabold">
+                                  {rec.reviewInfo.reviewedByName || "Personel"}
+                                </span>{" "}
+                                tarafından inceleme yapıldı
+                              </div>
+                            )}
+                            {rec.reviewInfo?.status === "pending" && (
+                              <div className="mt-1 text-[11px] font-semibold text-amber-800 truncate tabular-nums">
+                                {rec.reviewInfo.waitingDays === 0
+                                  ? `İnceleme bekliyor (Bugün aktarıldı • ${rec.reviewInfo.transferredByName})`
+                                  : `${rec.reviewInfo.waitingDays} gündür inceleme bekliyor (Aktaran: ${rec.reviewInfo.transferredByName})`}
+                              </div>
+                            )}
                           </td>
 
                           <td className="py-2.5 px-3 align-middle min-w-0 overflow-hidden">
@@ -6810,6 +7018,43 @@ export default function PetitionsPage() {
                           >
                             {hasAccess ? (
                               <div className="inline-flex items-center justify-end gap-1 max-w-full">
+                                {!rec.reviewInfo ? (
+                                  <button
+                                    type="button"
+                                    disabled={isBusy}
+                                    onClick={() => handleTransferToReview(rec)}
+                                    className="h-7.5 px-2 rounded-lg text-[11px] font-extrabold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-300 transition-colors inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+                                    title="Bu dilekçenin bilgilerini tek tuşla İncelenecek Dilekçeler sayfasına aktar"
+                                  >
+                                    <Send className="w-3 h-3 text-amber-700 shrink-0" />
+                                    <span>İncelemeye Aktar</span>
+                                  </button>
+                                ) : (
+                                  <span
+                                    className={`h-7.5 px-2 rounded-lg text-[11px] font-extrabold inline-flex items-center gap-1 shrink-0 whitespace-nowrap border select-none ${
+                                      rec.reviewInfo.status === "reviewed"
+                                        ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                                        : "bg-amber-100/80 text-amber-900 border-amber-300"
+                                    }`}
+                                    title={
+                                      rec.reviewInfo.status === "reviewed"
+                                        ? `${formatDateDotTR(rec.reviewInfo.reviewedAt)} tarihinde ${rec.reviewInfo.reviewedByName || "Personel"} tarafından inceleme yapıldı`
+                                        : "Bu dilekçe İncelenecek Dilekçeler listesine aktarılmıştır (Aynı dilekçe yalnızca 1 kez aktarılabilir)"
+                                    }
+                                  >
+                                    {rec.reviewInfo.status === "reviewed" ? (
+                                      <>
+                                        <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                                        <span>İncelendi</span>
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Clock className="w-3 h-3 text-amber-700 shrink-0" />
+                                        <span>İncelenecek</span>
+                                      </>
+                                    )}
+                                  </span>
+                                )}
                                 <button
                                   type="button"
                                   disabled={isBusy}
@@ -6865,13 +7110,26 @@ export default function PetitionsPage() {
                                 </button>
                               </div>
                             ) : (
-                              <span
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-400 text-[11px] font-semibold select-none"
-                                title="Diğer personellerin aldığı dilekçeleri görüntüleyemez ve müdahale edemezsiniz"
-                              >
-                                <Lock className="w-3 h-3" />
-                                <span>Başka Personel</span>
-                              </span>
+                              <div className="inline-flex items-center justify-end gap-1.5">
+                                {!rec.reviewInfo && (
+                                  <button
+                                    type="button"
+                                    onClick={() => handleTransferToReview(rec)}
+                                    className="h-7.5 px-2 rounded-lg text-[11px] font-extrabold text-amber-900 bg-amber-50 hover:bg-amber-100 border border-amber-300 transition-colors inline-flex items-center gap-1 shrink-0 whitespace-nowrap"
+                                    title="Bu dilekçenin bilgilerini tek tuşla İncelenecek Dilekçeler sayfasına aktar"
+                                  >
+                                    <Send className="w-3 h-3 text-amber-700 shrink-0" />
+                                    <span>İncelemeye Aktar</span>
+                                  </button>
+                                )}
+                                <span
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-slate-100 text-slate-400 text-[11px] font-semibold select-none"
+                                  title="Diğer personellerin aldığı dilekçeleri görüntüleyemez ve müdahale edemezsiniz"
+                                >
+                                  <Lock className="w-3 h-3" />
+                                  <span>Başka Personel</span>
+                                </span>
+                              </div>
                             )}
                           </td>
                         </tr>
@@ -7370,12 +7628,13 @@ export default function PetitionsPage() {
         </div>
       )}
 
-      {/* Silme Onay Modalı */}
+      {/* Silme ve İncelemeye Aktarım Onay Modalı */}
       <ModernConfirmDialog
         isOpen={confirmState.isOpen}
         title={confirmState.title}
         message={confirmState.message}
         type={confirmState.type}
+        confirmText={confirmState.confirmText || "Onayla"}
         isLoading={confirmState.isLoading}
         onConfirm={confirmState.onConfirm}
         onClose={() => setConfirmState((p) => ({ ...p, isOpen: false }))}

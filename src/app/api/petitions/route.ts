@@ -5,6 +5,7 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/lib/authOptions";
 import dbConnect from "@/lib/db";
 import Petition, { ICoalPetitionData } from "@/models/Petition";
+import PetitionReview from "@/models/PetitionReview";
 import User from "@/models/User";
 import SystemSetting from "@/models/SystemSetting";
 import Log from "@/models/Log";
@@ -54,6 +55,68 @@ function formatShortDateTR(dateInput: any): string {
     2,
     "0"
   )}.${valid.getFullYear()}`;
+}
+
+async function attachReviewInfoToPetitions(docs: any[]): Promise<any[]> {
+  if (!docs || docs.length === 0) return [];
+  const sourceIds = docs
+    .filter((d) => d._id && mongoose.Types.ObjectId.isValid(String(d._id)))
+    .map((d) => new mongoose.Types.ObjectId(String(d._id)));
+
+  if (sourceIds.length === 0) return docs;
+
+  const reviewDocs: any[] = await PetitionReview.find({
+    sourcePetitionId: { $in: sourceIds },
+  })
+    .populate("transferredBy", "name email role")
+    .populate("reviewedBy", "name email role")
+    .lean();
+
+  const reviewBySourceId = new Map<string, any>();
+  for (const r of reviewDocs) {
+    if (r.sourcePetitionId) {
+      reviewBySourceId.set(String(r.sourcePetitionId), r);
+    }
+  }
+
+  return docs.map((doc) => {
+    const rev = reviewBySourceId.get(String(doc._id));
+    if (!rev) {
+      return { ...doc, reviewInfo: null };
+    }
+    const startMs = new Date(rev.transferredAt || rev.createdAt).setHours(0, 0, 0, 0);
+    const endMs =
+      rev.status === "reviewed" && rev.reviewedAt
+        ? new Date(rev.reviewedAt).setHours(0, 0, 0, 0)
+        : new Date().setHours(0, 0, 0, 0);
+    const waitingDays = Math.max(0, Math.round((endMs - startMs) / (24 * 60 * 60 * 1000)));
+
+    return {
+      ...doc,
+      reviewInfo: {
+        reviewId: String(rev._id),
+        status: rev.status === "reviewed" ? "reviewed" : "pending",
+        transferredAt: rev.transferredAt || rev.createdAt,
+        transferredByName: formatStaffDisplayName(
+          rev.transferredBy?.name,
+          rev.transferredBy?.role,
+          rev.transferredBy?.email,
+          "Personel"
+        ),
+        reviewedAt: rev.reviewedAt || null,
+        reviewedByName: rev.reviewedBy
+          ? formatStaffDisplayName(
+              rev.reviewedBy?.name,
+              rev.reviewedBy?.role,
+              rev.reviewedBy?.email,
+              "Personel"
+            )
+          : null,
+        reviewNotes: rev.reviewNotes || "",
+        waitingDays,
+      },
+    };
+  });
 }
 
 export async function findDuplicateCoalHousehold(
@@ -704,7 +767,7 @@ export async function GET(req: Request) {
 
       const totalMatched = ranked.length;
       const skip = (page - 1) * limit;
-      const petitions = ranked.slice(skip, skip + limit);
+      const petitions = await attachReviewInfoToPetitions(ranked.slice(skip, skip + limit));
 
       return NextResponse.json({
         petitions,
@@ -749,10 +812,11 @@ export async function GET(req: Request) {
     const povertyThreshold =
       Number.isFinite(rawT) && rawT >= 0 ? rawT : DEFAULT_POVERTY_THRESHOLD;
 
-    const petitions = pagePetitions.map((doc: any) => ({
+    const mappedPetitions = pagePetitions.map((doc: any) => ({
       ...doc,
       coalData: doc.petitionType === "komur" || doc.coalData ? getDocCoalData(doc) : null,
     }));
+    const petitions = await attachReviewInfoToPetitions(mappedPetitions);
 
     return NextResponse.json({
       petitions,

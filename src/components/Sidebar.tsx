@@ -20,6 +20,7 @@ import {
   ShieldCheck,
   BarChart3,
   Layers,
+  ClipboardCheck,
 } from "lucide-react";
 import { useState, useEffect } from "react";
 import clsx from "clsx";
@@ -62,6 +63,7 @@ export default function Sidebar() {
     { name: "Ana Ekran", href: "/dashboard", icon: LayoutDashboard, roles: ["superadmin", "manager", "personnel"], group: "core" },
     { name: "Başvuru Dosyaları", href: "/dashboard/applications", icon: FolderOpen, roles: ["superadmin", "manager", "personnel"], group: "core" },
     { name: "Dilekçe İşlemleri", href: "/dashboard/petitions", icon: ScrollText, roles: ["superadmin", "manager", "personnel"], group: "core" },
+    { name: "İncelenecek Dilekçeler", href: "/dashboard/petition-reviews", icon: ClipboardCheck, roles: ["superadmin", "manager", "personnel"], group: "core" },
     { name: "Sunular", href: "/dashboard/presentations", icon: Presentation, roles: ["superadmin", "manager", "personnel"], group: "core" },
     { name: "Bebek Maması", href: "/dashboard/baby-food", icon: Baby, roles: ["superadmin", "manager", "personnel"], group: "aid" },
     { name: "Ayni Yardım", href: "/dashboard/in-kind-aid", icon: Gift, roles: ["superadmin", "manager", "personnel"], group: "aid" },
