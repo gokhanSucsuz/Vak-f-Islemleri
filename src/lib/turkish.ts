@@ -748,23 +748,147 @@ export function isHeaderRow(row: Record<string, any>): boolean {
   return matches >= 2;
 }
 
+const CANONICAL_MAHALLE_ALIAS_MAP = new Map<string, string>([
+  ["1murat", "1. MURAT MAH."],
+  ["birincimurat", "1. MURAT MAH."],
+  ["imurat", "1. MURAT MAH."],
+  ["100yil", "100. YIL MAH."],
+  ["yuzuncuyil", "100. YIL MAH."],
+  ["abdurrahman", "ABDURRAHMAN MAH."],
+  ["ataturk", "ATATÜRK MAH."],
+  ["babademirtas", "BABADEMİRTAŞ MAH."],
+  ["baris", "BARIŞ MAH."],
+  ["barutluk", "BARUTLUK MAH."],
+  ["belediyeevleri", "BELEDİYE EVLERİ MAH."],
+  ["cumhuriyet", "CUMHURİYET MAH."],
+  ["cavusbey", "ÇAVUŞBEY MAH."],
+  ["dilaverbey", "DİLAVERBEY MAH."],
+  ["dogandilaverbey", "DOĞANDİLAVERBEY MAH."],
+  ["dursunlu", "DURSUNLU MAH."],
+  ["fatih", "FATİH MAH."],
+  ["istasyon", "İSTASYON MAH."],
+  ["izgin", "IZGIN MAH."],
+  ["karaagac", "KARAAĞAÇ MAH."],
+  ["kocasinan", "KOCASİNAN MAH."],
+  ["kozluk", "KOZLUK MAH."],
+  ["kurtulus", "KURTULUŞ MAH."],
+  ["medresealibey", "MEDRESE ALİ BEY MAH."],
+  ["menzilahir", "MENZİLAHIR MAH."],
+  ["meydan", "MEYDAN MAH."],
+  ["mizrakli", "MIZRAKLI MAH."],
+  ["mimarsinan", "MİMAR SİNAN MAH."],
+  ["mithatpasa", "MİTHATPAŞA MAH."],
+  ["nisancipasa", "NİŞANCIPAŞA MAH."],
+  ["sabuni", "SABUNİ MAH."],
+  ["saricapasa", "SARICAPAŞA MAH."],
+  ["sukrupasa", "ŞÜKRÜPAŞA MAH."],
+  ["talatpasa", "TALATPAŞA MAH."],
+  ["umurbey", "UMURBEY MAH."],
+  ["yancikcisahin", "YANCIKÇI ŞAHİN MAH."],
+  ["yeniimaret", "YENİİMARET MAH."],
+  ["yesilyurt", "YEŞİLYURT MAH."],
+  ["yildirimbeyazit", "YILDIRIM BEYAZIT MAH."],
+  ["yildirimbeyazid", "YILDIRIM BEYAZIT MAH."],
+  ["yildirimhacisarraf", "YILDIRIM HACI SARRAF MAH."],
+  ["hacisarraf", "YILDIRIM HACI SARRAF MAH."],
+  ["zaviye", "ZAVİYE MAH."],
+]);
+
+const CANONICAL_KOY_ALIAS_MAP = new Map<string, string>([
+  ["ahi", "AHİ KÖYÜ"],
+  ["ahikoy", "AHİ KÖYÜ"],
+  ["avariz", "AVARIZ KÖYÜ"],
+  ["bosna", "BOSNA KÖYÜ"],
+  ["bosnakoy", "BOSNA KÖYÜ"],
+  ["budakdoganca", "BUDAKDOĞANCA KÖYÜ"],
+  ["buyukdolluk", "BÜYÜKDÖLLÜK KÖYÜ"],
+  ["buyukismailce", "BÜYÜKİSMAİLCE KÖYÜ"],
+  ["degirmenyeni", "DEĞİRMENYENİ KÖYÜ"],
+  ["degirmenyenikoy", "DEĞİRMENYENİ KÖYÜ"],
+  ["degirmenyani", "DEĞİRMENYANI KÖYÜ"],
+  ["demirhanli", "DEMİRHANLI KÖYÜ"],
+  ["doyran", "DOYRAN KÖYÜ"],
+  ["ekmekci", "EKMEKÇİ KÖYÜ"],
+  ["elcili", "ELÇİLİ KÖYÜ"],
+  ["eskikadin", "ESKİKADIN KÖYÜ"],
+  ["haciumur", "HACIUMUR KÖYÜ"],
+  ["hasanaga", "HASANAĞA KÖYÜ"],
+  ["hatip", "HATİP KÖYÜ"],
+  ["hatipkoy", "HATİP KÖYÜ"],
+  ["hidiraga", "HIDIRAĞA KÖYÜ"],
+  ["iskender", "İSKENDER KÖYÜ"],
+  ["iskenderkoy", "İSKENDER KÖYÜ"],
+  ["karakasim", "KARAKASIM KÖYÜ"],
+  ["karayusuf", "KARAYUSUF KÖYÜ"],
+  ["kayapa", "KAYAPA KÖYÜ"],
+  ["kemal", "KEMAL KÖYÜ"],
+  ["kemalkoy", "KEMAL KÖYÜ"],
+  ["korucu", "KORUCU KÖYÜ"],
+  ["korucukoy", "KORUCU KÖYÜ"],
+  ["kosenciftligi", "KÖŞENÇİFTLİĞİ KÖYÜ"],
+  ["kucukdolluk", "KÜÇÜKDÖLLÜK KÖYÜ"],
+  ["meneksesofular", "MENEKŞESOFULAR KÖYÜ"],
+  ["muratcali", "MURATÇALI KÖYÜ"],
+  ["musabeyli", "MUSABEYLİ KÖYÜ"],
+  ["orhaniye", "ORHANİYE KÖYÜ"],
+  ["sarayakpinar", "SARAYAKPINAR KÖYÜ"],
+  ["sazlidere", "SAZLIDERE KÖYÜ"],
+  ["suakacagi", "SUAKACAĞI KÖYÜ"],
+  ["tayakadin", "TAYAKADIN KÖYÜ"],
+  ["uzgac", "UZGAÇ KÖYÜ"],
+  ["uyuklutatar", "ÜYÜKLÜTATAR KÖYÜ"],
+  ["yenikadin", "YENİKADIN KÖYÜ"],
+  ["yolustu", "YOLÜSTÜ KÖYÜ"],
+]);
+
 /**
- * Mahalle veya köy adını istatistiksel gruplama için standartlaştırır.
- * Örn: "BABADEMİRTAŞ MAHALLESİ" / "BABADEMİRTAŞ MAH" -> "BABADEMİRTAŞ MAH."
+ * Mahalle veya köy adını istatistiksel gruplama için tekil kanonik biçime dönüştürür.
+ * Örneğin "BABADEMİRTAŞ", "BABA DEMİRTAŞ MAH", "BABADEMİRTAŞ MAHALLESİ" -> "BABADEMİRTAŞ MAH."
  */
 export function normalizeNeighborhoodLabel(raw?: string | null): string {
-  const upper = String(raw || "")
+  const cleaned = String(raw || "")
     .replace(/[\r\n\t]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()
-    .toLocaleUpperCase("tr-TR");
-  if (!upper) return "MAHALLE BELİRTİLMEMİŞ";
+    .toLocaleUpperCase("tr-TR")
+    .replace(/^(?:(?:ED[İI]RNE\s+)?MERKEZ\s*[/-]?\s*)/i, "")
+    .replace(/[.,/\-\s]+$/, "")
+    .trim();
+  if (!cleaned) return "MAHALLE BELİRTİLMEMİŞ";
 
-  const withMah = upper.replace(/\bMAHALLES[İI]\.?$|\bMAHALLE\.?$|\bMAH\.?$/i, "MAH.");
-  if (withMah !== upper) return withMah.replace(/\s+/g, " ").trim();
+  const isExplicitKoy = /\bKÖYÜ?\.?$/i.test(cleaned);
+  const isExplicitMah = /\b(?:MAHALLES[İI]|MAHALLE|MAH)\.?$/i.test(cleaned);
 
-  const withKoy = upper.replace(/\bKÖYÜ\.?$|\bKÖY\.?$/i, "KÖYÜ");
-  return withKoy.replace(/\s+/g, " ").trim();
+  const baseText = cleaned
+    .replace(/\s*\b(?:MAHALLES[İI]|MAHALLE|MAH|KÖYÜ|KÖY)\.?$/i, "")
+    .replace(/[.,/\-\s]+$/, "")
+    .trim();
+
+  const compactKey = normalizeForLocationMatch(baseText || cleaned);
+  if (compactKey) {
+    if (!isExplicitKoy && CANONICAL_MAHALLE_ALIAS_MAP.has(compactKey)) {
+      return CANONICAL_MAHALLE_ALIAS_MAP.get(compactKey)!;
+    }
+    if (!isExplicitMah && CANONICAL_KOY_ALIAS_MAP.has(compactKey)) {
+      return CANONICAL_KOY_ALIAS_MAP.get(compactKey)!;
+    }
+    // Tam metinle de kontrol (ör. "AHİKÖY")
+    const fullCompactKey = normalizeForLocationMatch(cleaned);
+    if (CANONICAL_MAHALLE_ALIAS_MAP.has(fullCompactKey)) {
+      return CANONICAL_MAHALLE_ALIAS_MAP.get(fullCompactKey)!;
+    }
+    if (CANONICAL_KOY_ALIAS_MAP.has(fullCompactKey)) {
+      return CANONICAL_KOY_ALIAS_MAP.get(fullCompactKey)!;
+    }
+  }
+
+  if (isExplicitKoy) {
+    return `${baseText || cleaned} KÖYÜ`;
+  }
+  if (isExplicitMah) {
+    return `${baseText || cleaned} MAH.`;
+  }
+  return baseText || cleaned;
 }
 
 /**

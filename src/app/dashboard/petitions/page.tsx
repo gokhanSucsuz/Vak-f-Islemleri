@@ -3624,8 +3624,32 @@ export default function PetitionsPage() {
       if (geoStatusFilter === "unreported" && isReported) continue;
       if (geoStatusFilter === "reported" && !isReported) continue;
 
-      const neighborhood = normalizeNeighborhoodLabel(cd?.neighborhood);
-      const street = extractStreetNameFromAddress(cd?.address);
+      let rawNb = String(cd?.neighborhood || "").trim();
+      let rawAddr = String(cd?.address || "").trim();
+
+      if (!rawNb && rawAddr) {
+        const parsed = extractNeighborhoodAndAddress(rawAddr);
+        if (parsed.neighborhood) {
+          rawNb = parsed.neighborhood;
+          rawAddr = parsed.remainingAddress || rawAddr;
+        }
+      } else if (rawNb) {
+        const parsedNb = extractNeighborhoodAndAddress(rawNb);
+        if (parsedNb.neighborhood && parsedNb.remainingAddress) {
+          rawNb = parsedNb.neighborhood;
+          if (!rawAddr) rawAddr = parsedNb.remainingAddress;
+        }
+      }
+
+      const neighborhood = normalizeNeighborhoodLabel(rawNb);
+      // Açık adresin başında mahalle adı tekrar ediyorsa sokak çıkarımından önce temizle
+      if (rawAddr && rawNb) {
+        const parsedAddr = extractNeighborhoodAndAddress(rawAddr);
+        if (parsedAddr.neighborhood && parsedAddr.remainingAddress) {
+          rawAddr = parsedAddr.remainingAddress;
+        }
+      }
+      const street = extractStreetNameFromAddress(rawAddr);
 
       statusFiltered.push({
         rec,
