@@ -3794,9 +3794,8 @@ export default function PetitionsPage() {
             totalSharePct:
               totalApplications > 0 ? (sg.totalCount / totalApplications) * 100 : 0,
           }))
-          .sort(
-            (a, b) =>
-              b.totalCount - a.totalCount || a.street.localeCompare(b.street, "tr-TR")
+          .sort((a, b) =>
+            a.street.localeCompare(b.street, "tr-TR", { numeric: true })
           );
 
         return {
@@ -3811,19 +3810,16 @@ export default function PetitionsPage() {
           streets,
         };
       })
-      .sort(
-        (a, b) =>
-          b.totalCount - a.totalCount ||
-          a.neighborhood.localeCompare(b.neighborhood, "tr-TR")
+      .sort((a, b) =>
+        a.neighborhood.localeCompare(b.neighborhood, "tr-TR", { numeric: true })
       );
 
     const flatStreetRows = neighborhoodGroups
       .flatMap((ng) => ng.streets)
       .sort(
         (a, b) =>
-          b.totalCount - a.totalCount ||
-          a.neighborhood.localeCompare(b.neighborhood, "tr-TR") ||
-          a.street.localeCompare(b.street, "tr-TR")
+          a.neighborhood.localeCompare(b.neighborhood, "tr-TR", { numeric: true }) ||
+          a.street.localeCompare(b.street, "tr-TR", { numeric: true })
       );
 
     return {
