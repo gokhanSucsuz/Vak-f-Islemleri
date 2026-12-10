@@ -61,6 +61,7 @@ import {
   ClipboardCheck,
   Clock,
   Send,
+  Filter,
 } from "lucide-react";
 import ModernConfirmDialog, { DialogType } from "@/components/ModernConfirmDialog";
 import PaginationControls from "@/components/PaginationControls";
@@ -73,6 +74,9 @@ import {
   extractAndCleanTC,
   extractNeighborhoodAndAddress,
   formatCombinedAddress,
+  normalizeNeighborhoodLabel,
+  extractStreetNameFromAddress,
+  turkishIncludes,
 } from "@/lib/turkish";
 
 type PetitionKind = "detayli" | "matbu" | "komur";
@@ -524,6 +528,23 @@ export default function PetitionsPage() {
   const [expandedBatchId, setExpandedBatchId] = useState<string | null>(null);
   const [redownloadingBatchKey, setRedownloadingBatchKey] = useState<string | null>(null);
   const [cancellingBatchId, setCancellingBatchId] = useState<string | null>(null);
+
+  // Mahalle & Sokak Bazlı İstatistiksel Rapor Modalı
+  const geoReportDialogRef = useRef<HTMLDialogElement>(null);
+  const [geoReportOpen, setGeoReportOpen] = useState(false);
+  const [geoReportLoading, setGeoReportLoading] = useState(false);
+  const [geoReportRecords, setGeoReportRecords] = useState<PetitionRecord[]>([]);
+  const [geoNeighborhoodFilter, setGeoNeighborhoodFilter] = useState<string>("ALL");
+  const [geoStreetFilter, setGeoStreetFilter] = useState<string>("ALL");
+  const [geoStreetSearch, setGeoStreetSearch] = useState<string>("");
+  const [geoStatusFilter, setGeoStatusFilter] = useState<
+    "all" | "eligible" | "over" | "unreported" | "reported"
+  >("all");
+  const [geoViewMode, setGeoViewMode] = useState<"grouped" | "streets" | "records">("grouped");
+  const [expandedGeoNeighborhoods, setExpandedGeoNeighborhoods] = useState<Record<string, boolean>>(
+    {}
+  );
+  const [exportingGeoReport, setExportingGeoReport] = useState<"pdf" | "excel" | null>(null);
 
   // Editor Workspace State (Sayfa içi Word Editörü)
   const [editorMode, setEditorMode] = useState(false);
@@ -3546,6 +3567,673 @@ export default function PetitionsPage() {
   const handleExportCoalExcel = () => initiateCoalReportExport("excel");
   const handleExportCoalPdf = () => initiateCoalReportExport("pdf");
 
+  // =========================================================================
+  // MAHALLE & SOKAK BAZLI İSTATİSTİKSEL KÖMÜR RAPORU
+  // =========================================================================
+  const handleOpenGeoReportModal = async () => {
+    setGeoReportOpen(true);
+    const dlg = geoReportDialogRef.current;
+    if (dlg && !dlg.open) {
+      dlg.showModal();
+    }
+    setGeoReportLoading(true);
+    try {
+      const res = await fetch("/api/petitions?type=komur&limit=10000&sortBy=per_capita_asc");
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Kömür dilekçeleri yüklenemedi");
+      const list: PetitionRecord[] = Array.isArray(data.petitions) ? data.petitions : [];
+      setGeoReportRecords(list);
+    } catch (err: any) {
+      toast.error(err.message || "Mahalle & sokak raporu verileri alınamadı");
+    } finally {
+      setGeoReportLoading(false);
+    }
+  };
+
+  const handleCloseGeoReportModal = () => {
+    const dlg = geoReportDialogRef.current;
+    if (dlg && dlg.open) {
+      dlg.close();
+    }
+    setGeoReportOpen(false);
+  };
+
+  const geoReportStats = useMemo(() => {
+    type GeoNormalizedRecord = {
+      rec: PetitionRecord;
+      neighborhood: string;
+      street: string;
+      isEligible: boolean;
+      householdSize: number;
+      perCapitaIncome: number;
+      totalHouseholdIncome: number;
+      isRenter: boolean;
+      hasDebt: boolean;
+      isReported: boolean;
+    };
+
+    const statusFiltered: GeoNormalizedRecord[] = [];
+    for (const rec of geoReportRecords) {
+      const cd = rec.coalData;
+      const perCapita = cd?.perCapitaIncome ?? 0;
+      const isEligible = perCapita <= povertyThreshold;
+      const isReported = Boolean(rec.coalReportInfo);
+
+      if (geoStatusFilter === "eligible" && !isEligible) continue;
+      if (geoStatusFilter === "over" && isEligible) continue;
+      if (geoStatusFilter === "unreported" && isReported) continue;
+      if (geoStatusFilter === "reported" && !isReported) continue;
+
+      const neighborhood = normalizeNeighborhoodLabel(cd?.neighborhood);
+      const street = extractStreetNameFromAddress(cd?.address);
+
+      statusFiltered.push({
+        rec,
+        neighborhood,
+        street,
+        isEligible,
+        householdSize: cd?.householdSize ?? 1,
+        perCapitaIncome: perCapita,
+        totalHouseholdIncome: cd?.totalHouseholdIncome ?? 0,
+        isRenter: Boolean(cd?.isRenter || (cd?.rentAmount ?? 0) > 0),
+        hasDebt: Boolean(cd?.hasDebt || (cd?.debtAmount ?? 0) > 0),
+        isReported,
+      });
+    }
+
+    const neighborhoodCountMap = new Map<string, number>();
+    for (const item of statusFiltered) {
+      neighborhoodCountMap.set(
+        item.neighborhood,
+        (neighborhoodCountMap.get(item.neighborhood) || 0) + 1
+      );
+    }
+
+    const neighborhoodOptions = Array.from(neighborhoodCountMap.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => a.name.localeCompare(b.name, "tr-TR"));
+
+    const streetCountMap = new Map<string, number>();
+    for (const item of statusFiltered) {
+      if (geoNeighborhoodFilter !== "ALL" && item.neighborhood !== geoNeighborhoodFilter) {
+        continue;
+      }
+      streetCountMap.set(item.street, (streetCountMap.get(item.street) || 0) + 1);
+    }
+
+    const streetOptions = Array.from(streetCountMap.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => a.name.localeCompare(b.name, "tr-TR"));
+
+    const filteredItems = statusFiltered.filter((item) => {
+      if (geoNeighborhoodFilter !== "ALL" && item.neighborhood !== geoNeighborhoodFilter) {
+        return false;
+      }
+      if (geoStreetFilter !== "ALL" && item.street !== geoStreetFilter) {
+        return false;
+      }
+      if (geoStreetSearch.trim()) {
+        const hay = `${item.neighborhood} ${item.street} ${item.rec.coalData?.address || ""}`;
+        if (!turkishIncludes(hay, geoStreetSearch)) return false;
+      }
+      return true;
+    });
+
+    const totalApplications = filteredItems.length;
+    let eligibleCount = 0;
+    let overLimitCount = 0;
+    let totalHouseholdMembers = 0;
+    let renterCount = 0;
+    let debtorCount = 0;
+    let reportedCount = 0;
+    let unreportedCount = 0;
+
+    type StreetAgg = {
+      neighborhood: string;
+      street: string;
+      totalCount: number;
+      eligibleCount: number;
+      overLimitCount: number;
+      totalMembers: number;
+      perCapitaSum: number;
+    };
+
+    type NeighborhoodAgg = {
+      neighborhood: string;
+      totalCount: number;
+      eligibleCount: number;
+      overLimitCount: number;
+      totalMembers: number;
+      perCapitaSum: number;
+      streetsMap: Map<string, StreetAgg>;
+    };
+
+    const groupMap = new Map<string, NeighborhoodAgg>();
+
+    for (const item of filteredItems) {
+      if (item.isEligible) eligibleCount++;
+      else overLimitCount++;
+      totalHouseholdMembers += item.householdSize;
+      if (item.isRenter) renterCount++;
+      if (item.hasDebt) debtorCount++;
+      if (item.isReported) reportedCount++;
+      else unreportedCount++;
+
+      let nGroup = groupMap.get(item.neighborhood);
+      if (!nGroup) {
+        nGroup = {
+          neighborhood: item.neighborhood,
+          totalCount: 0,
+          eligibleCount: 0,
+          overLimitCount: 0,
+          totalMembers: 0,
+          perCapitaSum: 0,
+          streetsMap: new Map<string, StreetAgg>(),
+        };
+        groupMap.set(item.neighborhood, nGroup);
+      }
+
+      nGroup.totalCount++;
+      if (item.isEligible) nGroup.eligibleCount++;
+      else nGroup.overLimitCount++;
+      nGroup.totalMembers += item.householdSize;
+      nGroup.perCapitaSum += item.perCapitaIncome;
+
+      let sGroup = nGroup.streetsMap.get(item.street);
+      if (!sGroup) {
+        sGroup = {
+          neighborhood: item.neighborhood,
+          street: item.street,
+          totalCount: 0,
+          eligibleCount: 0,
+          overLimitCount: 0,
+          totalMembers: 0,
+          perCapitaSum: 0,
+        };
+        nGroup.streetsMap.set(item.street, sGroup);
+      }
+      sGroup.totalCount++;
+      if (item.isEligible) sGroup.eligibleCount++;
+      else sGroup.overLimitCount++;
+      sGroup.totalMembers += item.householdSize;
+      sGroup.perCapitaSum += item.perCapitaIncome;
+    }
+
+    const neighborhoodGroups = Array.from(groupMap.values())
+      .map((ng) => {
+        const streets = Array.from(ng.streetsMap.values())
+          .map((sg) => ({
+            ...sg,
+            avgPerCapita: sg.totalCount > 0 ? sg.perCapitaSum / sg.totalCount : 0,
+            neighborhoodSharePct:
+              ng.totalCount > 0 ? (sg.totalCount / ng.totalCount) * 100 : 0,
+            totalSharePct:
+              totalApplications > 0 ? (sg.totalCount / totalApplications) * 100 : 0,
+          }))
+          .sort(
+            (a, b) =>
+              b.totalCount - a.totalCount || a.street.localeCompare(b.street, "tr-TR")
+          );
+
+        return {
+          neighborhood: ng.neighborhood,
+          totalCount: ng.totalCount,
+          eligibleCount: ng.eligibleCount,
+          overLimitCount: ng.overLimitCount,
+          totalMembers: ng.totalMembers,
+          avgPerCapita: ng.totalCount > 0 ? ng.perCapitaSum / ng.totalCount : 0,
+          sharePct:
+            totalApplications > 0 ? (ng.totalCount / totalApplications) * 100 : 0,
+          streets,
+        };
+      })
+      .sort(
+        (a, b) =>
+          b.totalCount - a.totalCount ||
+          a.neighborhood.localeCompare(b.neighborhood, "tr-TR")
+      );
+
+    const flatStreetRows = neighborhoodGroups
+      .flatMap((ng) => ng.streets)
+      .sort(
+        (a, b) =>
+          b.totalCount - a.totalCount ||
+          a.neighborhood.localeCompare(b.neighborhood, "tr-TR") ||
+          a.street.localeCompare(b.street, "tr-TR")
+      );
+
+    return {
+      totalAllCoal: geoReportRecords.length,
+      totalApplications,
+      eligibleCount,
+      overLimitCount,
+      totalHouseholdMembers,
+      renterCount,
+      debtorCount,
+      reportedCount,
+      unreportedCount,
+      neighborhoodCount: neighborhoodGroups.length,
+      streetCount: flatStreetRows.length,
+      neighborhoodOptions,
+      streetOptions,
+      neighborhoodGroups,
+      flatStreetRows,
+      filteredItems,
+    };
+  }, [
+    geoReportRecords,
+    geoStatusFilter,
+    geoNeighborhoodFilter,
+    geoStreetFilter,
+    geoStreetSearch,
+    povertyThreshold,
+  ]);
+
+  const getGeoFilterSummaryText = () => {
+    const statusMap: Record<typeof geoStatusFilter, string> = {
+      all: "Tüm Başvurular",
+      eligible: "Sınır Altında (Uygun)",
+      over: "Sınır Üstünde",
+      unreported: "Raporlanmamış",
+      reported: "Raporlanan",
+    };
+    const parts = [
+      `Mahalle: ${geoNeighborhoodFilter === "ALL" ? "Tümü" : geoNeighborhoodFilter}`,
+      `Sokak: ${geoStreetFilter === "ALL" ? "Tümü" : geoStreetFilter}`,
+      `Durum: ${statusMap[geoStatusFilter]}`,
+    ];
+    if (geoStreetSearch.trim()) {
+      parts.push(`Arama: "${geoStreetSearch.trim().toLocaleUpperCase("tr-TR")}"`);
+    }
+    return parts.join("  |  ");
+  };
+
+  const handleExportGeoPdf = async () => {
+    if (geoReportStats.totalApplications === 0) {
+      toast.error("Raporlanacak başvuru verisi bulunamadı.");
+      return;
+    }
+    setExportingGeoReport("pdf");
+    try {
+      const [{ default: jsPDF }, { default: autoTable }, { registerTurkishFont }] =
+        await Promise.all([
+          import("jspdf"),
+          import("jspdf-autotable"),
+          import("@/lib/pdfFont"),
+        ]);
+
+      const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
+      const fontName = await registerTurkishFont(doc);
+      const dateStr = formatDateDotTR(new Date());
+      const authorityName = formatStaffDisplayName(
+        session?.user?.name,
+        undefined,
+        session?.user?.email,
+        "Gökhan SUÇSUZ"
+      );
+
+      // Resmi Kurum Başlığı
+      doc.setFont(fontName, "bold");
+      doc.setFontSize(11);
+      doc.setTextColor(15, 23, 42);
+      doc.text("T.C.", 148.5, 11, { align: "center" });
+      doc.text("EDİRNE VALİLİĞİ", 148.5, 16, { align: "center" });
+      doc.setFontSize(10);
+      doc.text("SOSYAL YARDIMLAŞMA VE DAYANIŞMA VAKFI BAŞKANLIĞI", 148.5, 21, {
+        align: "center",
+      });
+      doc.setFontSize(11);
+      doc.setTextColor(180, 83, 9);
+      doc.text(
+        "KÖMÜR YARDIMI MAHALLE VE SOKAK BAZLI İSTATİSTİK RAPORU",
+        148.5,
+        27,
+        { align: "center" }
+      );
+
+      // Üst Bilgi ve Özet Şeridi
+      doc.setDrawColor(203, 213, 225);
+      doc.setFillColor(248, 250, 252);
+      doc.roundedRect(10, 30, 277, 16, 1.5, 1.5, "FD");
+      doc.setFont(fontName, "normal");
+      doc.setFontSize(8.2);
+      doc.setTextColor(30, 41, 59);
+      doc.text(`Rapor Tarihi: ${dateStr}`, 14, 35.8);
+      doc.text(
+        `Toplam Başvuru: ${geoReportStats.totalApplications}  |  Mahalle Sayısı: ${geoReportStats.neighborhoodCount}  |  Sokak/Cadde Sayısı: ${geoReportStats.streetCount}  |  Uygun: ${geoReportStats.eligibleCount}  |  Sınır Üstü: ${geoReportStats.overLimitCount}  |  Toplam Nüfus: ${geoReportStats.totalHouseholdMembers} Kişi`,
+        60,
+        35.8
+      );
+      doc.text(`Rapor Yetkilisi: ${authorityName}`, 283, 35.8, { align: "right" });
+      doc.setFontSize(7.8);
+      doc.setTextColor(71, 85, 105);
+      doc.text(`Filtre Kapsamı: ${getGeoFilterSummaryText()}`, 14, 42.2);
+
+      // Bölüm 1: Mahalle / Köy Bazlı Özet Tablosu
+      doc.setFont(fontName, "bold");
+      doc.setFontSize(9.5);
+      doc.setTextColor(15, 23, 42);
+      doc.text("1. MAHALLE / KÖY BAZLI BAŞVURU İSTATİSTİĞİ", 10, 52.5);
+
+      const neighborhoodBody = geoReportStats.neighborhoodGroups.map((ng, idx) => [
+        String(idx + 1),
+        ng.neighborhood,
+        String(ng.streets.length),
+        String(ng.totalCount),
+        String(ng.eligibleCount),
+        String(ng.overLimitCount),
+        `${ng.totalMembers} KİŞİ`,
+        `%${ng.sharePct.toFixed(1)}`,
+      ]);
+
+      autoTable(doc, {
+        startY: 55,
+        margin: { left: 10, right: 10, bottom: 14 },
+        head: [
+          [
+            "NO",
+            "MAHALLE / KÖY",
+            "SOKAK SAYISI",
+            "TOPLAM BAŞVURU",
+            "UYGUN (SINIR ALTI)",
+            "SINIR ÜSTÜ",
+            "TOPLAM NÜFUS",
+            "GENEL PAY",
+          ],
+        ],
+        body: neighborhoodBody,
+        styles: {
+          font: fontName,
+          fontSize: 8.2,
+          cellPadding: 2.3,
+          textColor: [15, 23, 42],
+          lineColor: [203, 213, 225],
+          lineWidth: 0.2,
+          valign: "middle",
+        },
+        headStyles: {
+          font: fontName,
+          fontStyle: "bold",
+          fillColor: [15, 23, 42],
+          textColor: [255, 255, 255],
+          halign: "center",
+        },
+        alternateRowStyles: {
+          fillColor: [241, 245, 249],
+        },
+        columnStyles: {
+          0: { cellWidth: 12, halign: "center" },
+          1: { cellWidth: 96, fontStyle: "bold" },
+          2: { cellWidth: 28, halign: "center" },
+          3: { cellWidth: 32, halign: "center", fontStyle: "bold" },
+          4: { cellWidth: 32, halign: "center", textColor: [5, 150, 105] },
+          5: { cellWidth: 26, halign: "center", textColor: [220, 38, 38] },
+          6: { cellWidth: 28, halign: "center" },
+          7: { cellWidth: 23, halign: "center", fontStyle: "bold" },
+        },
+      });
+
+      const afterFirstY = ((doc as any).lastAutoTable?.finalY || 90) + 8;
+
+      // Bölüm 2: Mahalle & Sokak Detaylı Dağılım Tablosu
+      let section2StartY = afterFirstY;
+      if (section2StartY > 175) {
+        doc.addPage();
+        section2StartY = 16;
+      }
+      doc.setFont(fontName, "bold");
+      doc.setFontSize(9.5);
+      doc.setTextColor(15, 23, 42);
+      doc.text("2. MAHALLE VE SOKAK / CADDE BAZLI DETAYLI BAŞVURU DAĞILIMI", 10, section2StartY);
+
+      const streetBody = geoReportStats.neighborhoodGroups.flatMap((ng) =>
+        ng.streets.map((sg) => [
+          ng.neighborhood,
+          sg.street,
+          String(sg.totalCount),
+          String(sg.eligibleCount),
+          String(sg.overLimitCount),
+          `${sg.totalMembers} KİŞİ`,
+          `%${sg.neighborhoodSharePct.toFixed(1)}`,
+          `%${sg.totalSharePct.toFixed(1)}`,
+        ])
+      );
+
+      autoTable(doc, {
+        startY: section2StartY + 2.5,
+        margin: { left: 10, right: 10, bottom: 14 },
+        head: [
+          [
+            "NO",
+            "MAHALLE / KÖY",
+            "SOKAK / CADDE",
+            "BAŞVURU SAYISI",
+            "UYGUN",
+            "SINIR ÜSTÜ",
+            "TOPLAM KİŞİ",
+            "MAHALLE PAYI",
+            "GENEL PAY",
+          ],
+        ],
+        body: streetBody.map((row, idx) => [String(idx + 1), ...row]),
+        styles: {
+          font: fontName,
+          fontSize: 8,
+          cellPadding: 2.1,
+          textColor: [15, 23, 42],
+          lineColor: [203, 213, 225],
+          lineWidth: 0.2,
+          valign: "middle",
+        },
+        headStyles: {
+          font: fontName,
+          fontStyle: "bold",
+          fillColor: [180, 83, 9],
+          textColor: [255, 255, 255],
+          halign: "center",
+        },
+        alternateRowStyles: {
+          fillColor: [255, 251, 235],
+        },
+        columnStyles: {
+          0: { cellWidth: 11, halign: "center" },
+          1: { cellWidth: 58, fontStyle: "bold" },
+          2: { cellWidth: 74 },
+          3: { cellWidth: 26, halign: "center", fontStyle: "bold" },
+          4: { cellWidth: 22, halign: "center", textColor: [5, 150, 105] },
+          5: { cellWidth: 22, halign: "center", textColor: [220, 38, 38] },
+          6: { cellWidth: 24, halign: "center" },
+          7: { cellWidth: 20, halign: "center" },
+          8: { cellWidth: 20, halign: "center" },
+        },
+        didDrawPage: (hookData) => {
+          const pageCount = (doc as any).internal.getNumberOfPages();
+          doc.setFont(fontName, "normal");
+          doc.setFontSize(8);
+          doc.setTextColor(100, 116, 139);
+          doc.text(
+            "T.C. Edirne Valiliği Sosyal Yardımlaşma ve Dayanışma Vakfı Başkanlığı — Mahalle & Sokak İstatistik Raporu",
+            10,
+            203
+          );
+          doc.text(`Sayfa ${hookData.pageNumber} / ${pageCount}`, 287, 203, {
+            align: "right",
+          });
+        },
+      });
+
+      // Sayfa 2'de başlıklar güncellendiğinde altbilginin tüm sayfalarda olması için head düzeltmesi:
+      // Not: Yukarıdaki body 9 sütun ürettiği için head de 9 sütunlu olmalı; ikinci tabloyu tekrar doğrulayalım.
+      doc.save(`Edirne_SYDV_Komur_Mahalle_Sokak_Istatistik_${dateStr}.pdf`);
+      toast.success("Mahalle ve Sokak Bazlı İstatistik PDF Raporu indirildi.");
+    } catch (err: any) {
+      toast.error(err.message || "PDF raporu oluşturulamadı");
+    } finally {
+      setExportingGeoReport(null);
+    }
+  };
+
+  const handleExportGeoExcel = async () => {
+    if (geoReportStats.totalApplications === 0) {
+      toast.error("Raporlanacak başvuru verisi bulunamadı.");
+      return;
+    }
+    setExportingGeoReport("excel");
+    try {
+      const XLSX = await import("xlsx");
+      const dateStr = formatDateDotTR(new Date());
+
+      // Sayfa 1: Mahalle & Sokak İstatistiği
+      const streetSheetRows: any[][] = [
+        ["T.C. EDİRNE VALİLİĞİ"],
+        ["SOSYAL YARDIMLAŞMA VE DAYANIŞMA VAKFI BAŞKANLIĞI"],
+        [
+          `KÖMÜR YARDIMI MAHALLE VE SOKAK BAZLI İSTATİSTİK RAPORU (Tarih: ${dateStr})`,
+        ],
+        [`Filtre: ${getGeoFilterSummaryText()}`],
+        [
+          `Toplam Başvuru: ${geoReportStats.totalApplications} | Mahalle: ${geoReportStats.neighborhoodCount} | Sokak/Cadde: ${geoReportStats.streetCount} | Uygun: ${geoReportStats.eligibleCount} | Sınır Üstü: ${geoReportStats.overLimitCount}`,
+        ],
+        [],
+        [
+          "SIRA NO",
+          "MAHALLE / KÖY",
+          "SOKAK / CADDE",
+          "BAŞVURU SAYISI",
+          "UYGUN (SINIR ALTI)",
+          "SINIR ÜSTÜ",
+          "TOPLAM HANE NÜFUSU",
+          "MAHALLE İÇİ PAY (%)",
+          "GENEL PAY (%)",
+        ],
+      ];
+
+      let seq = 1;
+      for (const ng of geoReportStats.neighborhoodGroups) {
+        for (const sg of ng.streets) {
+          streetSheetRows.push([
+            seq++,
+            ng.neighborhood,
+            sg.street,
+            sg.totalCount,
+            sg.eligibleCount,
+            sg.overLimitCount,
+            sg.totalMembers,
+            Number(sg.neighborhoodSharePct.toFixed(1)),
+            Number(sg.totalSharePct.toFixed(1)),
+          ]);
+        }
+      }
+
+      const wsStreets = XLSX.utils.aoa_to_sheet(streetSheetRows);
+      wsStreets["!cols"] = [
+        { wch: 9 },
+        { wch: 28 },
+        { wch: 34 },
+        { wch: 16 },
+        { wch: 18 },
+        { wch: 14 },
+        { wch: 20 },
+        { wch: 18 },
+        { wch: 15 },
+      ];
+
+      // Sayfa 2: Mahalle Özeti
+      const neighborhoodSheetRows: any[][] = [
+        ["T.C. EDİRNE VALİLİĞİ — MAHALLE / KÖY BAZLI BAŞVURU ÖZETİ"],
+        [`Rapor Tarihi: ${dateStr} | Filtre: ${getGeoFilterSummaryText()}`],
+        [],
+        [
+          "SIRA NO",
+          "MAHALLE / KÖY",
+          "FARKLI SOKAK SAYISI",
+          "TOPLAM BAŞVURU",
+          "UYGUN (SINIR ALTI)",
+          "SINIR ÜSTÜ",
+          "TOPLAM HANE NÜFUSU",
+          "GENEL PAY (%)",
+        ],
+      ];
+      geoReportStats.neighborhoodGroups.forEach((ng, idx) => {
+        neighborhoodSheetRows.push([
+          idx + 1,
+          ng.neighborhood,
+          ng.streets.length,
+          ng.totalCount,
+          ng.eligibleCount,
+          ng.overLimitCount,
+          ng.totalMembers,
+          Number(ng.sharePct.toFixed(1)),
+        ]);
+      });
+
+      const wsNeighborhoods = XLSX.utils.aoa_to_sheet(neighborhoodSheetRows);
+      wsNeighborhoods["!cols"] = [
+        { wch: 9 },
+        { wch: 30 },
+        { wch: 20 },
+        { wch: 16 },
+        { wch: 18 },
+        { wch: 14 },
+        { wch: 20 },
+        { wch: 15 },
+      ];
+
+      // Sayfa 3: Filtreli Başvuru Detayı
+      const detailRows: any[][] = [
+        ["FİLTRELİ KÖMÜR YARDIMI BAŞVURU LİSTESİ"],
+        [],
+        [
+          "SIRA NO",
+          "ADI SOYADI",
+          "T.C. KİMLİK NO",
+          "MAHALLE / KÖY",
+          "SOKAK / CADDE",
+          "AÇIK ADRES",
+          "KİŞİ SAYISI",
+          "KİŞİ BAŞI GELİR (TL)",
+          "DURUM",
+        ],
+      ];
+      geoReportStats.filteredItems.forEach((item, idx) => {
+        detailRows.push([
+          idx + 1,
+          item.rec.citizenName,
+          item.rec.tcNo,
+          item.neighborhood,
+          item.street,
+          item.rec.coalData?.address || "-",
+          item.householdSize,
+          item.perCapitaIncome,
+          item.isEligible ? "SINIR ALTINDA (UYGUN)" : "SINIR ÜSTÜNDE",
+        ]);
+      });
+      const wsDetails = XLSX.utils.aoa_to_sheet(detailRows);
+      wsDetails["!cols"] = [
+        { wch: 9 },
+        { wch: 26 },
+        { wch: 15 },
+        { wch: 24 },
+        { wch: 28 },
+        { wch: 38 },
+        { wch: 12 },
+        { wch: 18 },
+        { wch: 22 },
+      ];
+
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, wsStreets, "Mahalle & Sokak İstatistiği");
+      XLSX.utils.book_append_sheet(wb, wsNeighborhoods, "Mahalle Özeti");
+      XLSX.utils.book_append_sheet(wb, wsDetails, "Filtreli Başvurular");
+      XLSX.writeFile(wb, `Edirne_SYDV_Komur_Mahalle_Sokak_Istatistik_${dateStr}.xlsx`);
+      toast.success("Mahalle ve Sokak Bazlı İstatistik Excel Raporu indirildi.");
+    } catch (err: any) {
+      toast.error(err.message || "Excel raporu oluşturulamadı");
+    } finally {
+      setExportingGeoReport(null);
+    }
+  };
+
   const handleRedownloadBatch = async (
     batchId: string,
     format: "excel" | "pdf"
@@ -5743,6 +6431,15 @@ export default function PetitionsPage() {
                       {stats.coalStats.activeBatchCount ?? 0}
                     </span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={handleOpenGeoReportModal}
+                    className="h-9 px-3 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-2xs transition-colors"
+                    title="Mahalle ve sokak bazlı filtreli resmi istatistik raporu al"
+                  >
+                    <MapPin className="w-3.5 h-3.5" />
+                    <span>Mahalle &amp; Sokak Raporu</span>
+                  </button>
                 </div>
               )}
             </div>
@@ -6338,6 +7035,16 @@ export default function PetitionsPage() {
                       <span className="px-1.5 py-0.2 rounded bg-white/20 text-white text-[10.5px] font-black tabular-nums">
                         {stats.coalStats.activeBatchCount ?? 0}
                       </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleOpenGeoReportModal}
+                      className="h-7.5 px-2.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shadow-2xs transition-colors"
+                      title="Mahalle ve sokak bazlı filtreli resmi istatistik raporu oluştur"
+                    >
+                      <MapPin className="w-3.5 h-3.5 shrink-0" />
+                      <span>Mahalle &amp; Sokak Raporu</span>
                     </button>
                   </>
                 ) : (
@@ -8337,6 +9044,536 @@ export default function PetitionsPage() {
           </div>
         </div>
       )}
+
+      {/* Mahalle & Sokak Bazlı İstatistiksel Kömür Raporu Modalı */}
+      <dialog
+        ref={geoReportDialogRef}
+        {...({ closedby: "any" } as any)}
+        aria-labelledby="geo-report-dialog-title"
+        onClose={() => setGeoReportOpen(false)}
+        className="m-auto w-[min(96vw,1220px)] max-h-[92vh] rounded-2xl border border-slate-200 bg-white p-0 shadow-2xl overflow-hidden"
+      >
+        {geoReportOpen && (
+          <div className="flex flex-col max-h-[92vh]">
+            {/* Üst Resmi Başlık Şeridi */}
+            <div className="px-5 py-3.5 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
+                <span className="p-2 rounded-xl bg-amber-600 text-white shrink-0">
+                  <MapPin className="w-5 h-5" />
+                </span>
+                <div className="min-w-0">
+                  <h1
+                    id="geo-report-dialog-title"
+                    className="text-sm sm:text-base font-extrabold text-white truncate"
+                  >
+                    Kömür Dilekçeleri — Mahalle ve Sokak Bazlı İstatistik Raporu
+                  </h1>
+                  <p className="text-[11px] text-slate-300 truncate">
+                    Mahalle/köy ve sokak/cadde kırılımına göre başvuru sayıları, muhtaçlık dağılımı ve resmi kurum çıktısı
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={geoReportLoading || exportingGeoReport !== null || geoReportStats.totalApplications === 0}
+                  onClick={handleExportGeoExcel}
+                  className="h-8.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors disabled:opacity-45"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>{exportingGeoReport === "excel" ? "Hazırlanıyor..." : "Resmi Excel İndir"}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={geoReportLoading || exportingGeoReport !== null || geoReportStats.totalApplications === 0}
+                  onClick={handleExportGeoPdf}
+                  className="h-8.5 px-3 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors disabled:opacity-45"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>{exportingGeoReport === "pdf" ? "Hazırlanıyor..." : "Resmi PDF İndir"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCloseGeoReportModal}
+                  aria-label="Mahalle ve sokak raporu penceresini kapat"
+                  className="w-8.5 h-8.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 inline-flex items-center justify-center transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            {/* Filtre Paneli */}
+            <div className="px-5 py-3 bg-slate-50 border-b border-slate-200 shrink-0 space-y-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <div>
+                  <label
+                    htmlFor="geo-neighborhood-select"
+                    className="block text-[10px] font-extrabold text-slate-600 uppercase tracking-wider mb-1"
+                  >
+                    Mahalle / Köy Filtresi
+                  </label>
+                  <select
+                    id="geo-neighborhood-select"
+                    autoFocus
+                    value={geoNeighborhoodFilter}
+                    onChange={(e) => {
+                      setGeoNeighborhoodFilter(e.target.value);
+                      setGeoStreetFilter("ALL");
+                    }}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-900 focus:border-amber-600 focus:outline-none"
+                  >
+                    <option value="ALL">
+                      Tüm Mahalleler / Köyler ({geoReportStats.neighborhoodOptions.length})
+                    </option>
+                    {geoReportStats.neighborhoodOptions.map((opt) => (
+                      <option key={opt.name} value={opt.name}>
+                        {opt.name} ({opt.count} Başvuru)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="geo-street-select"
+                    className="block text-[10px] font-extrabold text-slate-600 uppercase tracking-wider mb-1"
+                  >
+                    Sokak / Cadde Filtresi
+                  </label>
+                  <select
+                    id="geo-street-select"
+                    value={geoStreetFilter}
+                    onChange={(e) => setGeoStreetFilter(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-900 focus:border-amber-600 focus:outline-none"
+                  >
+                    <option value="ALL">
+                      Tüm Sokak / Caddeler ({geoReportStats.streetOptions.length})
+                    </option>
+                    {geoReportStats.streetOptions.map((opt) => (
+                      <option key={opt.name} value={opt.name}>
+                        {opt.name} ({opt.count} Başvuru)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="geo-street-search"
+                    className="block text-[10px] font-extrabold text-slate-600 uppercase tracking-wider mb-1"
+                  >
+                    Mahalle veya Sokak Adı Ara
+                  </label>
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="geo-street-search"
+                      type="search"
+                      value={geoStreetSearch}
+                      onChange={(e) => setGeoStreetSearch(e.target.value)}
+                      placeholder="Örn: Cambazlar, Babademirtaş..."
+                      className="w-full pl-8 pr-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-slate-900 focus:border-amber-600 focus:outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="geo-status-select"
+                    className="block text-[10px] font-extrabold text-slate-600 uppercase tracking-wider mb-1"
+                  >
+                    Başvuru Durumu
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <select
+                      id="geo-status-select"
+                      value={geoStatusFilter}
+                      onChange={(e) => setGeoStatusFilter(e.target.value as any)}
+                      className="flex-1 px-3 py-2 rounded-xl border border-slate-300 bg-white text-xs font-bold text-slate-900 focus:border-amber-600 focus:outline-none"
+                    >
+                      <option value="all">Tüm Kömür Başvuruları</option>
+                      <option value="eligible">Sınır Altında (Uygun)</option>
+                      <option value="over">Sınır Üstünde</option>
+                      <option value="unreported">Henüz Raporlanmamış</option>
+                      <option value="reported">Önceden Raporlanmış</option>
+                    </select>
+                    {(geoNeighborhoodFilter !== "ALL" ||
+                      geoStreetFilter !== "ALL" ||
+                      geoStreetSearch.trim() !== "" ||
+                      geoStatusFilter !== "all") && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setGeoNeighborhoodFilter("ALL");
+                          setGeoStreetFilter("ALL");
+                          setGeoStreetSearch("");
+                          setGeoStatusFilter("all");
+                        }}
+                        title="Filtreleri sıfırla"
+                        className="p-2 rounded-xl bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 shrink-0"
+                      >
+                        <RotateCcw className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Özet İstatistik Kartları */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div className="px-3.5 py-2 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[10px] font-extrabold uppercase text-slate-500">
+                      Toplam Başvuru
+                    </div>
+                    <div className="text-lg font-black text-slate-900 tabular-nums">
+                      {geoReportStats.totalApplications}
+                    </div>
+                  </div>
+                  <div className="text-right text-[11px] font-bold text-slate-600 tabular-nums">
+                    <div>{geoReportStats.totalHouseholdMembers} Kişi</div>
+                    <div className="text-[10px] text-slate-400">
+                      Genel: {geoReportStats.totalAllCoal}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="px-3.5 py-2 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[10px] font-extrabold uppercase text-slate-500">
+                      Mahalle / Köy Sayısı
+                    </div>
+                    <div className="text-lg font-black text-amber-800 tabular-nums">
+                      {geoReportStats.neighborhoodCount}
+                    </div>
+                  </div>
+                  <MapPin className="w-5 h-5 text-amber-500 shrink-0" />
+                </div>
+
+                <div className="px-3.5 py-2 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[10px] font-extrabold uppercase text-slate-500">
+                      Sokak / Cadde Sayısı
+                    </div>
+                    <div className="text-lg font-black text-indigo-800 tabular-nums">
+                      {geoReportStats.streetCount}
+                    </div>
+                  </div>
+                  <Filter className="w-5 h-5 text-indigo-500 shrink-0" />
+                </div>
+
+                <div className="px-3.5 py-2 rounded-xl bg-white border border-slate-200 flex items-center justify-between gap-2 tabular-nums">
+                  <div>
+                    <div className="text-[10px] font-extrabold uppercase text-slate-500">
+                      Muhtaçlık Dağılımı
+                    </div>
+                    <div className="text-xs font-extrabold text-emerald-700 mt-0.5">
+                      Uygun: {geoReportStats.eligibleCount}
+                    </div>
+                  </div>
+                  <div className="text-right text-xs font-extrabold text-red-700">
+                    Sınır Üstü: {geoReportStats.overLimitCount}
+                  </div>
+                </div>
+              </div>
+
+              {/* Görünüm Sekmeleri */}
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                <div className="inline-flex items-center gap-1 bg-white p-1 rounded-xl border border-slate-200">
+                  <button
+                    type="button"
+                    onClick={() => setGeoViewMode("grouped")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-colors ${
+                      geoViewMode === "grouped"
+                        ? "bg-slate-900 text-white"
+                        : "text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    Mahalle &amp; Sokak Dağılımı ({geoReportStats.neighborhoodCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGeoViewMode("streets")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-colors ${
+                      geoViewMode === "streets"
+                        ? "bg-slate-900 text-white"
+                        : "text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    Sokak Sıralı Liste ({geoReportStats.streetCount})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setGeoViewMode("records")}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-extrabold transition-colors ${
+                      geoViewMode === "records"
+                        ? "bg-slate-900 text-white"
+                        : "text-slate-600 hover:bg-slate-100"
+                    }`}
+                  >
+                    Başvuru Listesi ({geoReportStats.totalApplications})
+                  </button>
+                </div>
+
+                {geoViewMode === "grouped" && geoReportStats.neighborhoodGroups.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const allOpen = geoReportStats.neighborhoodGroups.every(
+                        (ng) => expandedGeoNeighborhoods[ng.neighborhood] !== false
+                      );
+                      const next: Record<string, boolean> = {};
+                      for (const ng of geoReportStats.neighborhoodGroups) {
+                        next[ng.neighborhood] = !allOpen;
+                      }
+                      setExpandedGeoNeighborhoods(next);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-xs font-bold text-slate-700 inline-flex items-center gap-1"
+                  >
+                    <ChevronDown className="w-3.5 h-3.5" />
+                    <span>Tüm Mahalleleri Aç / Daralt</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* İçerik Alanı */}
+            <div className="flex-1 overflow-y-auto p-5 space-y-3 bg-white">
+              {geoReportLoading ? (
+                <div className="py-16 text-center text-slate-500 text-sm flex items-center justify-center gap-2">
+                  <div className="w-5 h-5 border-2 border-amber-600 border-t-transparent rounded-full animate-spin" />
+                  Kömür dilekçeleri mahalle ve sokak bazında analiz ediliyor...
+                </div>
+              ) : geoReportStats.totalApplications === 0 ? (
+                <div className="py-16 text-center text-slate-400 text-sm">
+                  Seçili mahalle, sokak veya durum filtresine uygun başvuru bulunamadı.
+                </div>
+              ) : geoViewMode === "grouped" ? (
+                <div className="space-y-3">
+                  {geoReportStats.neighborhoodGroups.map((ng, nIdx) => {
+                    const isOpen = expandedGeoNeighborhoods[ng.neighborhood] !== false;
+                    return (
+                      <div
+                        key={ng.neighborhood}
+                        className="rounded-xl border border-slate-200 overflow-hidden shadow-2xs"
+                      >
+                        <button
+                          type="button"
+                          aria-expanded={isOpen}
+                          onClick={() =>
+                            setExpandedGeoNeighborhoods((prev) => ({
+                              ...prev,
+                              [ng.neighborhood]: !(prev[ng.neighborhood] !== false),
+                            }))
+                          }
+                          className="w-full px-4 py-2.5 bg-slate-800 hover:bg-slate-900 text-white flex flex-wrap items-center justify-between gap-2 text-left transition-colors"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <span className="px-2 py-0.5 rounded bg-amber-500 text-slate-950 text-[11px] font-black tabular-nums">
+                              #{nIdx + 1}
+                            </span>
+                            <span className="font-extrabold text-xs sm:text-sm truncate">
+                              {ng.neighborhood}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-white/15 text-[11px] font-bold text-slate-100 tabular-nums">
+                              {ng.streets.length} Sokak/Cadde
+                            </span>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 text-xs tabular-nums">
+                            <span className="px-2 py-0.5 rounded bg-white text-slate-900 font-black">
+                              {ng.totalCount} Başvuru (%{ng.sharePct.toFixed(1)})
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-emerald-600 text-white font-bold">
+                              Uygun: {ng.eligibleCount}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-red-600 text-white font-bold">
+                              Üstü: {ng.overLimitCount}
+                            </span>
+                            <span className="px-2 py-0.5 rounded bg-slate-700 text-slate-200 font-bold">
+                              {ng.totalMembers} Kişi
+                            </span>
+                            {isOpen ? (
+                              <ChevronUp className="w-4 h-4 text-slate-300" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4 text-slate-300" />
+                            )}
+                          </div>
+                        </button>
+
+                        {isOpen && (
+                          <div className="overflow-x-auto">
+                            <table className="w-full text-left border-collapse text-xs">
+                              <thead>
+                                <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 text-[10.5px] font-extrabold uppercase tracking-wider">
+                                  <th className="py-2 px-3 w-12 text-center">No</th>
+                                  <th className="py-2 px-3">Sokak / Cadde / Küme Evler</th>
+                                  <th className="py-2 px-3 text-center">Sokak Başvuru</th>
+                                  <th className="py-2 px-3 text-center">Uygun</th>
+                                  <th className="py-2 px-3 text-center">Sınır Üstü</th>
+                                  <th className="py-2 px-3 text-center">Toplam Nüfus</th>
+                                  <th className="py-2 px-3 w-48">Mahalle İçi Pay</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-slate-100">
+                                {ng.streets.map((sg, sIdx) => (
+                                  <tr
+                                    key={`${ng.neighborhood}-${sg.street}`}
+                                    className="hover:bg-amber-50/50 transition-colors"
+                                  >
+                                    <td className="py-2 px-3 text-center font-mono font-bold text-slate-400 tabular-nums">
+                                      {sIdx + 1}
+                                    </td>
+                                    <td className="py-2 px-3 font-bold text-slate-900">
+                                      {sg.street}
+                                    </td>
+                                    <td className="py-2 px-3 text-center">
+                                      <span className="inline-flex px-2 py-0.5 rounded-md bg-slate-900 text-white font-black tabular-nums">
+                                        {sg.totalCount}
+                                      </span>
+                                    </td>
+                                    <td className="py-2 px-3 text-center font-extrabold text-emerald-700 tabular-nums">
+                                      {sg.eligibleCount}
+                                    </td>
+                                    <td className="py-2 px-3 text-center font-extrabold text-red-700 tabular-nums">
+                                      {sg.overLimitCount}
+                                    </td>
+                                    <td className="py-2 px-3 text-center font-semibold text-slate-700 tabular-nums">
+                                      {sg.totalMembers} Kişi
+                                    </td>
+                                    <td className="py-2 px-3">
+                                      <div className="flex items-center gap-2">
+                                        <div className="flex-1 h-2 rounded-full bg-slate-200 overflow-hidden">
+                                          <div
+                                            className="h-full bg-amber-600 rounded-full"
+                                            style={{
+                                              width: `${Math.min(100, sg.neighborhoodSharePct)}%`,
+                                            }}
+                                          />
+                                        </div>
+                                        <span className="font-mono font-extrabold text-slate-700 w-12 text-right tabular-nums">
+                                          %{sg.neighborhoodSharePct.toFixed(1)}
+                                        </span>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : geoViewMode === "streets" ? (
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-800 text-white text-[11px] font-extrabold uppercase tracking-wider">
+                        <th className="py-2.5 px-3 w-12 text-center">No</th>
+                        <th className="py-2.5 px-3">Mahalle / Köy</th>
+                        <th className="py-2.5 px-3">Sokak / Cadde</th>
+                        <th className="py-2.5 px-3 text-center">Başvuru</th>
+                        <th className="py-2.5 px-3 text-center">Uygun</th>
+                        <th className="py-2.5 px-3 text-center">Sınır Üstü</th>
+                        <th className="py-2.5 px-3 text-center">Nüfus</th>
+                        <th className="py-2.5 px-3 text-center">Mahalle Payı</th>
+                        <th className="py-2.5 px-3 text-center">Genel Pay</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200/70">
+                      {geoReportStats.flatStreetRows.map((row, idx) => (
+                        <tr
+                          key={`${row.neighborhood}-${row.street}`}
+                          className={idx % 2 === 1 ? "bg-slate-50" : "bg-white"}
+                        >
+                          <td className="py-2 px-3 text-center font-mono font-bold text-slate-500 tabular-nums">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2 px-3 font-bold text-slate-900">{row.neighborhood}</td>
+                          <td className="py-2 px-3 font-semibold text-slate-800">{row.street}</td>
+                          <td className="py-2 px-3 text-center font-black text-slate-900 tabular-nums">
+                            {row.totalCount}
+                          </td>
+                          <td className="py-2 px-3 text-center font-extrabold text-emerald-700 tabular-nums">
+                            {row.eligibleCount}
+                          </td>
+                          <td className="py-2 px-3 text-center font-extrabold text-red-700 tabular-nums">
+                            {row.overLimitCount}
+                          </td>
+                          <td className="py-2 px-3 text-center font-semibold text-slate-700 tabular-nums">
+                            {row.totalMembers} Kişi
+                          </td>
+                          <td className="py-2 px-3 text-center font-mono font-bold text-amber-800 tabular-nums">
+                            %{row.neighborhoodSharePct.toFixed(1)}
+                          </td>
+                          <td className="py-2 px-3 text-center font-mono font-bold text-slate-600 tabular-nums">
+                            %{row.totalSharePct.toFixed(1)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-slate-200">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr className="bg-slate-800 text-white text-[11px] font-extrabold uppercase tracking-wider">
+                        <th className="py-2.5 px-3 w-12 text-center">No</th>
+                        <th className="py-2.5 px-3">Adı Soyadı / T.C.</th>
+                        <th className="py-2.5 px-3">Mahalle / Köy</th>
+                        <th className="py-2.5 px-3">Sokak / Cadde</th>
+                        <th className="py-2.5 px-3">Açık Adres</th>
+                        <th className="py-2.5 px-3 text-center">Kişi</th>
+                        <th className="py-2.5 px-3 text-right">Kişi Başı Gelir</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-200/70">
+                      {geoReportStats.filteredItems.map((item, idx) => (
+                        <tr
+                          key={item.rec._id}
+                          className={idx % 2 === 1 ? "bg-slate-50" : "bg-white"}
+                        >
+                          <td className="py-2 px-3 text-center font-mono font-bold text-slate-500 tabular-nums">
+                            {idx + 1}
+                          </td>
+                          <td className="py-2 px-3">
+                            <div className="font-bold text-slate-900 uppercase">
+                              {item.rec.citizenName}
+                            </div>
+                            <div className="font-mono text-[11px] text-slate-500 tabular-nums">
+                              {item.rec.tcNo}
+                            </div>
+                          </td>
+                          <td className="py-2 px-3 font-bold text-slate-800">{item.neighborhood}</td>
+                          <td className="py-2 px-3 font-semibold text-slate-700">{item.street}</td>
+                          <td className="py-2 px-3 text-slate-600">
+                            {item.rec.coalData?.address || "-"}
+                          </td>
+                          <td className="py-2 px-3 text-center font-bold tabular-nums">
+                            {item.householdSize}
+                          </td>
+                          <td
+                            className={`py-2 px-3 text-right font-black tabular-nums ${
+                              item.isEligible ? "text-emerald-700" : "text-red-700"
+                            }`}
+                          >
+                            {formatCurrencyTR(item.perCapitaIncome)} ₺
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+      </dialog>
 
       {/* Silme, Raporlama ve İncelemeye Aktarım Onay Modalı */}
       <ModernConfirmDialog

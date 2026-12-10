@@ -748,3 +748,65 @@ export function isHeaderRow(row: Record<string, any>): boolean {
   return matches >= 2;
 }
 
+/**
+ * Mahalle veya köy adını istatistiksel gruplama için standartlaştırır.
+ * Örn: "BABADEMİRTAŞ MAHALLESİ" / "BABADEMİRTAŞ MAH" -> "BABADEMİRTAŞ MAH."
+ */
+export function normalizeNeighborhoodLabel(raw?: string | null): string {
+  const upper = String(raw || "")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLocaleUpperCase("tr-TR");
+  if (!upper) return "MAHALLE BELİRTİLMEMİŞ";
+
+  const withMah = upper.replace(/\bMAHALLES[İI]\.?$|\bMAHALLE\.?$|\bMAH\.?$/i, "MAH.");
+  if (withMah !== upper) return withMah.replace(/\s+/g, " ").trim();
+
+  const withKoy = upper.replace(/\bKÖYÜ\.?$|\bKÖY\.?$/i, "KÖYÜ");
+  return withKoy.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Açık adres metninden kapı/daire/apartman numarası öncesindeki
+ * Sokak, Cadde, Bulvar, Küme Evleri veya Meydan adını standartlaştırarak ayıklar.
+ * Örn: "CAMBAZLAR SOKAK NO: 19 DAİRE: 2" -> "CAMBAZLAR SK."
+ */
+export function extractStreetNameFromAddress(rawAddress?: string | null): string {
+  const upper = String(rawAddress || "")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLocaleUpperCase("tr-TR");
+  if (!upper) return "SOKAK / CADDE BELİRTİLMEMİŞ";
+
+  const streetSuffixMatch = upper.match(
+    /^(.*?)\b(SOKAĞI|SOKAK|SOK\.?|SK\.?|CADDES[İI]|CADDE|CAD\.?|CD\.?|BULVARI|BULVAR|BLV\.?|MEYDANI|MEYDAN|KÜME\s*EVLER[İI]?|KÜME\s*EV\.?|YOLU|YOL)\b/i
+  );
+
+  if (streetSuffixMatch) {
+    const prefix = streetSuffixMatch[1].replace(/[.,/\-]+$/, "").trim();
+    const rawType = streetSuffixMatch[2].toLocaleUpperCase("tr-TR");
+    let stdType = rawType;
+    if (/^(?:SOKAĞI|SOKAK|SOK\.?|SK\.?)$/i.test(rawType)) stdType = "SK.";
+    else if (/^(?:CADDES[İI]|CADDE|CAD\.?|CD\.?)$/i.test(rawType)) stdType = "CAD.";
+    else if (/^(?:BULVARI|BULVAR|BLV\.?)$/i.test(rawType)) stdType = "BLV.";
+    else if (/^(?:KÜME\s*EVLER[İI]?|KÜME\s*EV\.?)$/i.test(rawType)) stdType = "KÜME EVLERİ";
+    else if (/^(?:MEYDANI|MEYDAN)$/i.test(rawType)) stdType = "MEYDANI";
+    else if (/^(?:YOLU|YOL)$/i.test(rawType)) stdType = "YOLU";
+
+    const combined = [prefix, stdType].filter(Boolean).join(" ").trim();
+    if (combined) return combined;
+  }
+
+  // Sokak/Cadde eki yoksa kapı no, daire, blok, il/ilçe eklerini temizle
+  const cleaned = upper
+    .replace(/\b(?:NO|KAPI\s*NO|DIŞ\s*KAPI|[İI]Ç\s*KAPI|APT\.?|APARTMAN[I]?|BLOK|KAT|DA[İI]RE|D)\b\s*[:.]?\s*.*$/i, "")
+    .replace(/\bED[İI]RNE\s*(?:MERKEZ|\/\s*ED[İI]RNE)?\b.*$/i, "")
+    .replace(/[.,/\-\s]+$/, "")
+    .trim();
+
+  return cleaned || "SOKAK / CADDE BELİRTİLMEMİŞ";
+}
+
+
