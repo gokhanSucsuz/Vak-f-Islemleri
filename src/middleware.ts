@@ -59,18 +59,30 @@ export default async function middleware(req: NextRequest, event: any) {
     const isGateValid = gateCookie ? await verifyGateCookie(gateCookie, ssoSecret) : false;
 
     if (!isGateValid) {
+      const rawPanel = (
+        process.env.PANEL_URL ||
+        process.env.PANEL_INTERNAL_URL ||
+        "https://www.vakifyonetim.space"
+      )
+        .trim()
+        .replace(/\/+$/, "");
+      const panelUrl =
+        rawPanel === "https://vakifyonetim.space"
+          ? "https://www.vakifyonetim.space"
+          : rawPanel;
+
       if (pathname.startsWith("/api/")) {
         const apiRes = NextResponse.json(
           {
             error: "Merkezi Panel oturumunuz sonlandırıldı veya doğrudan erişim engellendi.",
             code: "PANEL_SESSION_ENDED",
-            redirectTo: "/yetkisiz-erisim",
+            redirectTo: panelUrl,
           },
           { status: 403 }
         );
         return clearAllAuthCookies(apiRes);
       }
-      const redirectRes = NextResponse.redirect(`${baseOrigin}/yetkisiz-erisim`);
+      const redirectRes = NextResponse.redirect(panelUrl);
       return clearAllAuthCookies(redirectRes);
     }
   }

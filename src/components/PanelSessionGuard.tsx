@@ -3,6 +3,20 @@
 import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 
+const DEFAULT_PANEL_URL = "https://www.vakifyonetim.space";
+
+function redirectToVakifPanel(panelUrl = DEFAULT_PANEL_URL) {
+  try {
+    if (window.self !== window.top && window.top) {
+      window.top.location.replace(panelUrl);
+      return;
+    }
+  } catch {
+    // fallback to window.location.replace
+  }
+  window.location.replace(panelUrl);
+}
+
 export default function PanelSessionGuard() {
   const pathname = usePathname();
 
@@ -13,6 +27,7 @@ export default function PanelSessionGuard() {
       } catch {
         // ignore
       }
+      redirectToVakifPanel(DEFAULT_PANEL_URL);
       return;
     }
 
@@ -27,7 +42,7 @@ export default function PanelSessionGuard() {
       } catch {
         // ignore
       }
-      window.location.replace("/yetkisiz-erisim");
+      redirectToVakifPanel(DEFAULT_PANEL_URL);
     };
 
     const verifyStatus = async () => {
