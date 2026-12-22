@@ -287,6 +287,16 @@ export function applyFieldEncryption(schema: Schema, opts: FieldEncryptionOption
     decryptTarget(doc, opts);
   });
 
+  schema.post("save", function (doc: any) {
+    decryptTarget(doc, opts);
+  });
+
+  schema.post("insertMany", function (docs: any) {
+    if (Array.isArray(docs)) {
+      for (const doc of docs) decryptTarget(doc, opts);
+    }
+  });
+
   schema.post("find", function (docs: any[]) {
     if (Array.isArray(docs)) {
       for (const doc of docs) decryptTarget(doc, opts);

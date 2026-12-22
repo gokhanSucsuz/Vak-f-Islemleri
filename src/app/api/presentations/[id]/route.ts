@@ -14,6 +14,7 @@ import {
   sanitizeSlideHtmlServer,
 } from "@/lib/presentationUtils";
 import { parseShieldedRequestJson, respondShieldedJson } from "@/lib/payloadShield";
+import { decryptText } from "@/lib/encryption";
 
 export async function GET(
   req: NextRequest,
@@ -51,7 +52,7 @@ export async function GET(
       presentation: {
         _id: record._id,
         meetingId: (record.meetingId as any)?._id || record.meetingId,
-        meetingTitle: (record.meetingId as any)?.title || "",
+        meetingTitle: decryptText((record.meetingId as any)?.title || ""),
         meetingStatus: (record.meetingId as any)?.status || "open",
         meetingDate: (record.meetingId as any)?.meetingDate || null,
         meetingBackgroundPreset: (record.meetingId as any)?.backgroundPreset || "template",

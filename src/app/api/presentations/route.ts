@@ -16,6 +16,7 @@ import {
 } from "@/lib/presentationUtils";
 import { parseShieldedRequestJson, respondShieldedJson } from "@/lib/payloadShield";
 import { formatStaffDisplayName } from "@/lib/staffIdentity";
+import { decryptText } from "@/lib/encryption";
 
 function sanitizeIncomingSlides(rawSlides: ISlideData[]): ISlideData[] {
   const sanitized: ISlideData[] = rawSlides.slice(0, 60).map((s): ISlideData => {
@@ -128,7 +129,7 @@ export async function GET(req: NextRequest) {
         .lean();
 
       const matchedAll = lightAll.filter((r: any) => {
-        const mTitle = (r.meetingId as any)?.title || "";
+        const mTitle = decryptText((r.meetingId as any)?.title || "");
         const cName = formatStaffDisplayName((r.createdBy as any)?.name, undefined, undefined, "");
         return (
           turkishIncludes(r.summaryTitle || "", search) ||
@@ -162,7 +163,7 @@ export async function GET(req: NextRequest) {
         return {
           _id: r._id,
           meetingId: (r.meetingId as any)?._id || r.meetingId,
-          meetingTitle: (r.meetingId as any)?.title || "Toplantı",
+          meetingTitle: decryptText((r.meetingId as any)?.title || "") || "Toplantı",
           meetingStatus: (r.meetingId as any)?.status || "closed",
           meetingDate: (r.meetingId as any)?.meetingDate || null,
           meetingBackgroundPreset:
@@ -320,7 +321,7 @@ export async function GET(req: NextRequest) {
       return {
         _id: r._id,
         meetingId: (r.meetingId as any)?._id || r.meetingId,
-        meetingTitle: (r.meetingId as any)?.title || "",
+        meetingTitle: decryptText((r.meetingId as any)?.title || ""),
         meetingStatus: (r.meetingId as any)?.status || "open",
         meetingDate: (r.meetingId as any)?.meetingDate || null,
         meetingBackgroundPreset:
@@ -534,17 +535,18 @@ export async function POST(req: NextRequest) {
         createdBy: userId,
       });
 
-      const fromTitle = (sourceRecord.meetingId as any)?.title || "Eski Toplantı";
+      const fromTitle = decryptText((sourceRecord.meetingId as any)?.title || "") || "Eski Toplantı";
+      const targetMeetingTitlePlain = decryptText(targetMeeting.title || "");
       void Log.create({
         userId,
         action: "SUNU_YENI_TOPLANTIYA_KOPYALANDI",
-        details: `"${fromTitle}" dosyasından "${targetMeeting.title}" açık toplantısına ${finalCopiedSlides.length} sayfa kopyalandı: ${summaryTitle}`,
+        details: `"${fromTitle}" dosyasından "${targetMeetingTitlePlain}" açık toplantısına ${finalCopiedSlides.length} sayfa kopyalandı: ${summaryTitle}`,
       }).catch(() => {});
 
       const presentationCard = {
         _id: createdCopy._id,
         meetingId: String(targetMeeting._id),
-        meetingTitle: targetMeeting.title || "",
+        meetingTitle: targetMeetingTitlePlain,
         meetingStatus: targetMeeting.status || "open",
         summaryTitle,
         slideCount: finalCopiedSlides.length,
@@ -572,7 +574,7 @@ export async function POST(req: NextRequest) {
           success: true,
           presentationCard,
           targetMeetingId: String(targetMeeting._id),
-          targetMeetingTitle: targetMeeting.title || "",
+          targetMeetingTitle: targetMeetingTitlePlain,
         },
         201
       );
@@ -665,7 +667,7 @@ export async function POST(req: NextRequest) {
     const presentationCard = {
       _id: created._id,
       meetingId: String(meeting._id),
-      meetingTitle: meeting.title || "",
+      meetingTitle: decryptText(meeting.title || ""),
       meetingStatus: meeting.status || "open",
       summaryTitle,
       slideCount: finalSlides.length,

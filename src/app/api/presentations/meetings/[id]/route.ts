@@ -15,6 +15,7 @@ import {
 } from "@/lib/presentationUtils";
 import { respondShieldedJson } from "@/lib/payloadShield";
 import { formatStaffDisplayName } from "@/lib/staffIdentity";
+import { decryptText } from "@/lib/encryption";
 
 export async function GET(
   req: NextRequest,
@@ -95,6 +96,7 @@ export async function GET(
         return new NextResponse(null, { status: 204 });
       }
 
+      const plainMeetingTitle = decryptText(meetingDoc.title);
       if (!meetingDoc.downloadedAt) {
         const now = new Date();
         meetingDoc.downloadedAt = now;
@@ -103,7 +105,7 @@ export async function GET(
         void meetingDoc.save().catch(() => {});
       }
 
-      const safeTitle = (meetingDoc.title || "Toplanti_Sunumu").replace(/[\\/:*?"<>|]/g, "_");
+      const safeTitle = (plainMeetingTitle || "Toplanti_Sunumu").replace(/[\\/:*?"<>|]/g, "_");
       return new NextResponse(new Uint8Array(rawPptx), {
         status: 200,
         headers: {
@@ -256,7 +258,7 @@ export async function GET(
     return respondShieldedJson(req, userId, {
       meeting: {
         _id: meeting._id,
-        title: meeting.title,
+        title: decryptText(meeting.title),
         meetingDate: meeting.meetingDate,
         status: meeting.status,
         isLocked: Boolean(meeting.isLocked),
@@ -336,7 +338,7 @@ export async function PATCH(
         await Log.create({
           userId,
           action: "TOPLANTI_SLAYDI_INDIRILDI",
-          details: `Birleştirilmiş toplantı sunusu indirildi (12 saat foto silme zamanlayıcısı başladı): ${meeting.title}`,
+          details: `Birleştirilmiş toplantı sunusu indirildi (12 saat foto silme zamanlayıcısı başladı): ${decryptText(meeting.title)}`,
         });
       }
       return NextResponse.json({
@@ -380,7 +382,7 @@ export async function PATCH(
       if (anotherOpen) {
         return NextResponse.json(
           {
-            error: `Şu anda açık olan başka bir toplantı (${anotherOpen.title}) bulunduğu için bu toplantı tekrar açılamaz. Önce açık toplantıyı kapatın.`,
+            error: `Şu anda açık olan başka bir toplantı (${decryptText(anotherOpen.title)}) bulunduğu için bu toplantı tekrar açılamaz. Önce açık toplantıyı kapatın.`,
           },
           { status: 400 }
         );
@@ -399,7 +401,7 @@ export async function PATCH(
       await Log.create({
         userId,
         action: "TOPLANTI_TEKRAR_ACILDI",
-        details: `Kapatılan toplantı 12 saat içinde tekrar açıldı: ${meeting.title}`,
+        details: `Kapatılan toplantı 12 saat içinde tekrar açıldı: ${decryptText(meeting.title)}`,
       });
 
       return NextResponse.json({
@@ -434,7 +436,7 @@ export async function PATCH(
       void Log.create({
         userId,
         action: "TOPLANTI_GECIS_EFEKTI_GUNCELLENDI",
-        details: `Toplantı (${meeting.title}) tam ekran slayt geçiş efekti güncellendi: ${meeting.transitionPreset}`,
+        details: `Toplantı (${decryptText(meeting.title)}) tam ekran slayt geçiş efekti güncellendi: ${meeting.transitionPreset}`,
       }).catch(() => {});
       return NextResponse.json({
         success: true,
@@ -456,7 +458,8 @@ export async function PATCH(
           { status: 403 }
         );
       }
-      const nextTitle = String(body.title || "")
+      const rawTitle = decryptText(String(body.title || ""));
+      const nextTitle = String(rawTitle || "")
         .replace(/\s+/g, " ")
         .trim()
         .slice(0, 180);
@@ -466,7 +469,7 @@ export async function PATCH(
           { status: 400 }
         );
       }
-      const oldTitle = meeting.title;
+      const oldTitle = decryptText(meeting.title);
       meeting.title = nextTitle;
       await meeting.save();
 
@@ -480,7 +483,7 @@ export async function PATCH(
         success: true,
         meeting: {
           _id: meeting._id,
-          title: meeting.title,
+          title: nextTitle,
           status: meeting.status,
           isLocked: Boolean(meeting.isLocked),
         },
@@ -511,7 +514,7 @@ export async function PATCH(
       await Log.create({
         userId,
         action: "TOPLANTI_YETKILI_ATANDI",
-        details: `Toplantı (${meeting.title}) için yetkili personel güncellendi.`,
+        details: `Toplantı (${decryptText(meeting.title)}) için yetkili personel güncellendi.`,
       });
       const populated = await PresentationMeeting.findById(id).populate(
         "authorizedUserId",
@@ -541,7 +544,7 @@ export async function PATCH(
       await Log.create({
         userId,
         action: "TOPLANTI_ARKAPLAN_GUNCELLENDI",
-        details: `Toplantı (${meeting.title}) arka plan teması güncellendi: ${meeting.backgroundPreset}`,
+        details: `Toplantı (${decryptText(meeting.title)}) arka plan teması güncellendi: ${meeting.backgroundPreset}`,
       });
       return NextResponse.json({
         success: true,
@@ -570,7 +573,7 @@ export async function PATCH(
       await Log.create({
         userId,
         action: "TOPLANTI_CERCEVE_GUNCELLENDI",
-        details: `Aktif toplantı (${meeting.title}) içindeki tüm sunular için fotoğraf çerçevesi güncellendi: ${meeting.photoFramePreset}`,
+        details: `Aktif toplantı (${decryptText(meeting.title)}) içindeki tüm sunular için fotoğraf çerçevesi güncellendi: ${meeting.photoFramePreset}`,
       });
       return NextResponse.json({
         success: true,
@@ -598,14 +601,14 @@ export async function PATCH(
       await Log.create({
         userId,
         action: "TOPLANTI_KILITLENDI",
-        details: `Toplantı slaytları sıralama/kapatma için kilitlendi: ${meeting.title}`,
+        details: `Toplantı slaytları sıralama/kapatma için kilitlendi: ${decryptText(meeting.title)}`,
       });
     } else if (action === "unlock") {
       meeting.isLocked = false;
       await Log.create({
         userId,
         action: "TOPLANTI_KILIDI_ACILDI",
-        details: `Toplantı slayt kilidi açıldı: ${meeting.title}`,
+        details: `Toplantı slayt kilidi açıldı: ${decryptText(meeting.title)}`,
       });
     } else if (action === "close") {
       meeting.status = "closed";
@@ -615,7 +618,7 @@ export async function PATCH(
       await Log.create({
         userId,
         action: "TOPLANTI_KAPATILDI",
-        details: `Toplantı kapatıldı ve salt okunur hale getirildi: ${meeting.title}`,
+        details: `Toplantı kapatıldı ve salt okunur hale getirildi: ${decryptText(meeting.title)}`,
       });
     }
 
@@ -798,7 +801,7 @@ export async function DELETE(
       );
     }
 
-    const deletedTitle = meeting.title;
+    const deletedTitle = decryptText(meeting.title);
     const delPresentations = await Presentation.deleteMany({
       meetingId: meeting._id,
     });

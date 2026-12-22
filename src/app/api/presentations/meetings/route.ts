@@ -5,6 +5,7 @@ import dbConnect from "@/lib/db";
 import PresentationMeeting from "@/models/PresentationMeeting";
 import Presentation from "@/models/Presentation";
 import Log from "@/models/Log";
+import { decryptText } from "@/lib/encryption";
 import { purgeExpiredMeetingPhotos } from "@/lib/presentationUtils";
 
 export async function GET() {
@@ -48,7 +49,7 @@ export async function GET() {
       const counts = countMap.get(String(m._id)) || { recordCount: 0, totalSlides: 0 };
       return {
         _id: m._id,
-        title: m.title,
+        title: decryptText(m.title),
         meetingDate: m.meetingDate,
         status: m.status,
         isLocked: Boolean(m.isLocked),
@@ -135,7 +136,16 @@ export async function POST(req: NextRequest) {
       details: `Sunu toplantısı açıldı: ${title}`,
     }).catch(() => {});
 
-    return NextResponse.json({ success: true, meeting }, { status: 201 });
+    return NextResponse.json(
+      {
+        success: true,
+        meeting: {
+          ...meeting.toObject(),
+          title,
+        },
+      },
+      { status: 201 }
+    );
   } catch (error: any) {
     console.error("POST /api/presentations/meetings error:", error);
     return NextResponse.json(
