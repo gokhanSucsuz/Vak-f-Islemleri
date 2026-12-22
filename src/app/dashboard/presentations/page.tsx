@@ -1751,11 +1751,18 @@ export default function PresentationsPage() {
   const [savingCoverTitleId, setSavingCoverTitleId] = useState<string | null>(null);
   const [editorMaxSafePt, setEditorMaxSafePt] = useState<number>(22);
 
-  // Yeni Toplantı Modalı
+  // Yeni Toplantı Modalı & Klasör Adı Düzenleme / Silme State
   const [isNewMeetingOpen, setIsNewMeetingOpen] = useState(false);
   const [newMeetingTitle, setNewMeetingTitle] = useState("");
   const [newMeetingAuthorizedId, setNewMeetingAuthorizedId] = useState("");
   const [creatingMeeting, setCreatingMeeting] = useState(false);
+  const [renameMeetingModal, setRenameMeetingModal] = useState<{
+    meeting: MeetingItem;
+    title: string;
+  } | null>(null);
+  const [renamingMeeting, setRenamingMeeting] = useState(false);
+  const [deleteMeetingTarget, setDeleteMeetingTarget] = useState<MeetingItem | null>(null);
+  const [deletingMeeting, setDeletingMeeting] = useState(false);
 
   // Editör State
   const [editorMode, setEditorMode] = useState(false);
@@ -2583,6 +2590,113 @@ export default function PresentationsPage() {
       toast.error(err.message);
     } finally {
       setCreatingMeeting(false);
+    }
+  };
+
+  const canManageMeetingFolder = useCallback(
+    (m?: MeetingItem | null) => {
+      if (!m) return false;
+      return (
+        isManager ||
+        (Boolean(m.authorizedUserId?._id) &&
+          String(m.authorizedUserId?._id) === String(userId))
+      );
+    },
+    [isManager, userId]
+  );
+
+  // Sunu Klasörü (Toplantı) Adını Düzenle
+  const handleRenameMeeting = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renameMeetingModal) return;
+    const nextTitle = renameMeetingModal.title.replace(/\s+/g, " ").trim();
+    if (!nextTitle) {
+      toast.error("Sunu klasörü adı boş bırakılamaz.");
+      return;
+    }
+    const targetId = renameMeetingModal.meeting._id;
+    setRenamingMeeting(true);
+    try {
+      const res = await fetch(`/api/presentations/meetings/${targetId}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "rename", title: nextTitle }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Sunu klasörü adı güncellenemedi");
+
+      const updatedTitle = data.meeting?.title || nextTitle;
+      setMeetings((prev) =>
+        prev.map((m) => (m._id === targetId ? { ...m, title: updatedTitle } : m))
+      );
+      setPresentations((prev) =>
+        prev.map((p) =>
+          String(p.meetingId) === String(targetId) ? { ...p, meetingTitle: updatedTitle } : p
+        )
+      );
+      setGlobalResults((prev) =>
+        prev.map((p) =>
+          String(p.meetingId) === String(targetId) ? { ...p, meetingTitle: updatedTitle } : p
+        )
+      );
+      setPreviewRecord((prev) =>
+        prev && String(prev.item.meetingId) === String(targetId)
+          ? {
+              ...prev,
+              meetingTitle: updatedTitle,
+              item: { ...prev.item, meetingTitle: updatedTitle },
+            }
+          : prev
+      );
+      setBulkPreviewModal((prev) =>
+        prev && String(prev.meeting._id) === String(targetId)
+          ? { ...prev, meeting: { ...prev.meeting, title: updatedTitle } }
+          : prev
+      );
+      setRenameMeetingModal(null);
+      toast.success("Sunu klasörü adı güncellendi.");
+    } catch (err: any) {
+      toast.error(err.message || "Sunu klasörü adı güncellenemedi");
+    } finally {
+      setRenamingMeeting(false);
+    }
+  };
+
+  // Sunu Klasörünü Sil (Kapatılmış / Sonlandırılmış Klasörler Silinemez)
+  const handleDeleteMeeting = async () => {
+    if (!deleteMeetingTarget) return;
+    if (deleteMeetingTarget.status === "closed") {
+      toast.error("Kapatılmış veya sonlandırılmış sunu klasörleri silinemez.");
+      setDeleteMeetingTarget(null);
+      return;
+    }
+    const target = deleteMeetingTarget;
+    setDeletingMeeting(true);
+    try {
+      const res = await fetch(`/api/presentations/meetings/${target._id}`, {
+        method: "DELETE",
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Sunu klasörü silinemedi");
+
+      const remainingMeetings = meetings.filter((m) => m._id !== target._id);
+      setMeetings(remainingMeetings);
+      setGlobalResults((prev) =>
+        prev.filter((p) => String(p.meetingId) !== String(target._id))
+      );
+
+      if (String(selectedMeetingId) === String(target._id)) {
+        setInsideFolder(false);
+        setPresentations([]);
+        setSelectedMeetingId(remainingMeetings[0]?._id || "");
+      }
+
+      setDeleteMeetingTarget(null);
+      toast.success(`"${target.title}" sunu klasörü silindi.`);
+    } catch (err: any) {
+      toast.error(err.message || "Sunu klasörü silinemedi");
+    } finally {
+      setDeletingMeeting(false);
     }
   };
 
@@ -6251,31 +6365,84 @@ export default function PresentationsPage() {
                             </span>
                           </div>
                         </div>
-                        <span
-                          className={`shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                            m.status === "open"
-                              ? m.isLocked
-                                ? "bg-amber-100 text-amber-800 border border-amber-200"
-                                : "bg-emerald-100 text-emerald-700 border border-emerald-200"
-                              : "bg-slate-100 text-slate-600 border border-slate-200"
-                          }`}
+                        <div
+                          className="shrink-0 flex items-center gap-1"
+                          onClick={(e) => e.stopPropagation()}
                         >
-                          {m.status === "open" ? (
-                            m.isLocked ? (
-                              <>
-                                <Lock className="w-2.5 h-2.5" /> Kilitli
-                              </>
-                            ) : (
-                              <>
-                                <Unlock className="w-2.5 h-2.5" /> Aktif
-                              </>
-                            )
-                          ) : (
+                          {canManageMeetingFolder(m) && (
                             <>
-                              <Lock className="w-2.5 h-2.5" /> Kapatıldı
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setRenameMeetingModal({
+                                    meeting: m,
+                                    title: m.title,
+                                  })
+                                }
+                                title="Sunu klasörü adını düzenle"
+                                aria-label={`${m.title} klasör adını düzenle`}
+                                className="h-6.5 w-6.5 rounded-md bg-slate-100 hover:bg-blue-600 text-slate-600 hover:text-white border border-slate-200 hover:border-blue-600 inline-flex items-center justify-center transition-colors"
+                              >
+                                <Edit3 className="w-3 h-3" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={m.status === "closed"}
+                                onClick={() => {
+                                  if (m.status === "closed") {
+                                    toast.error(
+                                      "Kapatılmış veya sonlandırılmış sunu klasörleri silinemez."
+                                    );
+                                    return;
+                                  }
+                                  setDeleteMeetingTarget(m);
+                                }}
+                                title={
+                                  m.status === "closed"
+                                    ? "Kapatılmış veya sonlandırılmış sunu klasörleri silinemez"
+                                    : "Sunu klasörünü sil"
+                                }
+                                aria-label={
+                                  m.status === "closed"
+                                    ? `${m.title} kapatıldığı için silinemez`
+                                    : `${m.title} klasörünü sil`
+                                }
+                                className={`h-6.5 w-6.5 rounded-md border inline-flex items-center justify-center transition-colors ${
+                                  m.status === "closed"
+                                    ? "bg-slate-50 text-slate-300 border-slate-200/70 cursor-not-allowed"
+                                    : "bg-rose-50 hover:bg-rose-600 text-rose-600 hover:text-white border-rose-200 hover:border-rose-600"
+                                }`}
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
                             </>
                           )}
-                        </span>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                              m.status === "open"
+                                ? m.isLocked
+                                  ? "bg-amber-100 text-amber-800 border border-amber-200"
+                                  : "bg-emerald-100 text-emerald-700 border border-emerald-200"
+                                : "bg-slate-100 text-slate-600 border border-slate-200"
+                            }`}
+                          >
+                            {m.status === "open" ? (
+                              m.isLocked ? (
+                                <>
+                                  <Lock className="w-2.5 h-2.5" /> Kilitli
+                                </>
+                              ) : (
+                                <>
+                                  <Unlock className="w-2.5 h-2.5" /> Aktif
+                                </>
+                              )
+                            ) : (
+                              <>
+                                <Lock className="w-2.5 h-2.5" /> Kapatıldı
+                              </>
+                            )}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -6301,6 +6468,51 @@ export default function PresentationsPage() {
               <h2 className="text-sm sm:text-base font-extrabold text-slate-900 tracking-tight truncate">
                 {selectedMeeting.title}
               </h2>
+
+              {canManageSelectedMeeting && (
+                <div className="inline-flex items-center gap-1 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRenameMeetingModal({
+                        meeting: selectedMeeting,
+                        title: selectedMeeting.title,
+                      })
+                    }
+                    title="Sunu klasörü adını düzenle"
+                    className="h-7 px-2 rounded-lg bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200/90 hover:border-blue-300 text-[11px] font-bold inline-flex items-center gap-1 transition-colors"
+                  >
+                    <Edit3 className="w-3 h-3" />
+                    <span className="hidden sm:inline">Adı Düzenle</span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={selectedMeeting.status === "closed"}
+                    onClick={() => {
+                      if (selectedMeeting.status === "closed") {
+                        toast.error(
+                          "Kapatılmış veya sonlandırılmış sunu klasörleri silinemez."
+                        );
+                        return;
+                      }
+                      setDeleteMeetingTarget(selectedMeeting);
+                    }}
+                    title={
+                      selectedMeeting.status === "closed"
+                        ? "Kapatılmış veya sonlandırılmış sunu klasörleri silinemez"
+                        : "Bu açık sunu klasörünü sil"
+                    }
+                    className={`h-7 px-2 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition-colors ${
+                      selectedMeeting.status === "closed"
+                        ? "bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed"
+                        : "bg-white hover:bg-rose-600 text-rose-600 hover:text-white border-rose-200 hover:border-rose-600"
+                    }`}
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span className="hidden sm:inline">Klasörü Sil</span>
+                  </button>
+                </div>
+              )}
 
               <span
                 className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-bold ${
@@ -9650,6 +9862,95 @@ export default function PresentationsPage() {
           </div>
         </div>
       )}
+
+      {/* Sunu Klasörü Adı Düzenleme Modalı */}
+      {renameMeetingModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm">
+          <form
+            onSubmit={handleRenameMeeting}
+            className="bg-white rounded-3xl shadow-2xl max-w-md w-full p-6 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl bg-blue-50 text-blue-600">
+                  <Edit3 className="w-4.5 h-4.5" />
+                </div>
+                <h3 className="text-lg font-bold text-slate-900">
+                  Sunu Klasörü Adını Düzenle
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRenameMeetingModal(null)}
+                className="p-1.5 rounded-xl hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div>
+              <label
+                htmlFor="rename-meeting-title-input"
+                className="block text-xs font-semibold text-slate-700 mb-1.5"
+              >
+                Sunu Klasörü Adı
+              </label>
+              <input
+                id="rename-meeting-title-input"
+                type="text"
+                required
+                autoFocus
+                maxLength={180}
+                value={renameMeetingModal.title}
+                onChange={(e) =>
+                  setRenameMeetingModal((prev) =>
+                    prev ? { ...prev, title: e.target.value } : null
+                  )
+                }
+                placeholder="Örn: 22.12.2026 Mütevelli Heyeti Toplantısı"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-slate-900 focus:ring-2 focus:ring-blue-500 outline-none"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setRenameMeetingModal(null)}
+                className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-semibold transition-colors"
+              >
+                İptal
+              </button>
+              <button
+                type="submit"
+                disabled={renamingMeeting || !renameMeetingModal.title.trim()}
+                className="px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 disabled:opacity-50 text-white text-sm font-semibold inline-flex items-center gap-1.5 transition-colors"
+              >
+                <Save className="w-4 h-4" />
+                {renamingMeeting ? "Kaydediliyor..." : "Adı Güncelle"}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Açık Sunu Klasörü Silme Onayı */}
+      <ModernConfirmDialog
+        isOpen={Boolean(deleteMeetingTarget)}
+        onClose={() => {
+          if (!deletingMeeting) setDeleteMeetingTarget(null);
+        }}
+        onConfirm={handleDeleteMeeting}
+        isLoading={deletingMeeting}
+        type="danger"
+        title="Sunu Klasörünü Sil"
+        message={
+          deleteMeetingTarget
+            ? deleteMeetingTarget.recordCount > 0
+              ? `"${deleteMeetingTarget.title}" açık sunu klasörünü ve içindeki ${deleteMeetingTarget.recordCount} adet sunuyu (${deleteMeetingTarget.totalSlides} sayfa) kalıcı olarak silmek istediğinizden emin misiniz?`
+              : `"${deleteMeetingTarget.title}" sunu klasörünü kalıcı olarak silmek istediğinizden emin misiniz?`
+            : ""
+        }
+        confirmText="Evet, Klasörü Sil"
+        cancelText="Vazgeç"
+      />
 
       {/* Silme Onayı */}
       <ModernConfirmDialog

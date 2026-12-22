@@ -445,6 +445,48 @@ export async function PATCH(
       });
     }
 
+    // Sunu klasörü (toplantı) adını düzenleme (Yönetici veya toplantı yetkili personeli)
+    if (action === "rename") {
+      if (!isManager && !isAuthorizedStaff) {
+        return NextResponse.json(
+          {
+            error:
+              "Sunu klasörü adını düzenleme yetkisi yalnızca yöneticilere ve toplantı yetkili personeline aittir.",
+          },
+          { status: 403 }
+        );
+      }
+      const nextTitle = String(body.title || "")
+        .replace(/\s+/g, " ")
+        .trim()
+        .slice(0, 180);
+      if (!nextTitle) {
+        return NextResponse.json(
+          { error: "Sunu klasörü adı boş bırakılamaz." },
+          { status: 400 }
+        );
+      }
+      const oldTitle = meeting.title;
+      meeting.title = nextTitle;
+      await meeting.save();
+
+      void Log.create({
+        userId,
+        action: "TOPLANTI_ADI_GUNCELLENDI",
+        details: `Sunu klasörü adı güncellendi: "${oldTitle}" -> "${nextTitle}"`,
+      }).catch(() => {});
+
+      return NextResponse.json({
+        success: true,
+        meeting: {
+          _id: meeting._id,
+          title: meeting.title,
+          status: meeting.status,
+          isLocked: Boolean(meeting.isLocked),
+        },
+      });
+    }
+
     // Kapatılmış toplantı sistem üzerinde tamamen salt okunurdur
     if (meeting.status === "closed") {
       return NextResponse.json(
@@ -700,6 +742,82 @@ export async function PUT(
     console.error("PUT /api/presentations/meetings/[id] error:", error);
     return NextResponse.json(
       { error: error.message || "Sıkıştırılmış sunum arşivi kaydedilemedi." },
+      { status: 500 }
+    );
+  }
+}
+
+/**
+ * Sunu klasörünü (toplantıyı) siler.
+ * Kapatılmış veya sonlandırılmış (status === "closed") sunu klasörleri kesinlikle silinemez.
+ */
+export async function DELETE(
+  _req: NextRequest,
+  context: { params: Promise<{ id: string }> }
+) {
+  try {
+    const session = await getServerSession(authOptions);
+    const userId = (session?.user as any)?.id;
+    if (!session?.user || !userId) {
+      return NextResponse.json({ error: "Yetkisiz erişim" }, { status: 401 });
+    }
+
+    const { id } = await context.params;
+    await dbConnect();
+
+    const meeting = await PresentationMeeting.findById(id);
+    if (!meeting) {
+      return NextResponse.json({ error: "Sunu klasörü bulunamadı." }, { status: 404 });
+    }
+
+    const { getEffectivePermissions } = await import("@/lib/permissions");
+    const perms = await getEffectivePermissions(session);
+    const isManager = perms.canManagePresentations;
+    const isAuthorizedStaff =
+      perms.canManagePresentations ||
+      (Boolean(meeting.authorizedUserId) &&
+        String(meeting.authorizedUserId) === String(userId));
+
+    if (!isManager && !isAuthorizedStaff) {
+      return NextResponse.json(
+        {
+          error:
+            "Sunu klasörünü silme yetkisi yalnızca yöneticilere ve toplantı yetkili personeline aittir.",
+        },
+        { status: 403 }
+      );
+    }
+
+    if (meeting.status === "closed" || Boolean(meeting.closedAt)) {
+      return NextResponse.json(
+        {
+          error:
+            "Kapatılmış veya sonlandırılmış sunu klasörleri silinemez! Yalnızca açık durumdaki sunu klasörleri silinebilir.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const deletedTitle = meeting.title;
+    const delPresentations = await Presentation.deleteMany({
+      meetingId: meeting._id,
+    });
+    await PresentationMeeting.findByIdAndDelete(meeting._id);
+
+    void Log.create({
+      userId,
+      action: "TOPLANTI_KLASORU_SILINDI",
+      details: `Açık sunu klasörü silindi: "${deletedTitle}" (${delPresentations.deletedCount || 0} sunu kaydı ile birlikte)`,
+    }).catch(() => {});
+
+    return NextResponse.json({
+      success: true,
+      deletedPresentationsCount: delPresentations.deletedCount || 0,
+    });
+  } catch (error: any) {
+    console.error("DELETE /api/presentations/meetings/[id] error:", error);
+    return NextResponse.json(
+      { error: error.message || "Sunu klasörü silinemedi." },
       { status: 500 }
     );
   }
