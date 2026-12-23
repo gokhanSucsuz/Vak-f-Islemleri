@@ -142,6 +142,7 @@ export async function findDuplicateCoalHousehold(
   if (blindKey) {
     const fastHit: any = await Petition.findOne({
       petitionType: "komur",
+      isArchived: { $ne: true },
       coalHouseholdKey: blindKey,
       ...excludeFilter,
     })
@@ -168,6 +169,7 @@ export async function findDuplicateCoalHousehold(
   // Şifreli veya eski kayıtlarda da %100 kesinlik için coalData taraması + eksik indeks tamamlama
   const candidates: any[] = await Petition.find({
     petitionType: "komur",
+    isArchived: { $ne: true },
     ...excludeFilter,
   })
     .select("coalData coalHouseholdKey createdAt createdBy")
@@ -496,6 +498,8 @@ export async function GET(req: Request) {
 
     const search = (searchParams.get("search") || "").trim();
     const type = searchParams.get("type") || "all"; // "all" | "general" | "detayli" | "matbu" | "komur"
+    const archiveMode = searchParams.get("archiveMode") === "archived" ? "archived" : "active";
+    const archiveYear = (searchParams.get("archiveYear") || "all").trim();
     const coalFilter = searchParams.get("coalFilter") || "all"; // "all" | "eligible" | "over" | "renter" | "debtor"
     const staffId = (searchParams.get("staffId") || "all").trim();
     const sortBy = searchParams.get("sortBy") || (type === "komur" ? "per_capita_asc" : "date_desc");
@@ -507,6 +511,16 @@ export async function GET(req: Request) {
       query.petitionType = type;
     } else if (type === "general") {
       query.petitionType = { $in: ["detayli", "matbu"] };
+    }
+    if (type === "komur") {
+      if (archiveMode === "archived") {
+        query.isArchived = true;
+        if (/^\d{4}$/.test(archiveYear)) {
+          query.archiveYear = Number(archiveYear);
+        }
+      } else {
+        query.isArchived = { $ne: true };
+      }
     }
     const hasValidStaffFilter = staffId !== "all" && mongoose.Types.ObjectId.isValid(staffId);
     if (hasValidStaffFilter) {
@@ -548,9 +562,22 @@ export async function GET(req: Request) {
     else if (sortBy === "name_desc") sortOptions = { citizenName: -1, createdAt: -1 };
 
     const statsPromise = Petition.aggregate([
+      { $match: { isArchived: { $ne: true } } },
       { $group: { _id: "$petitionType", count: { $sum: 1 } } },
     ]);
+    const archivedYearsPromise = Petition.aggregate([
+      { $match: { petitionType: "komur", isArchived: true } },
+      {
+        $group: {
+          _id: { $ifNull: ["$archiveYear", { $year: "$createdAt" }] },
+          count: { $sum: 1 },
+          latestArchivedAt: { $max: "$archivedAt" },
+        },
+      },
+      { $sort: { _id: -1 } },
+    ]);
     const staffAggPromise = Petition.aggregate([
+      { $match: { isArchived: { $ne: true } } },
       {
         $group: {
           _id: { userId: "$createdBy", type: "$petitionType" },
@@ -558,8 +585,29 @@ export async function GET(req: Request) {
         },
       },
     ]);
+    const archivedCoalStaffMatch: any = { petitionType: "komur", isArchived: true };
+    if (archiveMode === "archived" && /^\d{4}$/.test(archiveYear)) {
+      archivedCoalStaffMatch.archiveYear = Number(archiveYear);
+    }
+    const archivedCoalStaffAggPromise = Petition.aggregate([
+      { $match: archivedCoalStaffMatch },
+      {
+        $group: {
+          _id: "$createdBy",
+          count: { $sum: 1 },
+        },
+      },
+    ]);
     const allUsersPromise = User.find({}).select("_id name email role").lean();
     const coalDocsStatsQuery: any = { petitionType: "komur" };
+    if (type === "komur" && archiveMode === "archived") {
+      coalDocsStatsQuery.isArchived = true;
+      if (/^\d{4}$/.test(archiveYear)) {
+        coalDocsStatsQuery.archiveYear = Number(archiveYear);
+      }
+    } else {
+      coalDocsStatsQuery.isArchived = { $ne: true };
+    }
     if (type === "komur" && hasValidStaffFilter) {
       coalDocsStatsQuery.createdBy = new mongoose.Types.ObjectId(staffId);
     } else if (type === "komur" && staffId === "unknown") {
@@ -578,12 +626,27 @@ export async function GET(req: Request) {
       allUsers: any[],
       povertyThreshold: number,
       reportedMap: Map<string, CoalReportInfo>,
-      activeBatchCount: number
+      activeBatchCount: number,
+      archivedYearsRaw: any[],
+      archivedCoalStaffAgg: any[]
     ) => {
       const detayliCount = typeCounts.find((c: any) => c._id === "detayli")?.count || 0;
       const matbuCount = typeCounts.find((c: any) => c._id === "matbu")?.count || 0;
       const komurCount = typeCounts.find((c: any) => c._id === "komur")?.count || 0;
       const totalCount = detayliCount + matbuCount + komurCount;
+      const archiveYears = (archivedYearsRaw || [])
+        .map((row: any) => ({
+          year: Number(row._id),
+          count: Number(row.count || 0),
+          latestArchivedAt: row.latestArchivedAt
+            ? new Date(row.latestArchivedAt).toISOString()
+            : null,
+        }))
+        .filter((y: any) => Number.isFinite(y.year) && y.year > 1900 && y.count > 0);
+      const archivedKomurCount = archiveYears.reduce(
+        (sum: number, y: any) => sum + y.count,
+        0
+      );
 
       let eligibleCount = 0;
       let overLimitCount = 0;
@@ -625,6 +688,7 @@ export async function GET(req: Request) {
           detayli: number;
           matbu: number;
           komur: number;
+          archivedKomur: number;
           total: number;
         }
       >();
@@ -640,6 +704,7 @@ export async function GET(req: Request) {
           detayli: 0,
           matbu: 0,
           komur: 0,
+          archivedKomur: 0,
           total: 0,
         });
       }
@@ -655,6 +720,7 @@ export async function GET(req: Request) {
           detayli: 0,
           matbu: 0,
           komur: 0,
+          archivedKomur: 0,
           total: 0,
         };
         const pType = row._id?.type;
@@ -663,6 +729,24 @@ export async function GET(req: Request) {
         else if (pType === "matbu") existing.matbu += cnt;
         else if (pType === "komur") existing.komur += cnt;
         existing.total += cnt;
+        staffMap.set(key, existing);
+      }
+
+      for (const row of archivedCoalStaffAgg || []) {
+        const key = String(row._id || "unknown");
+        const u = userById.get(key);
+        const existing = staffMap.get(key) || {
+          userId: key,
+          name: u?.name || "Sistem Kullanıcısı",
+          email: u?.email || "",
+          role: u?.role,
+          detayli: 0,
+          matbu: 0,
+          komur: 0,
+          archivedKomur: 0,
+          total: 0,
+        };
+        existing.archivedKomur += Number(row.count || 0);
         staffMap.set(key, existing);
       }
 
@@ -675,6 +759,8 @@ export async function GET(req: Request) {
         detayliCount,
         matbuCount,
         komurCount,
+        archivedKomurCount,
+        archiveYears,
         coalStats: {
           filteredKomurCount: allCoalDocs.length,
           eligibleCount,
@@ -703,11 +789,14 @@ export async function GET(req: Request) {
         staffAgg,
         allUsers,
         activeReportedState,
+        archivedYearsRaw,
+        archivedCoalStaffAgg,
       ] = await Promise.all([
         Petition.find(query)
           .select("-contentCompressed")
           .populate("createdBy", "name email title")
           .populate("updatedBy", "name email")
+          .populate("archivedBy", "name email")
           .sort(sortOptions)
           .lean(),
         statsPromise,
@@ -716,6 +805,8 @@ export async function GET(req: Request) {
         staffAggPromise,
         allUsersPromise,
         activeReportedPromise,
+        archivedYearsPromise,
+        archivedCoalStaffAggPromise,
       ]);
 
       const { map: reportedMap, activeBatchCount } = activeReportedState;
@@ -809,7 +900,9 @@ export async function GET(req: Request) {
           allUsers,
           povertyThreshold,
           reportedMap,
-          activeBatchCount
+          activeBatchCount,
+          archivedYearsRaw,
+          archivedCoalStaffAgg
         ),
       });
     }
@@ -824,11 +917,14 @@ export async function GET(req: Request) {
       staffAgg,
       allUsers,
       activeReportedState,
+      archivedYearsRaw,
+      archivedCoalStaffAgg,
     ] = await Promise.all([
       Petition.find(query)
         .select("-contentCompressed")
         .populate("createdBy", "name email title")
         .populate("updatedBy", "name email")
+        .populate("archivedBy", "name email")
         .sort(sortOptions)
         .skip(skip)
         .limit(limit)
@@ -840,6 +936,8 @@ export async function GET(req: Request) {
       staffAggPromise,
       allUsersPromise,
       activeReportedPromise,
+      archivedYearsPromise,
+      archivedCoalStaffAggPromise,
     ]);
 
     const { map: reportedMap, activeBatchCount } = activeReportedState;
@@ -871,7 +969,9 @@ export async function GET(req: Request) {
         allUsers,
         povertyThreshold,
         reportedMap,
-        activeBatchCount
+        activeBatchCount,
+        archivedYearsRaw,
+        archivedCoalStaffAgg
       ),
     });
   } catch (error: any) {

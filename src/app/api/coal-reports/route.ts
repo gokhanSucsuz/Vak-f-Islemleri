@@ -22,7 +22,7 @@ function isSuperAdminSession(session: any): boolean {
 }
 
 function buildFilterQuery(staffId: string) {
-  const query: any = { petitionType: "komur" };
+  const query: any = { petitionType: "komur", isArchived: { $ne: true } };
   if (staffId && staffId !== "all") {
     if (mongoose.Types.ObjectId.isValid(staffId)) {
       query.createdBy = new mongoose.Types.ObjectId(staffId);
@@ -58,7 +58,7 @@ async function resolveUnreportedCandidates(options: {
   const povertyThreshold =
     Number.isFinite(rawT) && rawT >= 0 ? rawT : DEFAULT_POVERTY_THRESHOLD;
 
-  const allCoalDocs = await Petition.find({ petitionType: "komur" }).select("_id").lean();
+  const allCoalDocs = await Petition.find({ petitionType: "komur", isArchived: { $ne: true } }).select("_id").lean();
   let totalUnreportedAll = 0;
   let totalReportedAll = 0;
   for (const d of allCoalDocs) {
@@ -163,13 +163,13 @@ export async function GET(req: Request) {
         })
         .sort({ batchNo: -1, createdAt: -1 })
         .lean(),
-      Petition.countDocuments({ petitionType: "komur" }),
+      Petition.countDocuments({ petitionType: "komur", isArchived: { $ne: true } }),
     ]);
 
     const activeBatchCount = batches.filter((b: any) => b.status === "active").length;
     const cancelledBatchCount = batches.filter((b: any) => b.status === "cancelled").length;
 
-    const existingCoalDocs = await Petition.find({ petitionType: "komur" }).select("_id").lean();
+    const existingCoalDocs = await Petition.find({ petitionType: "komur", isArchived: { $ne: true } }).select("_id").lean();
     let totalReportedExisting = 0;
     let totalUnreportedExisting = 0;
     for (const d of existingCoalDocs) {

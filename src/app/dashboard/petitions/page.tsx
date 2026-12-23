@@ -62,6 +62,9 @@ import {
   Clock,
   Send,
   Filter,
+  Archive,
+  ArchiveRestore,
+  FolderOpen,
 } from "lucide-react";
 import ModernConfirmDialog, { DialogType } from "@/components/ModernConfirmDialog";
 import PaginationControls from "@/components/PaginationControls";
@@ -363,6 +366,10 @@ interface PetitionRecord {
   coalData?: CoalPetitionData | null;
   coalReportInfo?: CoalPetitionReportInfo | null;
   reviewInfo?: PetitionReviewLinkInfo | null;
+  isArchived?: boolean;
+  archivedAt?: string | null;
+  archiveYear?: number | null;
+  archiveLabel?: string;
   originalSize?: number;
   createdBy?: { _id: string; name: string; email: string; title?: string };
   updatedBy?: { _id: string; name: string; email: string };
@@ -431,6 +438,12 @@ export default function PetitionsPage() {
     detayliCount: number;
     matbuCount: number;
     komurCount: number;
+    archivedKomurCount: number;
+    archiveYears: Array<{
+      year: number;
+      count: number;
+      latestArchivedAt?: string | null;
+    }>;
     coalStats: {
       filteredKomurCount?: number;
       eligibleCount: number;
@@ -453,6 +466,7 @@ export default function PetitionsPage() {
       detayli: number;
       matbu: number;
       komur: number;
+      archivedKomur: number;
       total: number;
     }>;
   }>({
@@ -460,6 +474,8 @@ export default function PetitionsPage() {
     detayliCount: 0,
     matbuCount: 0,
     komurCount: 0,
+    archivedKomurCount: 0,
+    archiveYears: [],
     coalStats: {
       filteredKomurCount: 0,
       eligibleCount: 0,
@@ -476,6 +492,21 @@ export default function PetitionsPage() {
     },
     staffBreakdown: [],
   });
+
+  // Kömür Dilekçeleri Arşiv Sekmesi & RAR İndirme Durumları
+  const [coalSubTab, setCoalSubTab] = useState<"active" | "archive">("active");
+  const [selectedArchiveYear, setSelectedArchiveYear] = useState<string>("all");
+  const [downloadingRar, setDownloadingRar] = useState(false);
+  const [rarProgress, setRarProgress] = useState<{ done: number; total: number } | null>(null);
+  const [isArchiveModalOpen, setIsArchiveModalOpen] = useState(false);
+  const [archiveYearMode, setArchiveYearMode] = useState<"fixed" | "byCreatedAt">("fixed");
+  const [archiveYearInput, setArchiveYearInput] = useState<string>(
+    String(new Date().getFullYear())
+  );
+  const [archiveLabelInput, setArchiveLabelInput] = useState<string>("");
+  const [downloadRarBeforeArchive, setDownloadRarBeforeArchive] = useState(false);
+  const [archivingCoal, setArchivingCoal] = useState(false);
+  const [restoringPetitionId, setRestoringPetitionId] = useState<string | null>(null);
 
   const handleSelectTab = useCallback(
     (tab: PetitionMainTab) => {
@@ -922,6 +953,12 @@ export default function PetitionsPage() {
         staffId: staffFilter,
         sortBy,
       });
+      if (typeFilter === "komur") {
+        params.set("archiveMode", coalSubTab === "archive" ? "archived" : "active");
+        if (coalSubTab === "archive" && selectedArchiveYear !== "all") {
+          params.set("archiveYear", selectedArchiveYear);
+        }
+      }
       if (debouncedSearch.trim()) params.set("search", debouncedSearch.trim());
 
       const res = await fetch(`/api/petitions?${params.toString()}`);
@@ -939,6 +976,10 @@ export default function PetitionsPage() {
         detayliCount: data.stats?.detayliCount || 0,
         matbuCount: data.stats?.matbuCount || 0,
         komurCount: data.stats?.komurCount || 0,
+        archivedKomurCount: data.stats?.archivedKomurCount || 0,
+        archiveYears: Array.isArray(data.stats?.archiveYears)
+          ? data.stats.archiveYears
+          : [],
         coalStats: {
           filteredKomurCount:
             typeof data.stats?.coalStats?.filteredKomurCount === "number"
@@ -965,7 +1006,17 @@ export default function PetitionsPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, pageSize, typeFilter, coalFilter, staffFilter, sortBy, debouncedSearch]);
+  }, [
+    page,
+    pageSize,
+    typeFilter,
+    coalFilter,
+    staffFilter,
+    sortBy,
+    debouncedSearch,
+    coalSubTab,
+    selectedArchiveYear,
+  ]);
 
   useEffect(() => {
     fetchTemplates();
@@ -1003,6 +1054,176 @@ export default function PetitionsPage() {
       setSavingThreshold(false);
     }
   };
+
+  const handleDownloadCoalRar = useCallback(
+    async (opts?: {
+      scope?: "active" | "archived";
+      archiveYear?: string;
+      ignoreFilters?: boolean;
+    }) => {
+      if (downloadingRar) return;
+      const scope = opts?.scope || (coalSubTab === "archive" ? "archived" : "active");
+      const year =
+        opts?.archiveYear ?? (scope === "archived" ? selectedArchiveYear : "all");
+      const ignoreFilters = Boolean(opts?.ignoreFilters);
+
+      setDownloadingRar(true);
+      setRarProgress({ done: 0, total: 0 });
+      try {
+        const params = new URLSearchParams({
+          scope,
+          archiveYear: scope === "archived" ? year : "all",
+          sortBy,
+        });
+        if (!ignoreFilters) {
+          if (staffFilter !== "all") params.set("staffId", staffFilter);
+          if (coalFilter !== "all" && coalFilter !== "reported" && coalFilter !== "unreported") {
+            params.set("coalFilter", coalFilter);
+          }
+          if (debouncedSearch.trim()) params.set("search", debouncedSearch.trim());
+        }
+
+        const res = await fetch(`/api/petitions/coal-archive?${params.toString()}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Arşiv indirme verileri alınamadı.");
+        const list = Array.isArray(data.petitions) ? data.petitions : [];
+        if (list.length === 0) {
+          toast.error("İndirilecek kömür dilekçesi bulunamadı.");
+          return;
+        }
+
+        setRarProgress({ done: 0, total: list.length });
+        const { downloadCoalPetitionsAsRar } = await import("@/lib/coalArchiveRar");
+        const today = new Date();
+        const dateStamp = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(
+          2,
+          "0"
+        )}-${String(today.getDate()).padStart(2, "0")}`;
+        const fileBaseName =
+          scope === "archived"
+            ? year !== "all"
+              ? `Edirne_SYDV_Komur_Arsiv_${year}_${dateStamp}`
+              : `Edirne_SYDV_Komur_Arsiv_Tum_Yillar_${dateStamp}`
+            : `Edirne_SYDV_Komur_Dilekceleri_${dateStamp}`;
+
+        const result = await downloadCoalPetitionsAsRar({
+          petitions: list,
+          povertyThreshold:
+            typeof data.povertyThreshold === "number"
+              ? data.povertyThreshold
+              : povertyThreshold,
+          fileBaseName,
+          groupByYear: scope === "archived" && year === "all",
+          onProgress: (done, total) => setRarProgress({ done, total }),
+        });
+
+        toast.success(
+          `${result.exportedCount} adet kömür dilekçesi "${result.fileName}" olarak indirildi.`
+        );
+      } catch (err: any) {
+        toast.error(err.message || "RAR dosyası oluşturulamadı.");
+      } finally {
+        setDownloadingRar(false);
+        setRarProgress(null);
+      }
+    },
+    [
+      downloadingRar,
+      coalSubTab,
+      selectedArchiveYear,
+      sortBy,
+      staffFilter,
+      coalFilter,
+      debouncedSearch,
+      povertyThreshold,
+    ]
+  );
+
+  const handleArchiveAllCoalPetitions = useCallback(async () => {
+    if (archivingCoal) return;
+    const parsedYear = Number(archiveYearInput);
+    const targetYear =
+      Number.isFinite(parsedYear) && parsedYear >= 2000 && parsedYear <= 2100
+        ? Math.trunc(parsedYear)
+        : new Date().getFullYear();
+
+    if (stats.komurCount <= 0) {
+      toast.error("Arşivlenecek aktif kömür dilekçesi bulunmamaktadır.");
+      return;
+    }
+
+    setArchivingCoal(true);
+    try {
+      if (downloadRarBeforeArchive) {
+        await handleDownloadCoalRar({ scope: "active", ignoreFilters: true });
+      }
+
+      const res = await fetch("/api/petitions/coal-archive", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "archive",
+          archiveYearMode,
+          archiveYear: targetYear,
+          archiveLabel: archiveLabelInput.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Arşivleme işlemi başarısız oldu.");
+
+      toast.success(
+        archiveYearMode === "byCreatedAt"
+          ? `${data.archivedCount} adet kömür dilekçesi kayıt yıllarına göre arşive taşındı.`
+          : `${data.archivedCount} adet kömür dilekçesi ${data.archiveYear} yılı arşivine taşındı.`
+      );
+      setIsArchiveModalOpen(false);
+      setArchiveLabelInput("");
+      setDownloadRarBeforeArchive(false);
+      setCoalSubTab("archive");
+      setSelectedArchiveYear(
+        archiveYearMode === "byCreatedAt" ? "all" : String(data.archiveYear || targetYear)
+      );
+      setPage(1);
+    } catch (err: any) {
+      toast.error(err.message || "Arşivleme başarısız.");
+    } finally {
+      setArchivingCoal(false);
+    }
+  }, [
+    archivingCoal,
+    archiveYearInput,
+    archiveYearMode,
+    archiveLabelInput,
+    downloadRarBeforeArchive,
+    stats.komurCount,
+    handleDownloadCoalRar,
+  ]);
+
+  const handleUnarchiveCoalPetition = useCallback(
+    async (rec: PetitionRecord) => {
+      if (restoringPetitionId) return;
+      setRestoringPetitionId(rec._id);
+      try {
+        const res = await fetch("/api/petitions/coal-archive", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: "unarchive",
+            petitionId: rec._id,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Arşivden çıkarılamadı.");
+        toast.success(`${rec.citizenName} arşivden çıkarılarak aktif listeye alındı.`);
+        await fetchPetitions();
+      } catch (err: any) {
+        toast.error(err.message || "İşlem başarısız.");
+      } finally {
+        setRestoringPetitionId(null);
+      }
+    },
+    [restoringPetitionId, fetchPetitions]
+  );
 
   /**
    * Hücrenin en az 2 satır genişliğinde (boş olsa bile 2 satır) görünmesini garanti eder
@@ -1814,8 +2035,12 @@ export default function PetitionsPage() {
    * Personeller kendi aldıkları tüm dilekçeleri (kömür, matbu ve detaylı) her zaman düzenleyebilir.
    */
   const isPetitionEditable = (
-    rec: Pick<PetitionRecord, "createdAt" | "createdBy" | "petitionType" | "coalData">
+    rec: Pick<
+      PetitionRecord,
+      "createdAt" | "createdBy" | "petitionType" | "coalData" | "isArchived"
+    >
   ) => {
+    if (rec.isArchived) return false;
     return canAccessPetitionRecord(rec);
   };
 
@@ -4426,13 +4651,21 @@ export default function PetitionsPage() {
   );
 
   const getStaffActiveTabCount = useCallback(
-    (st: { detayli: number; matbu: number; komur: number; total: number }) => {
+    (st: {
+      detayli: number;
+      matbu: number;
+      komur: number;
+      archivedKomur?: number;
+      total: number;
+    }) => {
       if (activeTab === "detayli") return st.detayli;
       if (activeTab === "matbu") return st.matbu;
-      if (activeTab === "komur") return st.komur;
+      if (activeTab === "komur") {
+        return coalSubTab === "archive" ? st.archivedKomur || 0 : st.komur;
+      }
       return st.total;
     },
-    [activeTab]
+    [activeTab, coalSubTab]
   );
 
   const activeTabTotalCount =
@@ -4441,7 +4674,9 @@ export default function PetitionsPage() {
       : activeTab === "matbu"
         ? stats.matbuCount
         : activeTab === "komur"
-          ? stats.komurCount
+          ? coalSubTab === "archive"
+            ? stats.archivedKomurCount
+            : stats.komurCount
           : stats.totalCount;
 
   const activeTabTypeShortLabel =
@@ -4450,7 +4685,9 @@ export default function PetitionsPage() {
       : activeTab === "matbu"
         ? "Matbu"
         : activeTab === "komur"
-          ? "Kömür"
+          ? coalSubTab === "archive"
+            ? "Arşiv"
+            : "Kömür"
           : "Toplam";
 
   const sortedStaffForActiveTab = useMemo(() => {
@@ -6830,9 +7067,145 @@ export default function PetitionsPage() {
             </div>
           </div>
 
+          {/* KÖMÜR YARDIMI SEKMESİ AKTİFKEN: AKTİF / ARŞİV ALT SEKMELERİ VE YIL FİLTRESİ */}
+          {activeTab === "komur" && (
+            <div className="px-3.5 py-2.5 sm:px-4 bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 border-b border-slate-700 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCoalSubTab("active");
+                    setPage(1);
+                  }}
+                  className={`h-8.5 px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                    coalSubTab === "active"
+                      ? "bg-gradient-to-r from-amber-500 to-orange-600 text-white shadow-sm ring-2 ring-amber-300"
+                      : "bg-white/10 text-slate-200 hover:bg-white/15"
+                  }`}
+                >
+                  <Flame className="w-3.5 h-3.5 shrink-0" />
+                  <span>Aktif Kömür Dilekçeleri</span>
+                  <span className="px-1.5 py-0.2 rounded bg-black/25 text-white text-[11px] font-black tabular-nums">
+                    {stats.komurCount}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCoalSubTab("archive");
+                    if (coalFilter === "reported" || coalFilter === "unreported") {
+                      setCoalFilter("all");
+                    }
+                    setPage(1);
+                  }}
+                  className={`h-8.5 px-3 rounded-xl text-xs font-extrabold inline-flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                    coalSubTab === "archive"
+                      ? "bg-gradient-to-r from-indigo-500 to-blue-600 text-white shadow-sm ring-2 ring-indigo-300"
+                      : "bg-white/10 text-slate-200 hover:bg-white/15"
+                  }`}
+                >
+                  <Archive className="w-3.5 h-3.5 shrink-0" />
+                  <span>Kömür Arşivi</span>
+                  <span className="px-1.5 py-0.2 rounded bg-black/25 text-white text-[11px] font-black tabular-nums">
+                    {stats.archivedKomurCount}
+                  </span>
+                </button>
+              </div>
+
+              {coalSubTab === "archive" ? (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-extrabold text-indigo-200 mr-1">
+                    <FolderOpen className="w-3.5 h-3.5 text-indigo-300" />
+                    <span>Yıllara Göre:</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedArchiveYear("all");
+                      setPage(1);
+                    }}
+                    className={`h-7 px-2.5 rounded-lg text-[11px] font-extrabold transition-colors tabular-nums ${
+                      selectedArchiveYear === "all"
+                        ? "bg-white text-slate-900 shadow-xs"
+                        : "bg-white/10 text-slate-200 hover:bg-white/20"
+                    }`}
+                  >
+                    Tüm Yıllar ({stats.archivedKomurCount})
+                  </button>
+                  {stats.archiveYears.map((yr) => (
+                    <button
+                      key={yr.year}
+                      type="button"
+                      onClick={() => {
+                        setSelectedArchiveYear(String(yr.year));
+                        setPage(1);
+                      }}
+                      className={`h-7 px-2.5 rounded-lg text-[11px] font-extrabold transition-colors tabular-nums ${
+                        selectedArchiveYear === String(yr.year)
+                          ? "bg-indigo-500 text-white shadow-xs ring-1 ring-indigo-200"
+                          : "bg-white/10 text-slate-200 hover:bg-white/20"
+                      }`}
+                    >
+                      {yr.year} ({yr.count})
+                    </button>
+                  ))}
+                  {stats.archiveYears.length === 0 && (
+                    <span className="text-[11px] text-slate-400 italic">
+                      Henüz arşivlenmiş yıl bulunmuyor
+                    </span>
+                  )}
+                </div>
+              ) : (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={downloadingRar || stats.komurCount === 0}
+                    onClick={() =>
+                      handleDownloadCoalRar({ scope: "active", ignoreFilters: true })
+                    }
+                    className="h-8 px-3 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs transition-colors disabled:opacity-50"
+                    title="Tüm aktif kömür dilekçelerini Word (.docx) + özet Excel ile tek tıkla .RAR olarak indir"
+                  >
+                    <Download className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {downloadingRar
+                        ? rarProgress && rarProgress.total > 0
+                          ? `RAR Hazırlanıyor (${rarProgress.done}/${rarProgress.total})`
+                          : "RAR Hazırlanıyor..."
+                        : `Tümünü RAR İndir (${stats.komurCount})`}
+                    </span>
+                  </button>
+
+                  {isAdminOrManager && (
+                    <button
+                      type="button"
+                      disabled={archivingCoal || stats.komurCount === 0}
+                      onClick={() => {
+                        setArchiveYearInput(String(new Date().getFullYear()));
+                        setIsArchiveModalOpen(true);
+                      }}
+                      className="h-8 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-xs transition-colors disabled:opacity-50"
+                      title="Alınan tüm aktif kömür dilekçelerini seçili yıl arşivine taşı"
+                    >
+                      <Archive className="w-3.5 h-3.5 shrink-0" />
+                      <span>Tümünü Arşivle</span>
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* KÖMÜR YARDIMI SEKMESİ AKTİFKEN: TEK SATIR KOMPAKT MUHTAÇLIK FİLTRESİ VE RESMİ RAPOR ÇUBUĞU */}
           {activeTab === "komur" && (
-            <div className="px-3.5 py-2 sm:px-4 bg-amber-50/75 border-b border-amber-200/80 flex flex-col xl:flex-row xl:items-center justify-between gap-2">
+            <div
+              className={`px-3.5 py-2 sm:px-4 border-b flex flex-col xl:flex-row xl:items-center justify-between gap-2 ${
+                coalSubTab === "archive"
+                  ? "bg-indigo-50/75 border-indigo-200/80"
+                  : "bg-amber-50/75 border-amber-200/80"
+              }`}
+            >
               {/* Sol: Hızlı Filtre Butonları */}
               <div className="flex flex-wrap items-center gap-1.5">
                 <button
@@ -6850,7 +7223,11 @@ export default function PetitionsPage() {
                 >
                   <span>Tümü</span>
                   <span className="tabular-nums opacity-80">
-                    ({stats.coalStats.filteredKomurCount ?? stats.komurCount})
+                    (
+                    {coalSubTab === "archive"
+                      ? stats.coalStats.filteredKomurCount ?? stats.archivedKomurCount
+                      : stats.coalStats.filteredKomurCount ?? stats.komurCount}
+                    )
                   </span>
                 </button>
 
@@ -6924,48 +7301,81 @@ export default function PetitionsPage() {
                   <span className="tabular-nums">({stats.coalStats.debtorCount})</span>
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCoalFilter(coalFilter === "unreported" ? "all" : "unreported");
-                    setSortBy("per_capita_asc");
-                    setPage(1);
-                  }}
-                  className={`h-7.5 px-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                    coalFilter === "unreported"
-                      ? "bg-amber-600 text-white shadow-2xs"
-                      : "bg-white text-amber-900 border border-amber-300 hover:bg-amber-50"
-                  }`}
-                  title="Henüz hiçbir resmi kömür raporunda adı geçmemiş kayıtlar"
-                >
-                  <Clock className="w-3 h-3 shrink-0" />
-                  <span>Raporlanmamış</span>
-                  <span className="tabular-nums">({stats.coalStats.unreportedCount ?? 0})</span>
-                </button>
+                {coalSubTab === "active" && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCoalFilter(coalFilter === "unreported" ? "all" : "unreported");
+                        setSortBy("per_capita_asc");
+                        setPage(1);
+                      }}
+                      className={`h-7.5 px-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                        coalFilter === "unreported"
+                          ? "bg-amber-600 text-white shadow-2xs"
+                          : "bg-white text-amber-900 border border-amber-300 hover:bg-amber-50"
+                      }`}
+                      title="Henüz hiçbir resmi kömür raporunda adı geçmemiş kayıtlar"
+                    >
+                      <Clock className="w-3 h-3 shrink-0" />
+                      <span>Raporlanmamış</span>
+                      <span className="tabular-nums">({stats.coalStats.unreportedCount ?? 0})</span>
+                    </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCoalFilter(coalFilter === "reported" ? "all" : "reported");
-                    setSortBy("per_capita_asc");
-                    setPage(1);
-                  }}
-                  className={`h-7.5 px-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
-                    coalFilter === "reported"
-                      ? "bg-teal-700 text-white shadow-2xs"
-                      : "bg-white text-teal-900 border border-teal-300 hover:bg-teal-50"
-                  }`}
-                  title="Daha önce alınan aktif bir raporda yer almış kayıtlar"
-                >
-                  <CheckCircle2 className="w-3 h-3 shrink-0" />
-                  <span>Raporlanan</span>
-                  <span className="tabular-nums">({stats.coalStats.reportedCount ?? 0})</span>
-                </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCoalFilter(coalFilter === "reported" ? "all" : "reported");
+                        setSortBy("per_capita_asc");
+                        setPage(1);
+                      }}
+                      className={`h-7.5 px-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                        coalFilter === "reported"
+                          ? "bg-teal-700 text-white shadow-2xs"
+                          : "bg-white text-teal-900 border border-teal-300 hover:bg-teal-50"
+                      }`}
+                      title="Daha önce alınan aktif bir raporda yer almış kayıtlar"
+                    >
+                      <CheckCircle2 className="w-3 h-3 shrink-0" />
+                      <span>Raporlanan</span>
+                      <span className="tabular-nums">({stats.coalStats.reportedCount ?? 0})</span>
+                    </button>
+                  </>
+                )}
               </div>
 
-              {/* Sağ: Muhtaçlık Sınırı Bilgisi / Güncelleme + Süper Admin Excel & PDF Rapor + Rapor Yönetimi */}
+              {/* Sağ: Arşivde RAR İndir / Aktif modda Muhtaçlık Sınırı & Raporlama */}
               <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                {isOnlySuperAdmin ? (
+                {coalSubTab === "archive" ? (
+                  <>
+                    <span className="h-7.5 px-2.5 rounded-lg bg-white border border-indigo-200 text-indigo-950 text-xs font-extrabold inline-flex items-center gap-1 tabular-nums">
+                      Sınır: {formatCurrencyTR(povertyThreshold)} ₺
+                    </span>
+                    <button
+                      type="button"
+                      disabled={downloadingRar || totalRecords === 0}
+                      onClick={() =>
+                        handleDownloadCoalRar({
+                          scope: "archived",
+                          archiveYear: selectedArchiveYear,
+                        })
+                      }
+                      className="h-7.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 whitespace-nowrap shadow-2xs transition-colors disabled:opacity-50"
+                      title="Seçili arşiv yılındaki veya filtrelenmiş dilekçeleri tek tıkla .RAR olarak indir"
+                    >
+                      <Download className="w-3.5 h-3.5 shrink-0" />
+                      <span>
+                        {downloadingRar
+                          ? rarProgress && rarProgress.total > 0
+                            ? `RAR Hazırlanıyor (${rarProgress.done}/${rarProgress.total})`
+                            : "RAR Hazırlanıyor..."
+                          : selectedArchiveYear !== "all"
+                            ? `${selectedArchiveYear} Arşivini RAR İndir`
+                            : "Tüm Arşivi RAR İndir"}
+                      </span>
+                    </button>
+                  </>
+                ) : isOnlySuperAdmin ? (
                   <>
                     {isEditingThreshold ? (
                       <div className="inline-flex items-center gap-1 bg-white px-2 py-1 rounded-lg border border-amber-400">
@@ -7154,6 +7564,14 @@ export default function PetitionsPage() {
                     {activeTab === "komur" && cd && (
                       <div className="space-y-2 pt-1">
                         <div className="flex flex-wrap items-center gap-1.5">
+                          {rec.isArchived && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-900 border border-indigo-300 text-[10.5px] font-extrabold tabular-nums">
+                              <Archive className="w-3 h-3 text-indigo-700 shrink-0" />
+                              <span>
+                                Arşiv: {rec.archiveYear || new Date(rec.createdAt).getFullYear()}
+                              </span>
+                            </span>
+                          )}
                           {rec.coalReportInfo ? (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-teal-50 text-teal-800 border border-teal-300 text-[10.5px] font-extrabold tabular-nums">
                               <CheckCircle2 className="w-3 h-3 text-teal-600 shrink-0" />
@@ -7394,14 +7812,31 @@ export default function PetitionsPage() {
                                 <Edit3 className="w-3.5 h-3.5" />
                               </button>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => handleDeletePetition(rec)}
-                              aria-label="Sil"
-                              className="p-2 rounded-xl text-red-600 bg-red-50"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            {rec.isArchived ? (
+                              isAdminOrManager && (
+                                <button
+                                  type="button"
+                                  disabled={restoringPetitionId === rec._id}
+                                  onClick={() => handleUnarchiveCoalPetition(rec)}
+                                  aria-label="Arşivden çıkar"
+                                  className="px-2.5 py-1.5 rounded-xl text-xs font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 inline-flex items-center gap-1"
+                                >
+                                  <ArchiveRestore className="w-3.5 h-3.5" />
+                                  <span>
+                                    {restoringPetitionId === rec._id ? "..." : "Arşivden Çıkar"}
+                                  </span>
+                                </button>
+                              )
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleDeletePetition(rec)}
+                                aria-label="Sil"
+                                className="p-2 rounded-xl text-red-600 bg-red-50"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           </div>
                         </>
                       ) : (
@@ -7626,6 +8061,21 @@ export default function PetitionsPage() {
                               </div>
                               <div className="font-mono text-xs font-semibold text-slate-500 mt-0.5 tabular-nums flex flex-wrap items-center gap-1.5">
                                 <span>TC: {highlightMatch(rec.tcNo, debouncedSearch)}</span>
+                                {rec.isArchived && (
+                                  <span
+                                    className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-indigo-100 text-indigo-900 border border-indigo-300 text-[10.5px] font-extrabold tabular-nums"
+                                    title={
+                                      rec.archiveLabel
+                                        ? `${rec.archiveYear} Arşivi • ${rec.archiveLabel}`
+                                        : `${rec.archiveYear} Yılı Arşiv Kaydı`
+                                    }
+                                  >
+                                    <Archive className="w-3 h-3 text-indigo-700 shrink-0" />
+                                    <span>
+                                      Arşiv: {rec.archiveYear || new Date(rec.createdAt).getFullYear()}
+                                    </span>
+                                  </span>
+                                )}
                                 {cd.householdNo ? (
                                   <span className="px-1.5 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10.5px] font-extrabold">
                                     Hane No: #{highlightMatch(cd.householdNo, debouncedSearch)}
@@ -7810,15 +8260,33 @@ export default function PetitionsPage() {
                                       <Edit3 className="w-3.5 h-3.5" />
                                     </button>
                                   )}
-                                  <button
-                                    type="button"
-                                    onClick={() => handleDeletePetition(rec)}
-                                    aria-label="Dilekçeyi sil"
-                                    className="w-7.5 h-7.5 rounded-lg text-red-600 bg-red-50 hover:bg-red-100 border border-red-200/80 transition-colors inline-flex items-center justify-center shrink-0"
-                                    title="Sil"
-                                  >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                  </button>
+                                  {rec.isArchived ? (
+                                    isAdminOrManager && (
+                                      <button
+                                        type="button"
+                                        disabled={restoringPetitionId === rec._id}
+                                        onClick={() => handleUnarchiveCoalPetition(rec)}
+                                        aria-label="Arşivden çıkar"
+                                        className="h-7.5 px-2 rounded-lg text-indigo-700 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 transition-colors inline-flex items-center justify-center gap-1 text-[11px] font-extrabold shrink-0"
+                                        title="Arşivden çıkarıp aktif listeye taşı"
+                                      >
+                                        <ArchiveRestore className="w-3.5 h-3.5" />
+                                        <span>
+                                          {restoringPetitionId === rec._id ? "..." : "Çıkar"}
+                                        </span>
+                                      </button>
+                                    )
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeletePetition(rec)}
+                                      aria-label="Dilekçeyi sil"
+                                      className="w-7.5 h-7.5 rounded-lg text-red-600 bg-red-50 hover:bg-red-100 border border-red-200/80 transition-colors inline-flex items-center justify-center shrink-0"
+                                      title="Sil"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  )}
                                 </div>
                               ) : (
                                 <span
@@ -9594,6 +10062,158 @@ export default function PetitionsPage() {
           </div>
         )}
       </dialog>
+
+      {/* Kömür Dilekçelerini Arşivleme Modalı */}
+      {isArchiveModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
+          onClick={() => {
+            if (!archivingCoal) setIsArchiveModalOpen(false);
+          }}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl bg-white shadow-2xl border border-slate-200 overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-5 py-4 bg-gradient-to-r from-indigo-700 to-slate-900 text-white flex items-center justify-between">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-white/15 flex items-center justify-center">
+                  <Archive className="w-5 h-5 text-indigo-100" />
+                </div>
+                <div>
+                  <h3 className="text-sm sm:text-base font-extrabold">
+                    Kömür Dilekçelerini Arşivle
+                  </h3>
+                  <p className="text-[11px] text-indigo-100">
+                    Aktif listedeki {stats.komurCount} adet kömür dilekçesi arşive taşınacak
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={archivingCoal}
+                onClick={() => setIsArchiveModalOpen(false)}
+                className="p-1.5 rounded-lg hover:bg-white/15 transition-colors disabled:opacity-50"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-xs sm:text-sm">
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-950 text-xs leading-relaxed">
+                <strong>Bilgi:</strong> Arşivlenen dilekçeler <strong>Kömür Arşivi</strong>{" "}
+                sekmesinde yıllara göre aranabilir, görüntülenebilir ve tek tıkla{" "}
+                <strong>.RAR</strong> olarak indirilebilir. Arşivlenen kayıtlar yeni dönem
+                başvurularında Hane No çakışması oluşturmaz ve salt okunur olarak korunur.
+              </div>
+
+              <div className="space-y-2">
+                <label className="block text-xs font-extrabold text-slate-700 uppercase tracking-wider">
+                  Arşiv Yılı Seçimi
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setArchiveYearMode("fixed")}
+                    className={`p-3 rounded-xl border text-left transition-all ${
+                      archiveYearMode === "fixed"
+                        ? "border-indigo-600 bg-indigo-50 text-indigo-950 ring-2 ring-indigo-500/20"
+                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    <div className="font-extrabold text-xs">Tek Yıl Altında Arşivle</div>
+                    <div className="text-[11px] opacity-80 mt-0.5">
+                      Tüm dilekçeleri belirlediğiniz yıla taşır
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setArchiveYearMode("byCreatedAt")}
+                    className={`p-3 rounded-xl border text-left transition-all ${
+                      archiveYearMode === "byCreatedAt"
+                        ? "border-indigo-600 bg-indigo-50 text-indigo-950 ring-2 ring-indigo-500/20"
+                        : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    <div className="font-extrabold text-xs">Kayıt Tarihine Göre Ayır</div>
+                    <div className="text-[11px] opacity-80 mt-0.5">
+                      Her dilekçeyi alındığı yılın arşivine koyar
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              {archiveYearMode === "fixed" && (
+                <div>
+                  <label className="block text-xs font-extrabold text-slate-700 mb-1">
+                    Hedef Arşiv Yılı
+                  </label>
+                  <input
+                    type="number"
+                    min={2000}
+                    max={2100}
+                    value={archiveYearInput}
+                    onChange={(e) => setArchiveYearInput(e.target.value)}
+                    className="w-full h-10 px-3 rounded-xl border border-slate-300 text-sm font-extrabold text-slate-900 focus:outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20 tabular-nums"
+                  />
+                </div>
+              )}
+
+              <div>
+                <label className="block text-xs font-extrabold text-slate-700 mb-1">
+                  Dönem Notu / Etiket <span className="text-slate-400 font-normal">(İsteğe bağlı)</span>
+                </label>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={archiveLabelInput}
+                  onChange={(e) => setArchiveLabelInput(e.target.value)}
+                  placeholder="Örn: 2026 Kış Dönemi Kömür Dağıtımı"
+                  className="w-full h-10 px-3 rounded-xl border border-slate-300 text-xs sm:text-sm font-semibold text-slate-900 focus:outline-none focus:border-indigo-600 focus:ring-2 focus:ring-indigo-500/20"
+                />
+              </div>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-teal-200 bg-teal-50/70 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={downloadRarBeforeArchive}
+                  onChange={(e) => setDownloadRarBeforeArchive(e.target.checked)}
+                  className="mt-0.5 w-4 h-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+                />
+                <span className="text-xs text-teal-950 font-semibold leading-snug">
+                  Arşivlemeden önce tüm aktif dilekçelerin <strong>.RAR yedeğini</strong>{" "}
+                  bilgisayarıma indir
+                </span>
+              </label>
+
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={archivingCoal}
+                  onClick={() => setIsArchiveModalOpen(false)}
+                  className="h-9.5 px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold transition-colors disabled:opacity-50"
+                >
+                  Vazgeç
+                </button>
+                <button
+                  type="button"
+                  disabled={archivingCoal || stats.komurCount === 0}
+                  onClick={handleArchiveAllCoalPetitions}
+                  className="h-9.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm transition-colors disabled:opacity-50"
+                >
+                  <Archive className="w-4 h-4" />
+                  <span>
+                    {archivingCoal
+                      ? "Arşivleniyor..."
+                      : `${stats.komurCount} Dilekçeyi Arşivle`}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Silme, Raporlama ve İncelemeye Aktarım Onay Modalı */}
       <ModernConfirmDialog

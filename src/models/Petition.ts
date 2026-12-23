@@ -35,6 +35,11 @@ export interface IPetition extends Document {
   coalData?: ICoalPetitionData | null;
   contentCompressed: Buffer;
   originalSize: number;
+  isArchived?: boolean;
+  archivedAt?: Date | null;
+  archivedBy?: mongoose.Types.ObjectId | null;
+  archiveYear?: number | null;
+  archiveLabel?: string;
   createdBy: mongoose.Types.ObjectId;
   updatedBy?: mongoose.Types.ObjectId;
   createdAt: Date;
@@ -84,6 +89,30 @@ const PetitionSchema = new Schema<IPetition>(
       type: Number,
       default: 0,
     },
+    isArchived: {
+      type: Boolean,
+      default: false,
+      index: true,
+    },
+    archivedAt: {
+      type: Date,
+      default: null,
+    },
+    archivedBy: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+    archiveYear: {
+      type: Number,
+      default: null,
+      index: true,
+    },
+    archiveLabel: {
+      type: String,
+      trim: true,
+      default: "",
+    },
     createdBy: {
       type: Schema.Types.ObjectId,
       ref: "User",
@@ -100,12 +129,14 @@ const PetitionSchema = new Schema<IPetition>(
 PetitionSchema.index({ createdAt: -1 });
 PetitionSchema.index({ petitionType: 1, createdAt: -1 });
 PetitionSchema.index({ createdBy: 1, createdAt: -1 });
+PetitionSchema.index({ petitionType: 1, isArchived: 1, archiveYear: -1, createdAt: -1 });
 PetitionSchema.index(
   { coalHouseholdKey: 1 },
   {
     unique: true,
     partialFilterExpression: {
       petitionType: "komur",
+      isArchived: { $ne: true },
       coalHouseholdKey: { $type: "string" },
     },
   }
@@ -121,10 +152,12 @@ if (mongoose.models.Petition) {
   const existingTypePath = mongoose.models.Petition.schema.path("petitionType") as any;
   const existingCoalDataPath = mongoose.models.Petition.schema.path("coalData");
   const existingHouseholdKeyPath = mongoose.models.Petition.schema.path("coalHouseholdKey");
+  const existingArchivedPath = mongoose.models.Petition.schema.path("isArchived");
   if (
     (existingTypePath?.enumValues && !existingTypePath.enumValues.includes("komur")) ||
     !existingCoalDataPath ||
-    !existingHouseholdKeyPath
+    !existingHouseholdKeyPath ||
+    !existingArchivedPath
   ) {
     delete mongoose.models.Petition;
   }

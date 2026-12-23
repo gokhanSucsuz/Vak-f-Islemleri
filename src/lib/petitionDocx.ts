@@ -392,11 +392,11 @@ function htmlToDocxChildren(html: string): Array<Paragraph | Table> {
   return blocks;
 }
 
-export async function downloadPetitionAsDocx(
+export async function buildPetitionDocxBlob(
   htmlContent: string,
-  fileBaseName: string,
-  staffInfo?: { name?: string; title?: string; role?: string; email?: string }
-) {
+  staffInfo?: { name?: string; title?: string; role?: string; email?: string },
+  cachedLogoBytes?: Uint8Array | null
+): Promise<Blob> {
   const children = htmlToDocxChildren(replaceSuperAdminLabel(htmlContent));
 
   const staffName = formatStaffDisplayName(
@@ -495,15 +495,21 @@ export async function downloadPetitionAsDocx(
   });
 
   try {
-    const res = await fetch("/logo-vakif.jpg");
-    if (res.ok) {
-      const arrayBuffer = await res.arrayBuffer();
+    let logoBytes: Uint8Array | null = cachedLogoBytes === undefined ? null : cachedLogoBytes;
+    if (cachedLogoBytes === undefined) {
+      const res = await fetch("/logo-vakif.jpg");
+      if (res.ok) {
+        const arrayBuffer = await res.arrayBuffer();
+        logoBytes = new Uint8Array(arrayBuffer);
+      }
+    }
+    if (logoBytes && logoBytes.byteLength > 0) {
       const logoParagraph = new Paragraph({
         alignment: AlignmentType.CENTER,
         spacing: { after: 140 },
         children: [
           new ImageRun({
-            data: new Uint8Array(arrayBuffer),
+            data: logoBytes,
             transformation: { width: 58, height: 58 },
             type: "jpg",
           }),
@@ -539,7 +545,15 @@ export async function downloadPetitionAsDocx(
     ],
   });
 
-  const blob = await Packer.toBlob(doc);
+  return Packer.toBlob(doc);
+}
+
+export async function downloadPetitionAsDocx(
+  htmlContent: string,
+  fileBaseName: string,
+  staffInfo?: { name?: string; title?: string; role?: string; email?: string }
+) {
+  const blob = await buildPetitionDocxBlob(htmlContent, staffInfo);
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   const safeName = (fileBaseName || "Dilekce").replace(/[\\/:*?"<>|]/g, "_");

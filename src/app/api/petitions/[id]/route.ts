@@ -204,11 +204,21 @@ export async function PUT(
     await dbConnect();
 
     const existing: any = await Petition.findById(id)
-      .select("createdBy createdAt petitionType coalData")
+      .select("createdBy createdAt petitionType coalData isArchived")
       .populate("createdBy", "name email title")
       .lean();
     if (!existing) {
       return NextResponse.json({ error: "Dilekçe bulunamadı" }, { status: 404 });
+    }
+
+    if (existing.isArchived) {
+      return NextResponse.json(
+        {
+          error:
+            "Arşivlenmiş kömür dilekçeleri düzenlenemez veya silinemez. Gerekirse önce arşivden çıkarın.",
+        },
+        { status: 400 }
+      );
     }
 
     if (!isPetitionOwnerOrAdmin(session.user, existing.createdBy)) {
@@ -317,11 +327,21 @@ export async function DELETE(
     await dbConnect();
 
     const existing: any = await Petition.findById(id)
-      .select("createdBy citizenName tcNo")
+      .select("createdBy citizenName tcNo isArchived")
       .populate("createdBy", "name email title")
       .lean();
     if (!existing) {
       return NextResponse.json({ error: "Dilekçe bulunamadı" }, { status: 404 });
+    }
+
+    if (existing.isArchived) {
+      return NextResponse.json(
+        {
+          error:
+            "Arşivlenmiş kömür dilekçeleri düzenlenemez veya silinemez. Gerekirse önce arşivden çıkarın.",
+        },
+        { status: 400 }
+      );
     }
 
     const userId = String((session.user as any)?.id || "");
