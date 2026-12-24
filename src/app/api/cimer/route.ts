@@ -134,6 +134,9 @@ export async function GET(req: Request) {
     const slaFilter = (searchParams.get("slaFilter") || "all").trim(); // all | green | amber | red
     const firstResponseFilter = (searchParams.get("firstResponseFilter") || "all").trim(); // all | entered | missing
     const search = (searchParams.get("search") || "").trim();
+    const searchField = (searchParams.get("searchField") || "all").trim(); // all | applicationNo | tcNo | applicantName
+    const dateFrom = (searchParams.get("dateFrom") || "").trim();
+    const dateTo = (searchParams.get("dateTo") || "").trim();
     const sortBy = (searchParams.get("sortBy") || "oldest_first").trim();
     const page = Math.max(parseInt(searchParams.get("page") || "1", 10) || 1, 1);
     const limit = Math.min(
@@ -217,13 +220,72 @@ export async function GET(req: Request) {
       filtered = filtered.filter((d) => !d.firstResponseEntered);
     }
 
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dateFrom)) {
+      const fromMs = new Date(`${dateFrom}T00:00:00`).getTime();
+      if (!Number.isNaN(fromMs)) {
+        filtered = filtered.filter((d) => {
+          const dt = new Date(d.applicationDate || d.createdAt).getTime();
+          return !Number.isNaN(dt) && dt >= fromMs;
+        });
+      }
+    }
+
+    if (/^\d{4}-\d{2}-\d{2}$/.test(dateTo)) {
+      const toMs = new Date(`${dateTo}T23:59:59.999`).getTime();
+      if (!Number.isNaN(toMs)) {
+        filtered = filtered.filter((d) => {
+          const dt = new Date(d.applicationDate || d.createdAt).getTime();
+          return !Number.isNaN(dt) && dt <= toMs;
+        });
+      }
+    }
+
+    const relevanceScore = (d: any): number => {
+      if (!search) return 0;
+      const cleanNoHash = normalizeTurkish(search.replace(/^#+/, "").trim());
+      const digitsOnly = search.replace(/\D/g, "");
+      const appNo = normalizeTurkish(String(d.applicationNo || "")).replace(/\s+/g, "");
+      const tc = String(d.tcNo || "").replace(/\D/g, "");
+      const name = normalizeTurkish(String(d.applicantName || ""));
+
+      if (appNo && cleanNoHash && appNo === cleanNoHash.replace(/\s+/g, "")) return 1000;
+      if (tc && digitsOnly && tc === digitsOnly) return 980;
+      if (name === cleanNoHash) return 900;
+      if (cleanNoHash && name.startsWith(cleanNoHash)) return 850;
+      if (cleanNoHash && appNo.startsWith(cleanNoHash.replace(/\s+/g, ""))) return 820;
+      if (digitsOnly && tc.startsWith(digitsOnly)) return 800;
+      if (cleanNoHash && name.includes(cleanNoHash)) return 600;
+      return 100;
+    };
+
     if (search) {
       const normSearch = normalizeTurkish(search.replace(/\s+/g, " "));
+      const cleanNoHash = normalizeTurkish(search.replace(/^#+/, "").trim());
       const tokens = normSearch.split(/\s+/).filter(Boolean);
+      const queryDigits = search.replace(/\D/g, "");
+
       filtered = filtered.filter((d) => {
+        const appNoRaw = String(d.applicationNo || "");
+        const appNoNorm = normalizeTurkish(appNoRaw).replace(/\s+/g, "");
+        const tcDigits = String(d.tcNo || "").replace(/\D/g, "");
+        const nameNorm = normalizeTurkish(String(d.applicantName || ""));
+
+        if (searchField === "applicationNo") {
+          const target = cleanNoHash.replace(/\s+/g, "");
+          return Boolean(target) && appNoNorm.includes(target);
+        }
+        if (searchField === "tcNo") {
+          return Boolean(queryDigits) && tcDigits.includes(queryDigits);
+        }
+        if (searchField === "applicantName") {
+          const nameTokens = cleanNoHash.split(/\s+/).filter(Boolean);
+          return nameTokens.every((t) => nameNorm.includes(t));
+        }
+
         const haystack = normalizeTurkish(
           [
-            d.applicationNo,
+            appNoRaw,
+            appNoRaw ? `#${appNoRaw}` : "",
             d.applicantName,
             d.tcNo,
             d.phone,
@@ -236,12 +298,19 @@ export async function GET(req: Request) {
             .filter(Boolean)
             .join(" ")
         );
-        return tokens.every((t) => haystack.includes(t));
+        return tokens.every((t) => {
+          const cleanToken = t.replace(/^#+/, "");
+          return haystack.includes(t) || (cleanToken && haystack.includes(cleanToken));
+        });
       });
     }
 
-    // Sıralama
+    // Sıralama (arama aktifken tam eşleşmeler en üstte)
     filtered.sort((a, b) => {
+      if (search) {
+        const scoreDiff = relevanceScore(b) - relevanceScore(a);
+        if (scoreDiff !== 0) return scoreDiff;
+      }
       const aStart = new Date(a.applicationDate || a.createdAt).getTime();
       const bStart = new Date(b.applicationDate || b.createdAt).getTime();
       if (sortBy === "newest_first") return bStart - aStart;
