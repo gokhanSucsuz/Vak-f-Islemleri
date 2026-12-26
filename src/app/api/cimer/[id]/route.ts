@@ -8,9 +8,10 @@ import Log from "@/models/Log";
 import {
   computeCimerAppNoBlindKey,
   enrichCimerDoc,
-  normalizeCimerAppNo,
   normalizePhoneDigits,
+  parseApplicationNumbers,
   parseValidDate,
+  resolveDocApplicationNumbers,
 } from "@/app/api/cimer/route";
 
 export async function PATCH(
@@ -54,10 +55,11 @@ export async function PATCH(
       doc.updatedBy = userId;
       await doc.save();
 
+      const loggedNums = resolveDocApplicationNumbers(doc).join(", #");
       void Log.create({
         userId,
         action: "CIMER_BASVURU_SONUCLANDIRILDI",
-        details: `CİMER başvurusu (#${doc.applicationNo}) - ${doc.applicantName} sonuçlandırıldı.`,
+        details: `CİMER başvurusu (#${loggedNums}) - ${doc.applicantName} sonuçlandırıldı.`,
       }).catch(() => {});
     } else if (action === "reopen") {
       doc.status = "in_review";
@@ -66,10 +68,11 @@ export async function PATCH(
       doc.updatedBy = userId;
       await doc.save();
 
+      const loggedNums = resolveDocApplicationNumbers(doc).join(", #");
       void Log.create({
         userId,
         action: "CIMER_BASVURU_TEKRAR_ACILDI",
-        details: `CİMER başvurusu (#${doc.applicationNo}) - ${doc.applicantName} tekrar incelemeye alındı.`,
+        details: `CİMER başvurusu (#${loggedNums}) - ${doc.applicantName} tekrar incelemeye alındı.`,
       }).catch(() => {});
     } else if (action === "toggleFirstResponse") {
       const entered = Boolean(body.firstResponseEntered);
@@ -93,22 +96,27 @@ export async function PATCH(
       doc.updatedBy = userId;
       await doc.save();
 
+      const loggedNums = resolveDocApplicationNumbers(doc).join(", #");
       void Log.create({
         userId,
         action: "CIMER_ILK_CEVAP_GUNCELLENDI",
-        details: `CİMER başvurusu (#${doc.applicationNo}) ilk cevap durumu güncellendi: ${entered ? "Girildi" : "Girilmedi"}.`,
+        details: `CİMER başvurusu (#${loggedNums}) ilk cevap durumu güncellendi: ${entered ? "Girildi" : "Girilmedi"}.`,
       }).catch(() => {});
     } else {
-      const applicationNo = normalizeCimerAppNo(body.applicationNo);
+      const applicationNumbers = parseApplicationNumbers(
+        body.applicationNumbers,
+        body.applicationNo
+      );
+      const applicationNo = applicationNumbers[0] || "";
       const applicantName = String(body.applicantName || "")
         .replace(/\s+/g, " ")
         .trim()
         .toLocaleUpperCase("tr-TR")
         .slice(0, 160);
 
-      if (!applicationNo) {
+      if (applicationNumbers.length === 0 || !applicationNo) {
         return NextResponse.json(
-          { error: "CİMER başvuru numarası zorunludur." },
+          { error: "En az bir CİMER başvuru numarası zorunludur." },
           { status: 400 }
         );
       }
@@ -119,18 +127,31 @@ export async function PATCH(
         );
       }
 
-      const applicationNoKey = computeCimerAppNoBlindKey(applicationNo);
-      if (applicationNoKey) {
-        const dup = await CimerApplication.findOne({
+      const applicationNoKeys = applicationNumbers
+        .map((num) => computeCimerAppNoBlindKey(num))
+        .filter((k): k is string => Boolean(k));
+      const applicationNoKey = applicationNoKeys[0];
+      if (applicationNoKeys.length > 0) {
+        const dup: any = await CimerApplication.findOne({
           _id: { $ne: doc._id },
-          applicationNoKey,
+          $or: [
+            { applicationNoKey: { $in: applicationNoKeys } },
+            { applicationNoKeys: { $in: applicationNoKeys } },
+          ],
         })
-          .select("_id")
+          .select("_id applicationNo applicationNumbers")
           .lean();
         if (dup) {
+          const dupNums = resolveDocApplicationNumbers(dup);
+          const dupSet = new Set(dupNums.map((n) => n.replace(/\s+/g, "")));
+          const conflicts = applicationNumbers.filter((n) =>
+            dupSet.has(n.replace(/\s+/g, ""))
+          );
+          const conflictLabel =
+            conflicts.length > 0 ? conflicts.join(", #") : applicationNo;
           return NextResponse.json(
             {
-              error: `Bu başvuru numarası (#${applicationNo}) başka bir kayıtta zaten kullanılmaktadır.`,
+              error: `Bu başvuru numarası (#${conflictLabel}) başka bir kayıtta zaten kullanılmaktadır.`,
               code: "DUPLICATE_APPLICATION_NO",
             },
             { status: 409 }
@@ -139,7 +160,10 @@ export async function PATCH(
       }
 
       doc.applicationNo = applicationNo;
+      doc.applicationNumbers = applicationNumbers;
+      doc.markModified("applicationNumbers");
       if (applicationNoKey) doc.applicationNoKey = applicationNoKey;
+      doc.applicationNoKeys = applicationNoKeys;
       doc.applicationDate = parseValidDate(body.applicationDate, doc.applicationDate);
       doc.applicantName = applicantName;
       doc.tcNo = String(body.tcNo || "").replace(/\D/g, "").slice(0, 11);
@@ -184,7 +208,7 @@ export async function PATCH(
         if (err?.code === 11000) {
           return NextResponse.json(
             {
-              error: `Bu başvuru numarası (#${applicationNo}) başka bir kayıtta zaten kullanılmaktadır.`,
+              error: `Girilen başvuru numaralarından biri (#${applicationNumbers.join(", #")}) başka bir kayıtta zaten kullanılmaktadır.`,
               code: "DUPLICATE_APPLICATION_NO",
             },
             { status: 409 }
@@ -196,7 +220,7 @@ export async function PATCH(
       void Log.create({
         userId,
         action: "CIMER_BASVURU_GUNCELLENDI",
-        details: `CİMER başvurusu (#${doc.applicationNo}) - ${doc.applicantName} güncellendi.`,
+        details: `CİMER başvurusu (#${applicationNumbers.join(", #")}) - ${doc.applicantName} güncellendi.`,
       }).catch(() => {});
     }
 
@@ -234,7 +258,7 @@ export async function DELETE(
 
     await dbConnect();
     const existing: any = await CimerApplication.findById(id)
-      .select("createdBy applicationNo applicantName")
+      .select("createdBy applicationNo applicationNumbers applicantName")
       .lean();
     if (!existing) {
       return NextResponse.json({ error: "CİMER başvurusu bulunamadı." }, { status: 404 });
@@ -252,10 +276,11 @@ export async function DELETE(
 
     await CimerApplication.findByIdAndDelete(id);
 
+    const deletedNums = resolveDocApplicationNumbers(existing).join(", #");
     void Log.create({
       userId,
       action: "CIMER_BASVURU_SILINDI",
-      details: `CİMER başvurusu (#${existing.applicationNo}) - ${existing.applicantName} silindi.`,
+      details: `CİMER başvurusu (#${deletedNums}) - ${existing.applicantName} silindi.`,
     }).catch(() => {});
 
     return NextResponse.json({ success: true });

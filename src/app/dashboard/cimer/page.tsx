@@ -50,9 +50,23 @@ interface StaffRef {
   role?: string;
 }
 
+interface RelatedActiveCimer {
+  _id: string;
+  applicationNo: string;
+  applicationNumbers: string[];
+  applicationDate: string;
+  elapsedDays: number;
+  slaLevel: string;
+}
+
 interface CimerRecord {
   _id: string;
   applicationNo: string;
+  applicationNumbers: string[];
+  applicationCount?: number;
+  hasMultipleApplications?: boolean;
+  totalActiveAppNoCount?: number;
+  relatedActiveApplications?: RelatedActiveCimer[];
   applicationDate: string;
   applicantName: string;
   tcNo: string;
@@ -108,7 +122,8 @@ const EMPTY_STATS: CimerStats = {
 };
 
 interface CimerFormState {
-  applicationNo: string;
+  applicationNumbers: string[];
+  applicationNoDraft: string;
   applicationDate: string;
   applicantName: string;
   tcNo: string;
@@ -201,10 +216,37 @@ function highlightMatch(text: string, query: string): React.ReactNode {
   }
 }
 
+function parseClientAppNumbers(raw: string): string[] {
+  if (!raw) return [];
+  const parts = raw.split(/[\r\n,;|]+|\s+/);
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const p of parts) {
+    const cleaned = p
+      .replace(/^#+/, "")
+      .trim()
+      .toLocaleUpperCase("tr-TR")
+      .slice(0, 64);
+    const key = cleaned.replace(/\s+/g, "");
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push(cleaned);
+  }
+  return out;
+}
+
+function getRecordAppNumbers(rec: Pick<CimerRecord, "applicationNo" | "applicationNumbers">): string[] {
+  if (Array.isArray(rec.applicationNumbers) && rec.applicationNumbers.length > 0) {
+    return rec.applicationNumbers;
+  }
+  return rec.applicationNo ? [rec.applicationNo] : [];
+}
+
 function buildEmptyForm(): CimerFormState {
   const today = toInputDateValue(new Date());
   return {
-    applicationNo: "",
+    applicationNumbers: [],
+    applicationNoDraft: "",
     applicationDate: today,
     applicantName: "",
     tcNo: "",
@@ -299,6 +341,7 @@ export default function CimerPage() {
   );
   const [completeSummary, setCompleteSummary] = useState("");
   const [completeMarkFirstResp, setCompleteMarkFirstResp] = useState(true);
+  const [completeMultiConfirmed, setCompleteMultiConfirmed] = useState(false);
   const [savingComplete, setSavingComplete] = useState(false);
 
   // First Response Modal
@@ -408,7 +451,8 @@ export default function CimerPage() {
   const openEditModal = (rec: CimerRecord) => {
     setEditingRecord(rec);
     setFormState({
-      applicationNo: rec.applicationNo || "",
+      applicationNumbers: [...getRecordAppNumbers(rec)],
+      applicationNoDraft: "",
       applicationDate: toInputDateValue(rec.applicationDate || rec.createdAt),
       applicantName: rec.applicantName || "",
       tcNo: rec.tcNo || "",
@@ -426,11 +470,61 @@ export default function CimerPage() {
     setIsFormModalOpen(true);
   };
 
+  const handleAddDraftAppNumbers = () => {
+    const incoming = parseClientAppNumbers(formState.applicationNoDraft);
+    if (incoming.length === 0) return;
+    setFormState((prev) => {
+      const existingKeys = new Set(
+        prev.applicationNumbers.map((n) => n.replace(/\s+/g, ""))
+      );
+      const merged = [...prev.applicationNumbers];
+      let skipped = 0;
+      for (const n of incoming) {
+        const key = n.replace(/\s+/g, "");
+        if (existingKeys.has(key)) {
+          skipped++;
+          continue;
+        }
+        if (merged.length >= 30) break;
+        existingKeys.add(key);
+        merged.push(n);
+      }
+      if (skipped > 0) {
+        toast(`${skipped} adet tekrar eden başvuru numarası atlandı.`);
+      }
+      return {
+        ...prev,
+        applicationNumbers: merged,
+        applicationNoDraft: "",
+      };
+    });
+  };
+
+  const handleRemoveAppNumber = (numToRemove: string) => {
+    setFormState((prev) => ({
+      ...prev,
+      applicationNumbers: prev.applicationNumbers.filter((n) => n !== numToRemove),
+    }));
+  };
+
   const handleSaveForm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (savingForm) return;
-    if (!formState.applicationNo.trim()) {
-      toast.error("Lütfen CİMER başvuru numarasını girin.");
+    const draftNums = parseClientAppNumbers(formState.applicationNoDraft);
+    const mergedKeys = new Set(
+      formState.applicationNumbers.map((n) => n.replace(/\s+/g, ""))
+    );
+    const finalAppNumbers = [...formState.applicationNumbers];
+    for (const n of draftNums) {
+      const k = n.replace(/\s+/g, "");
+      if (!mergedKeys.has(k) && finalAppNumbers.length < 30) {
+        mergedKeys.add(k);
+        finalAppNumbers.push(n);
+      }
+    }
+
+    if (finalAppNumbers.length === 0) {
+      toast.error("Lütfen en az bir CİMER başvuru numarası girin.");
       return;
     }
     if (!formState.applicantName.trim()) {
@@ -440,9 +534,11 @@ export default function CimerPage() {
 
     setSavingForm(true);
     try {
+      const { applicationNoDraft: _draft, ...restForm } = formState;
       const payload = {
-        ...formState,
-        applicationNo: formState.applicationNo.trim(),
+        ...restForm,
+        applicationNo: finalAppNumbers[0],
+        applicationNumbers: finalAppNumbers,
         applicantName: formState.applicantName.trim().toLocaleUpperCase("tr-TR"),
         tcNo: formState.tcNo.replace(/\D/g, "").slice(0, 11),
         phone: normalizePhoneDigits(formState.phone),
@@ -462,10 +558,11 @@ export default function CimerPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || "Kayıt işlemi başarısız.");
 
+      const savedCount = finalAppNumbers.length;
       toast.success(
         editingRecord
-          ? `CİMER başvurusu (#${data.application?.applicationNo}) güncellendi.`
-          : `CİMER başvurusu (#${data.application?.applicationNo}) kaydedildi.`
+          ? `CİMER başvurusu (${savedCount > 1 ? `${savedCount} başvuru no` : `#${data.application?.applicationNo}`}) güncellendi.`
+          : `CİMER başvurusu (${savedCount > 1 ? `${savedCount} başvuru no` : `#${data.application?.applicationNo}`}) kaydedildi.`
       );
       setIsFormModalOpen(false);
       await fetchApplications();
@@ -481,11 +578,20 @@ export default function CimerPage() {
     setCompleteDate(toInputDateValue(new Date()));
     setCompleteSummary(rec.resultSummary || "");
     setCompleteMarkFirstResp(!rec.firstResponseEntered);
+    setCompleteMultiConfirmed(false);
   };
 
   const handleConfirmComplete = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!completeTarget || savingComplete) return;
+    const targetNums = getRecordAppNumbers(completeTarget);
+    const hasRelated = (completeTarget.relatedActiveApplications?.length || 0) > 0;
+    if ((targetNums.length > 1 || hasRelated) && !completeMultiConfirmed) {
+      toast.error(
+        "Birden fazla başvuru uyarısını okuyup onay kutusunu işaretlemeniz gerekiyor."
+      );
+      return;
+    }
     setSavingComplete(true);
     try {
       const res = await fetch(`/api/cimer/${completeTarget._id}`, {
@@ -633,7 +739,8 @@ export default function CimerPage() {
       const XLSX = await import("xlsx");
       const rows = list.map((r, i) => ({
         "Sıra": i + 1,
-        "Başvuru No": r.applicationNo,
+        "Başvuru No": getRecordAppNumbers(r).join(", "),
+        "Başvuru Sayısı": getRecordAppNumbers(r).length,
         "Başvuru Tarihi": formatDateDotTR(r.applicationDate),
         "Durum": r.status === "completed" ? "Sonuçlandı" : "İnceleme Sürecinde",
         "Geçen Süre (Gün)": r.elapsedDays,
@@ -1291,8 +1398,26 @@ export default function CimerPage() {
                   />
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <div className="font-mono text-xs font-black text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md inline-block">
-                        #{highlightMatch(rec.applicationNo, debouncedSearch.replace(/^#+/, ""))}
+                      <div className="flex flex-wrap items-center gap-1">
+                        {getRecordAppNumbers(rec).map((num) => (
+                          <span
+                            key={num}
+                            className="font-mono text-xs font-black text-blue-700 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-md inline-block"
+                          >
+                            #{highlightMatch(num, debouncedSearch.replace(/^#+/, ""))}
+                          </span>
+                        ))}
+                        {getRecordAppNumbers(rec).length > 1 && (
+                          <span className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black inline-flex items-center gap-0.5">
+                            <AlertTriangle className="w-2.5 h-2.5" />
+                            {getRecordAppNumbers(rec).length} Başvuru
+                          </span>
+                        )}
+                        {(rec.relatedActiveApplications?.length || 0) > 0 && (
+                          <span className="px-1.5 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300 text-[10px] font-black">
+                            +{rec.relatedActiveApplications?.length} diğer aktif
+                          </span>
+                        )}
                       </div>
                       <div className="text-sm font-extrabold text-slate-900 mt-1 uppercase">
                         {highlightMatch(rec.applicantName, debouncedSearch)}
@@ -1446,8 +1571,32 @@ export default function CimerPage() {
                             className={`absolute left-0 top-0 bottom-0 w-1.5 ${sla.barClass}`}
                             aria-hidden="true"
                           />
-                          <div className="font-mono text-xs sm:text-[13px] font-black text-blue-800 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-lg inline-block tabular-nums">
-                            #{highlightMatch(rec.applicationNo, debouncedSearch.replace(/^#+/, ""))}
+                          <div className="flex flex-col items-start gap-1">
+                            {getRecordAppNumbers(rec).map((num) => (
+                              <span
+                                key={num}
+                                className="font-mono text-xs font-black text-blue-800 bg-blue-50 border border-blue-200 px-2 py-0.5 rounded-lg inline-block tabular-nums"
+                              >
+                                #{highlightMatch(num, debouncedSearch.replace(/^#+/, ""))}
+                              </span>
+                            ))}
+                            {getRecordAppNumbers(rec).length > 1 && (
+                              <span
+                                className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black inline-flex items-center gap-0.5"
+                                title="Bu kayıtta birden fazla CİMER başvuru numarası takip edilmektedir"
+                              >
+                                <AlertTriangle className="w-2.5 h-2.5 shrink-0" />
+                                <span>{getRecordAppNumbers(rec).length} Başvuru</span>
+                              </span>
+                            )}
+                            {(rec.relatedActiveApplications?.length || 0) > 0 && (
+                              <span
+                                className="px-1.5 py-0.5 rounded-md bg-rose-100 text-rose-800 border border-rose-300 text-[10px] font-black"
+                                title="Bu vatandaşın aktif incelemede olan başka CİMER kayıtları da mevcuttur"
+                              >
+                                +{rec.relatedActiveApplications?.length} diğer aktif
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px] font-semibold text-slate-500 mt-1 flex items-center gap-1 tabular-nums">
                             <Calendar className="w-3 h-3 text-slate-400" />
@@ -1759,24 +1908,74 @@ export default function CimerPage() {
             </div>
 
             <div className="p-5 space-y-4 text-xs sm:text-sm max-h-[75vh] overflow-y-auto">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-extrabold text-slate-700 mb-1">
-                    CİMER Başvuru Numarası *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={formState.applicationNo}
-                    onChange={(e) =>
-                      setFormState((p) => ({
-                        ...p,
-                        applicationNo: e.target.value.toLocaleUpperCase("tr-TR"),
-                      }))
-                    }
-                    placeholder="Örn: 2601234567"
-                    className="w-full h-9.5 px-3 rounded-xl border border-slate-300 font-mono font-bold text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/20"
-                  />
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="sm:col-span-2">
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-extrabold text-slate-700">
+                      CİMER Başvuru Numarası / Numaraları *
+                    </label>
+                    {formState.applicationNumbers.length > 0 && (
+                      <span className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-800 border border-blue-200 text-[10.5px] font-black tabular-nums">
+                        {formState.applicationNumbers.length} Başvuru No
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      value={formState.applicationNoDraft}
+                      onChange={(e) =>
+                        setFormState((p) => ({
+                          ...p,
+                          applicationNoDraft: e.target.value.toLocaleUpperCase("tr-TR"),
+                        }))
+                      }
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleAddDraftAppNumbers();
+                        }
+                      }}
+                      placeholder="Örn: 2601234567 (virgül/boşluk ile çoklu yapıştırılabilir)"
+                      className="flex-1 h-9.5 px-3 rounded-xl border border-slate-300 font-mono font-bold text-slate-900 focus:outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-500/20"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddDraftAppNumbers}
+                      className="h-9.5 px-3 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-extrabold inline-flex items-center gap-1 shrink-0 transition-colors"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Ekle</span>
+                    </button>
+                  </div>
+                  {formState.applicationNumbers.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {formState.applicationNumbers.map((num, idx) => (
+                        <span
+                          key={num}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 text-blue-900 border border-blue-200 font-mono text-xs font-black"
+                        >
+                          <span>#{num}</span>
+                          {idx === 0 && formState.applicationNumbers.length > 1 && (
+                            <span className="text-[9.5px] font-sans font-bold text-blue-600">
+                              (Ana)
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveAppNumber(num)}
+                            aria-label={`${num} numarasını kaldır`}
+                            className="ml-0.5 p-0.5 rounded hover:bg-red-100 text-blue-700 hover:text-red-700 transition-colors"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  <p className="mt-1 text-[10.5px] text-slate-500">
+                    Aynı vatandaşın birden fazla başvurusu varsa tek tek ekleyebilir veya virgül/boşlukla ayırarak yapıştırıp <strong>Ekle</strong>&apos;ye basabilirsiniz.
+                  </p>
                 </div>
                 <div>
                   <label className="block text-xs font-extrabold text-slate-700 mb-1">
@@ -1998,7 +2197,24 @@ export default function CimerPage() {
                 </div>
 
                 {formState.status === "completed" && (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <div className="space-y-2.5">
+                    {(formState.applicationNumbers.length > 1 ||
+                      (editingRecord?.relatedActiveApplications?.length || 0) > 0) && (
+                      <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs flex items-start gap-2">
+                        <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                        <div className="leading-snug">
+                          <strong>Dikkat:</strong> Bu vatandaşın birden fazla başvurusu bulunuyor
+                          {formState.applicationNumbers.length > 1
+                            ? ` (bu kayıtta ${formState.applicationNumbers.length} adet başvuru no)`
+                            : ""}
+                          {(editingRecord?.relatedActiveApplications?.length || 0) > 0
+                            ? ` ve aktif incelemede ${editingRecord?.relatedActiveApplications?.length} adet başka kaydı mevcut`
+                            : ""}
+                          . Sonuçlandırmadan önce tüm başvuru numaralarını kontrol ediniz.
+                        </div>
+                      </div>
+                    )}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                     <div>
                       <label className="block text-[11px] font-bold text-slate-700 mb-1">
                         Sonuçlanma Tarihi
@@ -2032,6 +2248,7 @@ export default function CimerPage() {
                         className="w-full h-9 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-medium"
                       />
                     </div>
+                  </div>
                   </div>
                 )}
               </div>
@@ -2096,6 +2313,80 @@ export default function CimerPage() {
             </div>
 
             <div className="p-5 space-y-3.5 text-xs sm:text-sm">
+              {(() => {
+                const targetNums = getRecordAppNumbers(completeTarget);
+                const related = completeTarget.relatedActiveApplications || [];
+                const isMulti = targetNums.length > 1 || related.length > 0;
+                if (!isMulti) return null;
+                return (
+                  <div className="p-3.5 rounded-xl bg-amber-50 border-2 border-amber-400 text-amber-950 space-y-2.5">
+                    <div className="flex items-start gap-2">
+                      <AlertTriangle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
+                      <div>
+                        <h4 className="text-xs sm:text-sm font-black text-red-900">
+                          Dikkat: Bu Vatandaşın Birden Fazla Başvurusu Bulunuyor!
+                        </h4>
+                        <p className="text-[11px] text-amber-900 mt-0.5 leading-snug">
+                          Hiçbir başvurunun cevapsız kalmaması için lütfen aşağıdaki tüm başvuru numaralarını CİMER üzerinde kontrol ediniz.
+                        </p>
+                      </div>
+                    </div>
+
+                    {targetNums.length > 1 && (
+                      <div className="bg-white/90 rounded-lg border border-amber-200 p-2.5">
+                        <div className="text-[10.5px] font-extrabold uppercase text-amber-900 mb-1.5">
+                          Bu kayıttaki başvuru numaraları ({targetNums.length} adet):
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {targetNums.map((num) => (
+                            <span
+                              key={num}
+                              className="px-2 py-0.5 rounded-md bg-blue-50 text-blue-900 border border-blue-200 font-mono text-[11px] font-black"
+                            >
+                              #{num}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {related.length > 0 && (
+                      <div className="bg-white/90 rounded-lg border border-rose-200 p-2.5">
+                        <div className="text-[10.5px] font-extrabold uppercase text-rose-800 mb-1.5">
+                          Aynı vatandaşın aktif incelemedeki diğer kayıtları ({related.length} kayıt):
+                        </div>
+                        <ul className="space-y-1">
+                          {related.map((rel) => (
+                            <li
+                              key={rel._id}
+                              className="text-[11px] font-semibold text-slate-800 flex flex-wrap items-center justify-between gap-1"
+                            >
+                              <span className="font-mono font-bold text-rose-800">
+                                #{(rel.applicationNumbers || [rel.applicationNo]).join(", #")}
+                              </span>
+                              <span className="text-[10.5px] text-slate-500 tabular-nums">
+                                {formatDateDotTR(rel.applicationDate)} ({rel.elapsedDays} gün)
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    <label className="flex items-start gap-2 pt-0.5 cursor-pointer text-[11px] font-extrabold text-red-950">
+                      <input
+                        type="checkbox"
+                        checked={completeMultiConfirmed}
+                        onChange={(e) => setCompleteMultiConfirmed(e.target.checked)}
+                        className="mt-0.5 w-4 h-4 rounded border-amber-500 text-emerald-600 focus:ring-emerald-500"
+                      />
+                      <span>
+                        Bu vatandaşa ait tüm başvuru numaralarını kontrol ettim, sonuçlandırmayı onaylıyorum.
+                      </span>
+                    </label>
+                  </div>
+                );
+              })()}
               <div>
                 <label className="block text-xs font-extrabold text-slate-700 mb-1">
                   Sonuçlanma Tarihi
@@ -2142,8 +2433,13 @@ export default function CimerPage() {
                 </button>
                 <button
                   type="submit"
-                  disabled={savingComplete}
-                  className="h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold disabled:opacity-50"
+                  disabled={
+                    savingComplete ||
+                    ((getRecordAppNumbers(completeTarget).length > 1 ||
+                      (completeTarget.relatedActiveApplications?.length || 0) > 0) &&
+                      !completeMultiConfirmed)
+                  }
+                  className="h-9 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {savingComplete ? "Kaydediliyor..." : "Sonuçlandır"}
                 </button>

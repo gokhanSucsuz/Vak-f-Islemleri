@@ -5,6 +5,7 @@ import { authOptions } from "@/lib/authOptions";
 import dbConnect from "@/lib/db";
 import CimerApplication from "@/models/CimerApplication";
 import Log from "@/models/Log";
+import { decryptJson } from "@/lib/encryption";
 import { normalizeTurkish } from "@/lib/turkish";
 
 export type CimerSlaLevel = "green" | "amber" | "red" | "completed";
@@ -14,9 +15,60 @@ export function normalizeCimerAppNo(raw: unknown): string {
   return String(raw)
     .replace(/[\r\n\t]+/g, " ")
     .replace(/\s+/g, " ")
+    .replace(/^#+/, "")
     .trim()
     .toLocaleUpperCase("tr-TR")
     .slice(0, 64);
+}
+
+export function parseApplicationNumbers(
+  rawNumbers: unknown,
+  rawPrimary?: unknown
+): string[] {
+  const candidates: string[] = [];
+  const pushFromValue = (val: unknown) => {
+    if (val === null || val === undefined) return;
+    if (Array.isArray(val)) {
+      for (const item of val) pushFromValue(item);
+      return;
+    }
+    const str = String(val).trim();
+    if (!str) return;
+    const parts = str.split(/[\r\n,;|]+|\s+/);
+    for (const part of parts) {
+      const cleaned = normalizeCimerAppNo(part);
+      if (cleaned) candidates.push(cleaned);
+    }
+  };
+
+  pushFromValue(rawNumbers);
+  pushFromValue(rawPrimary);
+
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const num of candidates) {
+    const key = num.replace(/\s+/g, "");
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    unique.push(num);
+    if (unique.length >= 30) break;
+  }
+  return unique;
+}
+
+export function resolveDocApplicationNumbers(doc: any): string[] {
+  if (!doc) return [];
+  const rawArr =
+    doc.applicationNumbers &&
+    typeof doc.applicationNumbers === "object" &&
+    (doc.applicationNumbers as any).__enc
+      ? decryptJson(doc.applicationNumbers)
+      : doc.applicationNumbers;
+  if (Array.isArray(rawArr) && rawArr.length > 0) {
+    const parsed = parseApplicationNumbers(rawArr);
+    if (parsed.length > 0) return parsed;
+  }
+  return parseApplicationNumbers(doc.applicationNo);
 }
 
 export function computeCimerAppNoBlindKey(appNo: string): string | undefined {
@@ -111,9 +163,13 @@ export function computeCimerSla(doc: {
 
 export function enrichCimerDoc(doc: any) {
   const sla = computeCimerSla(doc);
+  const applicationNumbers = resolveDocApplicationNumbers(doc);
   return {
     ...doc,
     _id: String(doc._id),
+    applicationNo: applicationNumbers[0] || doc.applicationNo || "",
+    applicationNumbers,
+    applicationCount: applicationNumbers.length,
     elapsedDays: sla.elapsedDays,
     slaLevel: sla.slaLevel,
     waitingLabel: sla.waitingLabel,
@@ -151,7 +207,61 @@ export async function GET(req: Request) {
       .populate("completedBy", "name email role")
       .lean();
 
-    const enrichedAll = rawDocs.map(enrichCimerDoc);
+    const enrichedBase = rawDocs.map(enrichCimerDoc);
+
+    // Aynı vatandaşın birden fazla aktif başvuru kaydı varsa ilişkilendir
+    const activeByTc = new Map<string, any[]>();
+    const activeByName = new Map<string, any[]>();
+    for (const item of enrichedBase) {
+      if (item.status !== "in_review") continue;
+      const tcDigits = String(item.tcNo || "").replace(/\D/g, "");
+      if (tcDigits.length === 11) {
+        const list = activeByTc.get(tcDigits) || [];
+        list.push(item);
+        activeByTc.set(tcDigits, list);
+      } else {
+        const normName = normalizeTurkish(String(item.applicantName || "").replace(/\s+/g, " ").trim());
+        if (normName) {
+          const list = activeByName.get(normName) || [];
+          list.push(item);
+          activeByName.set(normName, list);
+        }
+      }
+    }
+
+    const enrichedAll = enrichedBase.map((item) => {
+      const tcDigits = String(item.tcNo || "").replace(/\D/g, "");
+      let peers: any[] = [];
+      if (tcDigits.length === 11) {
+        peers = activeByTc.get(tcDigits) || [];
+      } else {
+        const normName = normalizeTurkish(String(item.applicantName || "").replace(/\s+/g, " ").trim());
+        if (normName) peers = activeByName.get(normName) || [];
+      }
+      const relatedActiveApplications = peers
+        .filter((p) => p._id !== item._id)
+        .map((p) => ({
+          _id: p._id,
+          applicationNo: p.applicationNo,
+          applicationNumbers: p.applicationNumbers,
+          applicationDate: p.applicationDate || p.createdAt,
+          elapsedDays: p.elapsedDays,
+          slaLevel: p.slaLevel,
+        }));
+      const relatedAppNoCount = relatedActiveApplications.reduce(
+        (sum, r) => sum + (Array.isArray(r.applicationNumbers) ? r.applicationNumbers.length : 1),
+        0
+      );
+      const hasMultipleApplications =
+        item.applicationNumbers.length > 1 || relatedActiveApplications.length > 0;
+      return {
+        ...item,
+        relatedActiveApplications,
+        hasMultipleApplications,
+        totalActiveAppNoCount:
+          (item.status === "in_review" ? item.applicationNumbers.length : 0) + relatedAppNoCount,
+      };
+    });
 
     // KPI & İstatistikler (tüm kayıtlar üzerinden)
     let inReviewCount = 0;
@@ -243,16 +353,22 @@ export async function GET(req: Request) {
     const relevanceScore = (d: any): number => {
       if (!search) return 0;
       const cleanNoHash = normalizeTurkish(search.replace(/^#+/, "").trim());
+      const cleanCompact = cleanNoHash.replace(/\s+/g, "");
       const digitsOnly = search.replace(/\D/g, "");
-      const appNo = normalizeTurkish(String(d.applicationNo || "")).replace(/\s+/g, "");
+      const appNumbers: string[] = Array.isArray(d.applicationNumbers) && d.applicationNumbers.length > 0
+        ? d.applicationNumbers
+        : [String(d.applicationNo || "")];
+      const appNosNorm = appNumbers.map((n) =>
+        normalizeTurkish(String(n || "")).replace(/\s+/g, "")
+      );
       const tc = String(d.tcNo || "").replace(/\D/g, "");
       const name = normalizeTurkish(String(d.applicantName || ""));
 
-      if (appNo && cleanNoHash && appNo === cleanNoHash.replace(/\s+/g, "")) return 1000;
+      if (cleanCompact && appNosNorm.some((n) => n && n === cleanCompact)) return 1000;
       if (tc && digitsOnly && tc === digitsOnly) return 980;
       if (name === cleanNoHash) return 900;
       if (cleanNoHash && name.startsWith(cleanNoHash)) return 850;
-      if (cleanNoHash && appNo.startsWith(cleanNoHash.replace(/\s+/g, ""))) return 820;
+      if (cleanCompact && appNosNorm.some((n) => n && n.startsWith(cleanCompact))) return 820;
       if (digitsOnly && tc.startsWith(digitsOnly)) return 800;
       if (cleanNoHash && name.includes(cleanNoHash)) return 600;
       return 100;
@@ -265,14 +381,18 @@ export async function GET(req: Request) {
       const queryDigits = search.replace(/\D/g, "");
 
       filtered = filtered.filter((d) => {
-        const appNoRaw = String(d.applicationNo || "");
-        const appNoNorm = normalizeTurkish(appNoRaw).replace(/\s+/g, "");
+        const appNumbers: string[] = Array.isArray(d.applicationNumbers) && d.applicationNumbers.length > 0
+          ? d.applicationNumbers
+          : [String(d.applicationNo || "")];
+        const appNosNorm = appNumbers.map((n) =>
+          normalizeTurkish(String(n || "")).replace(/\s+/g, "")
+        );
         const tcDigits = String(d.tcNo || "").replace(/\D/g, "");
         const nameNorm = normalizeTurkish(String(d.applicantName || ""));
 
         if (searchField === "applicationNo") {
           const target = cleanNoHash.replace(/\s+/g, "");
-          return Boolean(target) && appNoNorm.includes(target);
+          return Boolean(target) && appNosNorm.some((n) => n.includes(target));
         }
         if (searchField === "tcNo") {
           return Boolean(queryDigits) && tcDigits.includes(queryDigits);
@@ -284,8 +404,8 @@ export async function GET(req: Request) {
 
         const haystack = normalizeTurkish(
           [
-            appNoRaw,
-            appNoRaw ? `#${appNoRaw}` : "",
+            ...appNumbers,
+            ...appNumbers.map((n) => (n ? `#${n}` : "")),
             d.applicantName,
             d.tcNo,
             d.phone,
@@ -373,16 +493,20 @@ export async function POST(req: Request) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const applicationNo = normalizeCimerAppNo(body.applicationNo);
+    const applicationNumbers = parseApplicationNumbers(
+      body.applicationNumbers,
+      body.applicationNo
+    );
+    const applicationNo = applicationNumbers[0] || "";
     const applicantName = String(body.applicantName || "")
       .replace(/\s+/g, " ")
       .trim()
       .toLocaleUpperCase("tr-TR")
       .slice(0, 160);
 
-    if (!applicationNo) {
+    if (applicationNumbers.length === 0 || !applicationNo) {
       return NextResponse.json(
-        { error: "CİMER başvuru numarası zorunludur." },
+        { error: "En az bir CİMER başvuru numarası zorunludur." },
         { status: 400 }
       );
     }
@@ -393,7 +517,10 @@ export async function POST(req: Request) {
       );
     }
 
-    const applicationNoKey = computeCimerAppNoBlindKey(applicationNo);
+    const applicationNoKeys = applicationNumbers
+      .map((num) => computeCimerAppNoBlindKey(num))
+      .filter((k): k is string => Boolean(k));
+    const applicationNoKey = applicationNoKeys[0];
     const tcNo = String(body.tcNo || "").replace(/\D/g, "").slice(0, 11);
     const phone = normalizePhoneDigits(body.phone);
     const address = String(body.address || "").trim().slice(0, 500);
@@ -417,14 +544,26 @@ export async function POST(req: Request) {
 
     await dbConnect();
 
-    if (applicationNoKey) {
-      const existing = await CimerApplication.findOne({ applicationNoKey })
-        .select("_id")
+    if (applicationNoKeys.length > 0) {
+      const existing: any = await CimerApplication.findOne({
+        $or: [
+          { applicationNoKey: { $in: applicationNoKeys } },
+          { applicationNoKeys: { $in: applicationNoKeys } },
+        ],
+      })
+        .select("_id applicationNo applicationNumbers")
         .lean();
       if (existing) {
+        const existingNums = resolveDocApplicationNumbers(existing);
+        const existingSet = new Set(existingNums.map((n) => n.replace(/\s+/g, "")));
+        const conflicts = applicationNumbers.filter((n) =>
+          existingSet.has(n.replace(/\s+/g, ""))
+        );
+        const conflictLabel =
+          conflicts.length > 0 ? conflicts.join(", ") : applicationNo;
         return NextResponse.json(
           {
-            error: `Bu başvuru numarası (#${applicationNo}) sistemde zaten kayıtlıdır.`,
+            error: `Bu başvuru numarası (#${conflictLabel}) sistemde zaten kayıtlıdır.`,
             code: "DUPLICATE_APPLICATION_NO",
           },
           { status: 409 }
@@ -436,7 +575,9 @@ export async function POST(req: Request) {
     try {
       created = await CimerApplication.create({
         applicationNo,
+        applicationNumbers,
         ...(applicationNoKey ? { applicationNoKey } : {}),
+        applicationNoKeys,
         applicationDate,
         applicantName,
         tcNo,
@@ -458,7 +599,7 @@ export async function POST(req: Request) {
       if (err?.code === 11000) {
         return NextResponse.json(
           {
-            error: `Bu başvuru numarası (#${applicationNo}) sistemde zaten kayıtlıdır.`,
+            error: `Girilen başvuru numaralarından biri (#${applicationNumbers.join(", #")}) sistemde zaten kayıtlıdır.`,
             code: "DUPLICATE_APPLICATION_NO",
           },
           { status: 409 }
@@ -470,7 +611,7 @@ export async function POST(req: Request) {
     void Log.create({
       userId,
       action: "CIMER_BASVURU_OLUSTURULDU",
-      details: `CİMER başvurusu (#${applicationNo}) - ${applicantName} kaydedildi.`,
+      details: `CİMER başvurusu (#${applicationNumbers.join(", #")}) - ${applicantName} kaydedildi.`,
     }).catch(() => {});
 
     const populated = await CimerApplication.findById(created._id)

@@ -5,7 +5,9 @@ export type CimerStatus = "in_review" | "completed";
 
 export interface ICimerApplication extends Document {
   applicationNo: string;
+  applicationNumbers?: string[];
   applicationNoKey?: string;
+  applicationNoKeys?: string[];
   applicationDate: Date;
   applicantName: string;
   tcNo: string;
@@ -34,8 +36,16 @@ const CimerApplicationSchema = new Schema<ICimerApplication>(
       required: true,
       trim: true,
     },
+    applicationNumbers: {
+      type: Schema.Types.Mixed,
+      default: [],
+    },
     applicationNoKey: {
       type: String,
+    },
+    applicationNoKeys: {
+      type: [String],
+      default: [],
     },
     applicationDate: {
       type: Date,
@@ -129,6 +139,7 @@ const CimerApplicationSchema = new Schema<ICimerApplication>(
 
 CimerApplicationSchema.index({ status: 1, applicationDate: 1 });
 CimerApplicationSchema.index({ completedAt: -1 });
+CimerApplicationSchema.index({ applicationNoKeys: 1 });
 CimerApplicationSchema.index(
   { applicationNoKey: 1 },
   {
@@ -151,12 +162,15 @@ applyFieldEncryption(CimerApplicationSchema, {
     "firstResponseNote",
     "resultSummary",
   ],
+  jsonFields: ["applicationNumbers"],
 });
 
 if (mongoose.models.CimerApplication) {
   const existingAppNoKey = mongoose.models.CimerApplication.schema.path("applicationNoKey");
+  const existingAppNumbers = mongoose.models.CimerApplication.schema.path("applicationNumbers");
+  const existingAppNoKeys = mongoose.models.CimerApplication.schema.path("applicationNoKeys");
   const existingFirstResp = mongoose.models.CimerApplication.schema.path("firstResponseEntered");
-  if (!existingAppNoKey || !existingFirstResp) {
+  if (!existingAppNoKey || !existingAppNumbers || !existingAppNoKeys || !existingFirstResp) {
     delete mongoose.models.CimerApplication;
   }
 }
