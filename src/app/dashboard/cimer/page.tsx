@@ -26,6 +26,10 @@ import {
   ChevronUp,
   User as UserIcon,
   RefreshCw,
+  Shield,
+  Eye,
+  EyeOff,
+  Printer,
 } from "lucide-react";
 import ModernConfirmDialog, { DialogType } from "@/components/ModernConfirmDialog";
 import PaginationControls from "@/components/PaginationControls";
@@ -75,6 +79,10 @@ interface CimerRecord {
   subject: string;
   notes: string;
   status: "in_review" | "completed";
+  hasConfidentialityOrder?: boolean;
+  maskedApplicantName?: string;
+  maskedTcNo?: string;
+  canRevealConfidential?: boolean;
   firstResponseEntered: boolean;
   firstResponseDate?: string | null;
   firstResponseNote: string;
@@ -100,6 +108,7 @@ interface CimerStats {
   redCount: number;
   firstResponseEnteredCount: number;
   firstResponseMissingCount: number;
+  confidentialCount: number;
   avgInReviewDays: number;
   maxInReviewDays: number;
   avgCompletionDays: number;
@@ -115,6 +124,7 @@ const EMPTY_STATS: CimerStats = {
   redCount: 0,
   firstResponseEnteredCount: 0,
   firstResponseMissingCount: 0,
+  confidentialCount: 0,
   avgInReviewDays: 0,
   maxInReviewDays: 0,
   avgCompletionDays: 0,
@@ -131,6 +141,7 @@ interface CimerFormState {
   address: string;
   subject: string;
   notes: string;
+  hasConfidentialityOrder: boolean;
   firstResponseEntered: boolean;
   firstResponseDate: string;
   firstResponseNote: string;
@@ -242,6 +253,39 @@ function getRecordAppNumbers(rec: Pick<CimerRecord, "applicationNo" | "applicati
   return rec.applicationNo ? [rec.applicationNo] : [];
 }
 
+function maskNameToInitials(raw?: string | null): string {
+  if (!raw) return "";
+  const parts = String(raw)
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(" ")
+    .filter(Boolean);
+  return parts
+    .map((p) => {
+      const first = p.charAt(0).toLocaleUpperCase("tr-TR");
+      return first ? `${first}.` : "";
+    })
+    .filter(Boolean)
+    .join(" ");
+}
+
+function maskTcPartial(raw?: string | null): string {
+  if (!raw) return "";
+  const digits = String(raw).replace(/\D/g, "");
+  if (!digits) return "";
+  if (digits.length < 5) return "*".repeat(digits.length);
+  return `${digits.slice(0, 2)}${"*".repeat(digits.length - 4)}${digits.slice(-2)}`;
+}
+
+function escapeHtml(raw?: string | null): string {
+  return String(raw || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 function buildEmptyForm(): CimerFormState {
   const today = toInputDateValue(new Date());
   return {
@@ -254,6 +298,7 @@ function buildEmptyForm(): CimerFormState {
     address: "",
     subject: "",
     notes: "",
+    hasConfidentialityOrder: false,
     firstResponseEntered: false,
     firstResponseDate: today,
     firstResponseNote: "",
@@ -326,7 +371,10 @@ export default function CimerPage() {
   const [totalPages, setTotalPages] = useState(1);
   const [totalRecords, setTotalRecords] = useState(0);
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>({});
+  const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
+  const [confidentialOnly, setConfidentialOnly] = useState(false);
   const [exportingExcel, setExportingExcel] = useState(false);
+  const [printingList, setPrintingList] = useState(false);
 
   // Create / Edit Modal
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
@@ -397,6 +445,7 @@ export default function CimerPage() {
         }
         if (dateFrom) params.set("dateFrom", dateFrom);
         if (dateTo) params.set("dateTo", dateTo);
+        if (confidentialOnly) params.set("confidentialOnly", "1");
 
         const res = await fetch(`/api/cimer?${params.toString()}`);
         const data = await res.json();
@@ -424,6 +473,7 @@ export default function CimerPage() {
       searchField,
       dateFrom,
       dateTo,
+      confidentialOnly,
     ]
   );
 
@@ -460,6 +510,7 @@ export default function CimerPage() {
       address: rec.address || "",
       subject: rec.subject || "",
       notes: rec.notes || "",
+      hasConfidentialityOrder: Boolean(rec.hasConfidentialityOrder),
       firstResponseEntered: Boolean(rec.firstResponseEntered),
       firstResponseDate: toInputDateValue(rec.firstResponseDate || new Date()),
       firstResponseNote: rec.firstResponseNote || "",
@@ -684,11 +735,42 @@ export default function CimerPage() {
     });
   };
 
+  const getDisplayName = (rec: CimerRecord): string => {
+    if (!rec.hasConfidentialityOrder) return rec.applicantName;
+    if (rec.canRevealConfidential && revealedIds[rec._id]) return rec.applicantName;
+    return rec.maskedApplicantName || maskNameToInitials(rec.applicantName);
+  };
+
+  const getDisplayTc = (rec: CimerRecord): string => {
+    if (!rec.hasConfidentialityOrder) return rec.tcNo;
+    if (rec.canRevealConfidential && revealedIds[rec._id]) return rec.tcNo;
+    return rec.maskedTcNo || maskTcPartial(rec.tcNo);
+  };
+
+  const getExportName = (rec: CimerRecord): string => {
+    if (rec.hasConfidentialityOrder) {
+      return rec.maskedApplicantName || maskNameToInitials(rec.applicantName);
+    }
+    return rec.applicantName;
+  };
+
+  const getExportTc = (rec: CimerRecord): string => {
+    if (rec.hasConfidentialityOrder) {
+      return rec.maskedTcNo || maskTcPartial(rec.tcNo);
+    }
+    return rec.tcNo || "";
+  };
+
+  const toggleReveal = (id: string) => {
+    setRevealedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
   const handleDelete = (rec: CimerRecord) => {
+    const shownName = getDisplayName(rec);
     setConfirmState({
       isOpen: true,
       title: "CİMER Başvurusunu Sil",
-      message: `#${rec.applicationNo} numaralı "${rec.applicantName}" başvurusu kalıcı olarak silinecektir. Onaylıyor musunuz?`,
+      message: `#${rec.applicationNo} numaralı "${shownName}" başvurusu kalıcı olarak silinecektir. Onaylıyor musunuz?`,
       type: "danger",
       confirmText: "Evet, Sil",
       onConfirm: async () => {
@@ -726,6 +808,7 @@ export default function CimerPage() {
       }
       if (dateFrom) params.set("dateFrom", dateFrom);
       if (dateTo) params.set("dateTo", dateTo);
+      if (confidentialOnly) params.set("confidentialOnly", "1");
 
       const res = await fetch(`/api/cimer?${params.toString()}`);
       const data = await res.json();
@@ -742,6 +825,7 @@ export default function CimerPage() {
         "Başvuru No": getRecordAppNumbers(r).join(", "),
         "Başvuru Sayısı": getRecordAppNumbers(r).length,
         "Başvuru Tarihi": formatDateDotTR(r.applicationDate),
+        "Gizlilik Kararı": r.hasConfidentialityOrder ? "Var (Maskeli)" : "Yok",
         "Durum": r.status === "completed" ? "Sonuçlandı" : "İnceleme Sürecinde",
         "Geçen Süre (Gün)": r.elapsedDays,
         "Süre Uyarısı":
@@ -757,10 +841,10 @@ export default function CimerPage() {
           ? formatDateDotTR(r.firstResponseDate)
           : "",
         "İlk Cevap Notu": r.firstResponseNote || "",
-        "Başvuran Adı Soyadı": r.applicantName,
-        "T.C. Kimlik No": r.tcNo || "",
-        "Telefon": formatTurkishPhone(r.phone),
-        "Adres": r.address || "",
+        "Başvuran Adı Soyadı": getExportName(r),
+        "T.C. Kimlik No": getExportTc(r),
+        "Telefon": r.hasConfidentialityOrder ? "Gizli" : formatTurkishPhone(r.phone),
+        "Adres": r.hasConfidentialityOrder ? "Gizli" : r.address || "",
         "Konu / Özet": r.subject || "",
         "İnceleme Notları": r.notes || "",
         "Sonuçlanma Tarihi":
@@ -804,6 +888,132 @@ export default function CimerPage() {
       toast.error(err.message || "Excel oluşturulamadı.");
     } finally {
       setExportingExcel(false);
+    }
+  };
+
+  const handlePrintCimerList = async () => {
+    if (printingList) return;
+    setPrintingList(true);
+    try {
+      const params = new URLSearchParams({
+        tab: activeTab,
+        slaFilter: activeTab === "completed" ? "all" : slaFilter,
+        firstResponseFilter,
+        sortBy,
+        page: "1",
+        limit: "500",
+      });
+      if (debouncedSearch) {
+        params.set("search", debouncedSearch);
+        params.set("searchField", searchField);
+      }
+      if (dateFrom) params.set("dateFrom", dateFrom);
+      if (dateTo) params.set("dateTo", dateTo);
+      if (confidentialOnly) params.set("confidentialOnly", "1");
+
+      const res = await fetch(`/api/cimer?${params.toString()}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Yazdırma verisi alınamadı.");
+      const list: CimerRecord[] = data.applications || [];
+      if (list.length === 0) {
+        toast.error("Yazdırılacak CİMER kaydı bulunamadı.");
+        return;
+      }
+
+      const printWindow = window.open("", "_blank", "width=1100,height=800");
+      if (!printWindow) {
+        toast.error("Lütfen tarayıcıda açılır pencere (pop-up) izni verin.");
+        return;
+      }
+
+      const rowsHtml = list
+        .map((r, i) => {
+          const name = escapeHtml(getExportName(r));
+          const tc = escapeHtml(getExportTc(r));
+          const nums = escapeHtml(getRecordAppNumbers(r).map((n) => `#${n}`).join(", "));
+          const slaText =
+            r.slaLevel === "red"
+              ? "Kritik (21+ Gün)"
+              : r.slaLevel === "amber"
+                ? "Dikkat (11–20 Gün)"
+                : r.slaLevel === "green"
+                  ? "Normal (0–10 Gün)"
+                  : "Sonuçlandı";
+          const privacyBadge = r.hasConfidentialityOrder
+            ? ` <span style="display:inline-block;padding:1px 5px;border-radius:4px;background:#f3e8ff;color:#6b21a8;border:1px solid #d8b4fe;font-size:9px;font-weight:700;">GİZLİLİK KARARI</span>`
+            : "";
+          return `
+            <tr>
+              <td style="text-align:center;">${i + 1}</td>
+              <td style="font-family:monospace;font-weight:700;">${nums}</td>
+              <td style="text-align:center;">${escapeHtml(formatDateDotTR(r.applicationDate))}</td>
+              <td><strong>${name}</strong>${privacyBadge}</td>
+              <td style="font-family:monospace;text-align:center;">${tc || "-"}</td>
+              <td>${escapeHtml(r.subject || "-")}</td>
+              <td style="text-align:center;">${r.firstResponseEntered ? "Girildi" : "Girilmedi"}</td>
+              <td style="text-align:center;">${escapeHtml(r.waitingLabel)}<br/><span style="font-size:9px;color:#475569;">${slaText}</span></td>
+            </tr>
+          `;
+        })
+        .join("");
+
+      const nowStr = new Date().toLocaleString("tr-TR");
+      printWindow.document.write(`<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8" />
+  <title>CİMER Başvuru Takip Listesi</title>
+  <style>
+    @page { size: A4 landscape; margin: 12mm; }
+    body { font-family: Arial, Helvetica, sans-serif; color: #0f172a; margin: 0; font-size: 11px; }
+    .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #0f172a; padding-bottom: 8px; margin-bottom: 12px; }
+    .header h1 { margin: 0; font-size: 16px; letter-spacing: 0.2px; }
+    .header p { margin: 2px 0 0; font-size: 10px; color: #475569; }
+    .note { background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px; padding: 6px 10px; font-size: 10px; margin-bottom: 10px; color: #334155; }
+    table { width: 100%; border-collapse: collapse; }
+    th { background: #1e293b; color: #fff; font-size: 10px; text-transform: uppercase; padding: 6px; border: 1px solid #334155; text-align: left; }
+    td { padding: 5px 6px; border: 1px solid #cbd5e1; vertical-align: top; }
+    tr:nth-child(even) td { background: #f8fafc; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1>Edirne SYDV — CİMER Başvuru Takip Çıktısı</h1>
+      <p>Toplam ${list.length} kayıt • Yazdırma Tarihi: ${escapeHtml(nowStr)}</p>
+    </div>
+    <div style="text-align:right;font-size:10px;color:#475569;">
+      Resmi Takip Raporu
+    </div>
+  </div>
+  <div class="note">
+    <strong>Gizlilik Bildirimi:</strong> Gizlilik kararı bulunan başvuru sahiplerinin adı soyadı baş harflerle (Örn: A. Y.) ve T.C. Kimlik Numarası kısmi maskeli (Örn: 12*******01) olarak basılmaktadır.
+  </div>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:36px;text-align:center;">No</th>
+        <th style="width:140px;">Başvuru No</th>
+        <th style="width:82px;text-align:center;">Tarih</th>
+        <th style="width:160px;">Adı Soyadı</th>
+        <th style="width:105px;text-align:center;">T.C. Kimlik No</th>
+        <th>Konu</th>
+        <th style="width:80px;text-align:center;">İlk Cevap</th>
+        <th style="width:110px;text-align:center;">Süre / Durum</th>
+      </tr>
+    </thead>
+    <tbody>
+      ${rowsHtml}
+    </tbody>
+  </table>
+  <script>window.onload = function() { window.print(); };</script>
+</body>
+</html>`);
+      printWindow.document.close();
+    } catch (err: any) {
+      toast.error(err.message || "Yazdırma sayfası hazırlanamadı.");
+    } finally {
+      setPrintingList(false);
     }
   };
 
@@ -878,6 +1088,16 @@ export default function CimerPage() {
                 className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`}
               />
               <span className="hidden sm:inline">Yenile</span>
+            </button>
+            <button
+              type="button"
+              disabled={printingList}
+              onClick={handlePrintCimerList}
+              className="h-9.5 px-3.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm transition-colors disabled:opacity-50"
+              title="Gizlilik kararı olan kayıtları otomatik maskeleyerek yazdır"
+            >
+              <Printer className="w-4 h-4" />
+              <span>{printingList ? "Hazırlanıyor..." : "Yazdır"}</span>
             </button>
             <button
               type="button"
@@ -1215,7 +1435,8 @@ export default function CimerPage() {
                 slaFilter !== "all" ||
                 firstResponseFilter !== "all" ||
                 dateFrom ||
-                dateTo) && (
+                dateTo ||
+                confidentialOnly) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -1226,6 +1447,7 @@ export default function CimerPage() {
                     setFirstResponseFilter("all");
                     setDateFrom("");
                     setDateTo("");
+                    setConfidentialOnly(false);
                     setPage(1);
                   }}
                   className="h-9 px-2.5 rounded-xl bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-extrabold inline-flex items-center gap-1 transition-colors"
@@ -1370,6 +1592,23 @@ export default function CimerPage() {
                     : ""}
                 </span>
               </button>
+              {stats.confidentialCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfidentialOnly((prev) => !prev);
+                    setPage(1);
+                  }}
+                  className={`h-7 px-2.5 rounded-lg text-xs font-extrabold inline-flex items-center gap-1 transition-colors ${
+                    confidentialOnly
+                      ? "bg-purple-700 text-white"
+                      : "bg-white text-purple-800 border border-purple-300 hover:bg-purple-50"
+                  }`}
+                >
+                  <Shield className="w-3 h-3" />
+                  <span>Gizlilik Kararlı ({stats.confidentialCount})</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -1419,12 +1658,39 @@ export default function CimerPage() {
                           </span>
                         )}
                       </div>
-                      <div className="text-sm font-extrabold text-slate-900 mt-1 uppercase">
-                        {highlightMatch(rec.applicantName, debouncedSearch)}
+                      <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                        <span className="text-sm font-extrabold text-slate-900 uppercase">
+                          {highlightMatch(getDisplayName(rec), debouncedSearch)}
+                        </span>
+                        {rec.hasConfidentialityOrder && (
+                          <span className="px-1.5 py-0.5 rounded-md bg-purple-100 text-purple-900 border border-purple-300 text-[10px] font-black inline-flex items-center gap-0.5">
+                            <Shield className="w-2.5 h-2.5" />
+                            Gizlilik Kararı
+                          </span>
+                        )}
+                        {rec.hasConfidentialityOrder && rec.canRevealConfidential && (
+                          <button
+                            type="button"
+                            onClick={() => toggleReveal(rec._id)}
+                            className="px-1.5 py-0.5 rounded-md bg-slate-100 hover:bg-purple-100 text-slate-700 hover:text-purple-900 border border-slate-300 text-[10px] font-bold inline-flex items-center gap-0.5"
+                          >
+                            {revealedIds[rec._id] ? (
+                              <>
+                                <EyeOff className="w-2.5 h-2.5" />
+                                Gizle
+                              </>
+                            ) : (
+                              <>
+                                <Eye className="w-2.5 h-2.5" />
+                                Göster
+                              </>
+                            )}
+                          </button>
+                        )}
                       </div>
                       {rec.tcNo && (
                         <div className="font-mono text-[11px] font-semibold text-slate-500">
-                          TC: {highlightMatch(rec.tcNo, debouncedSearch)}
+                          TC: {highlightMatch(getDisplayTc(rec), debouncedSearch)}
                         </div>
                       )}
                     </div>
@@ -1493,14 +1759,16 @@ export default function CimerPage() {
                       )}
                     </div>
                     <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(rec)}
-                        className="p-2 rounded-lg bg-blue-50 text-blue-700"
-                        aria-label="Düzenle"
-                      >
-                        <Edit3 className="w-3.5 h-3.5" />
-                      </button>
+                      {(!rec.hasConfidentialityOrder || rec.canRevealConfidential) && (
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(rec)}
+                          className="p-2 rounded-lg bg-blue-50 text-blue-700"
+                          aria-label="Düzenle"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                       {canDeleteRecord(rec) && (
                         <button
                           type="button"
@@ -1606,23 +1874,58 @@ export default function CimerPage() {
 
                         {/* Başvuran */}
                         <td className="py-3 px-3 align-middle">
-                          <div className="font-extrabold text-slate-900 uppercase">
-                            {highlightMatch(rec.applicantName, debouncedSearch)}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-extrabold text-slate-900 uppercase">
+                              {highlightMatch(getDisplayName(rec), debouncedSearch)}
+                            </span>
+                            {rec.hasConfidentialityOrder && (
+                              <span
+                                className="px-1.5 py-0.5 rounded-md bg-purple-100 text-purple-900 border border-purple-300 text-[10px] font-black inline-flex items-center gap-0.5"
+                                title="Çıktılarda adı soyadı baş harfleriyle ve T.C. kısmi maskeli olarak basılır"
+                              >
+                                <Shield className="w-2.5 h-2.5 shrink-0" />
+                                <span>Gizlilik Kararı</span>
+                              </span>
+                            )}
+                            {rec.hasConfidentialityOrder && rec.canRevealConfidential && (
+                              <button
+                                type="button"
+                                onClick={() => toggleReveal(rec._id)}
+                                className="px-1.5 py-0.5 rounded-md bg-slate-100 hover:bg-purple-100 text-slate-700 hover:text-purple-900 border border-slate-300 text-[10px] font-bold inline-flex items-center gap-0.5 transition-colors"
+                                title={
+                                  revealedIds[rec._id]
+                                    ? "Bilgileri tekrar maskele"
+                                    : "Yetkili görüntüleme: gerçek adı ve T.C. göster"
+                                }
+                              >
+                                {revealedIds[rec._id] ? (
+                                  <>
+                                    <EyeOff className="w-2.5 h-2.5" />
+                                    <span>Gizle</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Eye className="w-2.5 h-2.5" />
+                                    <span>Göster</span>
+                                  </>
+                                )}
+                              </button>
+                            )}
                           </div>
                           <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-slate-600 font-mono tabular-nums">
                             {rec.tcNo && (
                               <span>
-                                TC: {highlightMatch(rec.tcNo, debouncedSearch)}
+                                TC: {highlightMatch(getDisplayTc(rec), debouncedSearch)}
                               </span>
                             )}
-                            {rec.phone && (
+                            {rec.phone && (!rec.hasConfidentialityOrder || (rec.canRevealConfidential && revealedIds[rec._id])) && (
                               <span className="inline-flex items-center gap-0.5">
                                 <Phone className="w-3 h-3 text-slate-400" />
                                 {formatTurkishPhone(rec.phone)}
                               </span>
                             )}
                           </div>
-                          {rec.address && (
+                          {rec.address && (!rec.hasConfidentialityOrder || (rec.canRevealConfidential && revealedIds[rec._id])) && (
                             <div className="text-[11px] text-slate-500 mt-0.5 truncate max-w-[260px] flex items-center gap-1">
                               <MapPin className="w-3 h-3 text-slate-400 shrink-0" />
                               <span className="truncate">{rec.address}</span>
@@ -1729,15 +2032,17 @@ export default function CimerPage() {
                                 <span>Tekrar Aç</span>
                               </button>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(rec)}
-                              className="w-7.5 h-7.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/80 inline-flex items-center justify-center transition-colors"
-                              title="Düzenle"
-                              aria-label="Düzenle"
-                            >
-                              <Edit3 className="w-3.5 h-3.5" />
-                            </button>
+                            {(!rec.hasConfidentialityOrder || rec.canRevealConfidential) && (
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(rec)}
+                                className="w-7.5 h-7.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200/80 inline-flex items-center justify-center transition-colors"
+                                title="Düzenle"
+                                aria-label="Düzenle"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                             {canDeleteRecord(rec) && (
                               <button
                                 type="button"
@@ -1838,12 +2143,14 @@ export default function CimerPage() {
                                   )}
                                 </strong>
                               </span>
-                              {rec.address && (
-                                <span className="inline-flex items-center gap-1">
-                                  <MapPin className="w-3 h-3" />
-                                  {rec.address}
-                                </span>
-                              )}
+                              {rec.address &&
+                                (!rec.hasConfidentialityOrder ||
+                                  (rec.canRevealConfidential && revealedIds[rec._id])) && (
+                                  <span className="inline-flex items-center gap-1">
+                                    <MapPin className="w-3 h-3" />
+                                    {rec.address}
+                                  </span>
+                                )}
                             </div>
                           </td>
                         </tr>
@@ -2102,6 +2409,41 @@ export default function CimerPage() {
                 />
               </div>
 
+              {/* Gizlilik Kararı Bölümü */}
+              <div className="p-3.5 rounded-xl border border-purple-200 bg-purple-50/60 space-y-2">
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={formState.hasConfidentialityOrder}
+                    onChange={(e) =>
+                      setFormState((p) => ({
+                        ...p,
+                        hasConfidentialityOrder: e.target.checked,
+                      }))
+                    }
+                    className="mt-0.5 w-4 h-4 rounded border-purple-400 text-purple-700 focus:ring-purple-500"
+                  />
+                  <div className="space-y-0.5">
+                    <span className="text-xs font-extrabold text-purple-950 inline-flex items-center gap-1.5">
+                      <Shield className="w-3.5 h-3.5 text-purple-700" />
+                      Gizlilik Kararı Bulunmaktadır (Ad Soyad ve T.C. Maskele)
+                    </span>
+                    <p className="text-[11px] text-purple-900/90 leading-snug">
+                      İşaretlendiğinde ekranda maskeli görünür (yetkililer &ldquo;Göster&rdquo; ile açabilir); Yazdır ve Excel çıktılarında <strong>her zaman</strong> baş harfleri ve kısmi T.C. ile yer alır.
+                    </p>
+                  </div>
+                </label>
+                {formState.hasConfidentialityOrder && (
+                  <div className="ml-6 px-2.5 py-1.5 rounded-lg bg-white border border-purple-200 text-[11px] font-mono text-purple-950">
+                    <span className="font-sans font-bold text-purple-700 mr-1.5">
+                      Çıktı Önizleme:
+                    </span>
+                    <strong>{maskNameToInitials(formState.applicantName) || "A. Y."}</strong>
+                    {formState.tcNo ? ` • ${maskTcPartial(formState.tcNo)}` : ""}
+                  </div>
+                )}
+              </div>
+
               {/* İlk Cevap Bölümü */}
               <div className="p-3.5 rounded-xl border border-teal-200 bg-teal-50/50 space-y-2.5">
                 <label className="flex items-center gap-2.5 cursor-pointer">
@@ -2292,7 +2634,7 @@ export default function CimerPage() {
                 <div>
                   <h3 className="text-sm font-extrabold">Başvuruyu Sonuçlandır</h3>
                   <p className="text-[11px] text-emerald-100 font-mono">
-                    #{completeTarget.applicationNo} • {completeTarget.applicantName}
+                    #{completeTarget.applicationNo} • {getDisplayName(completeTarget)}
                   </p>
                 </div>
               </div>
@@ -2460,7 +2802,7 @@ export default function CimerPage() {
                   <h3 className="text-sm font-extrabold">İlk Cevap Durumu</h3>
                   <p className="text-[11px] text-teal-100 font-mono">
                     #{firstRespTarget.applicationNo} •{" "}
-                    {firstRespTarget.applicantName}
+                    {getDisplayName(firstRespTarget)}
                   </p>
                 </div>
               </div>

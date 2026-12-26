@@ -8,6 +8,7 @@ import Log from "@/models/Log";
 import {
   computeCimerAppNoBlindKey,
   enrichCimerDoc,
+  maskNameToInitials,
   normalizePhoneDigits,
   parseApplicationNumbers,
   parseValidDate,
@@ -32,6 +33,8 @@ export async function PATCH(
     const body = await req.json().catch(() => ({}));
     const action = String(body.action || "edit").trim();
     const userId = String((session.user as any).id);
+    const role = String((session.user as any).role || "");
+    const isAdmin = role === "superadmin" || role === "manager";
 
     await dbConnect();
 
@@ -39,6 +42,9 @@ export async function PATCH(
     if (!doc) {
       return NextResponse.json({ error: "CİMER başvurusu bulunamadı." }, { status: 404 });
     }
+
+    const logDisplayName = () =>
+      doc.hasConfidentialityOrder ? maskNameToInitials(doc.applicantName) : doc.applicantName;
 
     if (action === "complete") {
       doc.status = "completed";
@@ -59,7 +65,7 @@ export async function PATCH(
       void Log.create({
         userId,
         action: "CIMER_BASVURU_SONUCLANDIRILDI",
-        details: `CİMER başvurusu (#${loggedNums}) - ${doc.applicantName} sonuçlandırıldı.`,
+        details: `CİMER başvurusu (#${loggedNums}) - ${logDisplayName()} sonuçlandırıldı.`,
       }).catch(() => {});
     } else if (action === "reopen") {
       doc.status = "in_review";
@@ -72,7 +78,7 @@ export async function PATCH(
       void Log.create({
         userId,
         action: "CIMER_BASVURU_TEKRAR_ACILDI",
-        details: `CİMER başvurusu (#${loggedNums}) - ${doc.applicantName} tekrar incelemeye alındı.`,
+        details: `CİMER başvurusu (#${loggedNums}) - ${logDisplayName()} tekrar incelemeye alındı.`,
       }).catch(() => {});
     } else if (action === "toggleFirstResponse") {
       const entered = Boolean(body.firstResponseEntered);
@@ -103,6 +109,16 @@ export async function PATCH(
         details: `CİMER başvurusu (#${loggedNums}) ilk cevap durumu güncellendi: ${entered ? "Girildi" : "Girilmedi"}.`,
       }).catch(() => {});
     } else {
+      if (doc.hasConfidentialityOrder && !isAdmin && String(doc.createdBy) !== userId) {
+        return NextResponse.json(
+          {
+            error:
+              "Gizlilik kararı bulunan bu kaydı yalnızca yöneticiler veya kaydı oluşturan personel düzenleyebilir.",
+          },
+          { status: 403 }
+        );
+      }
+
       const applicationNumbers = parseApplicationNumbers(
         body.applicationNumbers,
         body.applicationNo
@@ -171,6 +187,9 @@ export async function PATCH(
       doc.address = String(body.address || "").trim().slice(0, 500);
       doc.subject = String(body.subject || "").trim().slice(0, 300);
       doc.notes = String(body.notes || "").trim().slice(0, 2000);
+      if (body.hasConfidentialityOrder !== undefined) {
+        doc.hasConfidentialityOrder = Boolean(body.hasConfidentialityOrder);
+      }
 
       const firstResponseEntered = Boolean(body.firstResponseEntered);
       doc.firstResponseEntered = firstResponseEntered;
@@ -220,7 +239,7 @@ export async function PATCH(
       void Log.create({
         userId,
         action: "CIMER_BASVURU_GUNCELLENDI",
-        details: `CİMER başvurusu (#${applicationNumbers.join(", #")}) - ${doc.applicantName} güncellendi.`,
+        details: `CİMER başvurusu (#${applicationNumbers.join(", #")}) - ${logDisplayName()} güncellendi.${doc.hasConfidentialityOrder ? " [Gizlilik Kararlı]" : ""}`,
       }).catch(() => {});
     }
 
@@ -231,7 +250,9 @@ export async function PATCH(
       .populate("completedBy", "name email role")
       .lean();
 
-    return NextResponse.json({ application: enrichCimerDoc(populated) });
+    return NextResponse.json({
+      application: enrichCimerDoc(populated, { userId, role }),
+    });
   } catch (error: any) {
     console.error("PATCH /api/cimer/[id] error:", error);
     return NextResponse.json(
@@ -258,7 +279,7 @@ export async function DELETE(
 
     await dbConnect();
     const existing: any = await CimerApplication.findById(id)
-      .select("createdBy applicationNo applicationNumbers applicantName")
+      .select("createdBy applicationNo applicationNumbers applicantName hasConfidentialityOrder")
       .lean();
     if (!existing) {
       return NextResponse.json({ error: "CİMER başvurusu bulunamadı." }, { status: 404 });
@@ -277,10 +298,13 @@ export async function DELETE(
     await CimerApplication.findByIdAndDelete(id);
 
     const deletedNums = resolveDocApplicationNumbers(existing).join(", #");
+    const delLogName = existing.hasConfidentialityOrder
+      ? maskNameToInitials(existing.applicantName)
+      : existing.applicantName;
     void Log.create({
       userId,
       action: "CIMER_BASVURU_SILINDI",
-      details: `CİMER başvurusu (#${deletedNums}) - ${existing.applicantName} silindi.`,
+      details: `CİMER başvurusu (#${deletedNums}) - ${delLogName} silindi.`,
     }).catch(() => {});
 
     return NextResponse.json({ success: true });

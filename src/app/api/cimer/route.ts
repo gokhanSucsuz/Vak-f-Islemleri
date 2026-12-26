@@ -161,15 +161,74 @@ export function computeCimerSla(doc: {
   };
 }
 
-export function enrichCimerDoc(doc: any) {
+export function maskNameToInitials(raw: unknown): string {
+  if (raw === null || raw === undefined) return "";
+  const parts = String(raw)
+    .replace(/\s+/g, " ")
+    .trim()
+    .split(" ")
+    .filter(Boolean);
+  if (parts.length === 0) return "";
+  return parts
+    .map((p) => {
+      const first = p.charAt(0).toLocaleUpperCase("tr-TR");
+      return first ? `${first}.` : "";
+    })
+    .filter(Boolean)
+    .join(" ");
+}
+
+export function maskTcPartial(raw: unknown): string {
+  if (raw === null || raw === undefined) return "";
+  const digits = String(raw).replace(/\D/g, "");
+  if (!digits) return "";
+  if (digits.length < 5) return "*".repeat(digits.length);
+  return `${digits.slice(0, 2)}${"*".repeat(digits.length - 4)}${digits.slice(-2)}`;
+}
+
+export function enrichCimerDoc(
+  doc: any,
+  viewer?: { userId?: string; role?: string }
+) {
   const sla = computeCimerSla(doc);
   const applicationNumbers = resolveDocApplicationNumbers(doc);
+  const hasConfidentialityOrder = Boolean(doc.hasConfidentialityOrder);
+  const maskedApplicantName = maskNameToInitials(doc.applicantName);
+  const maskedTcNo = maskTcPartial(doc.tcNo);
+
+  const isAdmin =
+    viewer?.role === "superadmin" || viewer?.role === "manager";
+  const ownerId = String(doc.createdBy?._id || doc.createdBy || "");
+  const isOwner = Boolean(viewer?.userId && ownerId && viewer.userId === ownerId);
+  const canRevealConfidential =
+    !hasConfidentialityOrder || !viewer || isAdmin || isOwner;
+
   return {
     ...doc,
     _id: String(doc._id),
     applicationNo: applicationNumbers[0] || doc.applicationNo || "",
     applicationNumbers,
     applicationCount: applicationNumbers.length,
+    hasConfidentialityOrder,
+    maskedApplicantName,
+    maskedTcNo,
+    canRevealConfidential,
+    applicantName:
+      hasConfidentialityOrder && !canRevealConfidential
+        ? maskedApplicantName
+        : doc.applicantName,
+    tcNo:
+      hasConfidentialityOrder && !canRevealConfidential
+        ? maskedTcNo
+        : doc.tcNo,
+    phone:
+      hasConfidentialityOrder && !canRevealConfidential
+        ? ""
+        : doc.phone,
+    address:
+      hasConfidentialityOrder && !canRevealConfidential
+        ? ""
+        : doc.address,
     elapsedDays: sla.elapsedDays,
     slaLevel: sla.slaLevel,
     waitingLabel: sla.waitingLabel,
@@ -186,9 +245,14 @@ export async function GET(req: Request) {
     await dbConnect();
 
     const { searchParams } = new URL(req.url);
+    const viewer = {
+      userId: String((session.user as any).id || ""),
+      role: String((session.user as any).role || ""),
+    };
     const tab = (searchParams.get("tab") || "in_review").trim(); // in_review | completed | all
     const slaFilter = (searchParams.get("slaFilter") || "all").trim(); // all | green | amber | red
     const firstResponseFilter = (searchParams.get("firstResponseFilter") || "all").trim(); // all | entered | missing
+    const confidentialOnly = searchParams.get("confidentialOnly") === "1";
     const search = (searchParams.get("search") || "").trim();
     const searchField = (searchParams.get("searchField") || "all").trim(); // all | applicationNo | tcNo | applicantName
     const dateFrom = (searchParams.get("dateFrom") || "").trim();
@@ -207,35 +271,43 @@ export async function GET(req: Request) {
       .populate("completedBy", "name email role")
       .lean();
 
-    const enrichedBase = rawDocs.map(enrichCimerDoc);
+    // İlişkilendirme ham (maskesiz) T.C. ve ad soyad üzerinden yapılır
+    const rawEnrichedBase = rawDocs.map((doc) => ({
+      raw: doc,
+      item: enrichCimerDoc(doc, viewer),
+    }));
 
     // Aynı vatandaşın birden fazla aktif başvuru kaydı varsa ilişkilendir
     const activeByTc = new Map<string, any[]>();
     const activeByName = new Map<string, any[]>();
-    for (const item of enrichedBase) {
-      if (item.status !== "in_review") continue;
-      const tcDigits = String(item.tcNo || "").replace(/\D/g, "");
+    for (const entry of rawEnrichedBase) {
+      if (entry.item.status !== "in_review") continue;
+      const tcDigits = String(entry.raw.tcNo || "").replace(/\D/g, "");
       if (tcDigits.length === 11) {
         const list = activeByTc.get(tcDigits) || [];
-        list.push(item);
+        list.push(entry.item);
         activeByTc.set(tcDigits, list);
       } else {
-        const normName = normalizeTurkish(String(item.applicantName || "").replace(/\s+/g, " ").trim());
+        const normName = normalizeTurkish(
+          String(entry.raw.applicantName || "").replace(/\s+/g, " ").trim()
+        );
         if (normName) {
           const list = activeByName.get(normName) || [];
-          list.push(item);
+          list.push(entry.item);
           activeByName.set(normName, list);
         }
       }
     }
 
-    const enrichedAll = enrichedBase.map((item) => {
-      const tcDigits = String(item.tcNo || "").replace(/\D/g, "");
+    const enrichedAll = rawEnrichedBase.map(({ raw, item }) => {
+      const tcDigits = String(raw.tcNo || "").replace(/\D/g, "");
       let peers: any[] = [];
       if (tcDigits.length === 11) {
         peers = activeByTc.get(tcDigits) || [];
       } else {
-        const normName = normalizeTurkish(String(item.applicantName || "").replace(/\s+/g, " ").trim());
+        const normName = normalizeTurkish(
+          String(raw.applicantName || "").replace(/\s+/g, " ").trim()
+        );
         if (normName) peers = activeByName.get(normName) || [];
       }
       const relatedActiveApplications = peers
@@ -271,11 +343,13 @@ export async function GET(req: Request) {
     let redCount = 0;
     let firstResponseEnteredCount = 0;
     let firstResponseMissingCount = 0;
+    let confidentialCount = 0;
     let inReviewDaysSum = 0;
     let maxInReviewDays = 0;
     let completedDaysSum = 0;
 
     for (const item of enrichedAll) {
+      if (item.hasConfidentialityOrder) confidentialCount++;
       if (item.status === "completed") {
         completedCount++;
         completedDaysSum += item.elapsedDays;
@@ -302,6 +376,7 @@ export async function GET(req: Request) {
       redCount,
       firstResponseEnteredCount,
       firstResponseMissingCount,
+      confidentialCount,
       avgInReviewDays:
         inReviewCount > 0 ? Number((inReviewDaysSum / inReviewCount).toFixed(1)) : 0,
       maxInReviewDays,
@@ -328,6 +403,10 @@ export async function GET(req: Request) {
       filtered = filtered.filter((d) => Boolean(d.firstResponseEntered));
     } else if (firstResponseFilter === "missing") {
       filtered = filtered.filter((d) => !d.firstResponseEntered);
+    }
+
+    if (confidentialOnly) {
+      filtered = filtered.filter((d) => Boolean(d.hasConfidentialityOrder));
     }
 
     if (/^\d{4}-\d{2}-\d{2}$/.test(dateFrom)) {
@@ -363,10 +442,11 @@ export async function GET(req: Request) {
       );
       const tc = String(d.tcNo || "").replace(/\D/g, "");
       const name = normalizeTurkish(String(d.applicantName || ""));
+      const maskedName = normalizeTurkish(String(d.maskedApplicantName || ""));
 
       if (cleanCompact && appNosNorm.some((n) => n && n === cleanCompact)) return 1000;
       if (tc && digitsOnly && tc === digitsOnly) return 980;
-      if (name === cleanNoHash) return 900;
+      if (name === cleanNoHash || (d.hasConfidentialityOrder && maskedName === cleanNoHash)) return 900;
       if (cleanNoHash && name.startsWith(cleanNoHash)) return 850;
       if (cleanCompact && appNosNorm.some((n) => n && n.startsWith(cleanCompact))) return 820;
       if (digitsOnly && tc.startsWith(digitsOnly)) return 800;
@@ -389,17 +469,23 @@ export async function GET(req: Request) {
         );
         const tcDigits = String(d.tcNo || "").replace(/\D/g, "");
         const nameNorm = normalizeTurkish(String(d.applicantName || ""));
+        const maskedNameNorm = normalizeTurkish(String(d.maskedApplicantName || ""));
 
         if (searchField === "applicationNo") {
           const target = cleanNoHash.replace(/\s+/g, "");
           return Boolean(target) && appNosNorm.some((n) => n.includes(target));
         }
         if (searchField === "tcNo") {
+          // Gizlilik kararlı ve görüntüleme yetkisi olmayan kullanıcı maskeli metinde dahi gerçek T.C. arayamaz
+          if (d.hasConfidentialityOrder && !d.canRevealConfidential) return false;
           return Boolean(queryDigits) && tcDigits.includes(queryDigits);
         }
         if (searchField === "applicantName") {
           const nameTokens = cleanNoHash.split(/\s+/).filter(Boolean);
-          return nameTokens.every((t) => nameNorm.includes(t));
+          return (
+            nameTokens.every((t) => nameNorm.includes(t)) ||
+            (d.hasConfidentialityOrder && nameTokens.every((t) => maskedNameNorm.includes(t)))
+          );
         }
 
         const haystack = normalizeTurkish(
@@ -407,7 +493,9 @@ export async function GET(req: Request) {
             ...appNumbers,
             ...appNumbers.map((n) => (n ? `#${n}` : "")),
             d.applicantName,
+            d.maskedApplicantName,
             d.tcNo,
+            d.maskedTcNo,
             d.phone,
             d.address,
             d.subject,
@@ -528,6 +616,7 @@ export async function POST(req: Request) {
     const notes = String(body.notes || "").trim().slice(0, 2000);
     const applicationDate = parseValidDate(body.applicationDate);
     const status = body.status === "completed" ? "completed" : "in_review";
+    const hasConfidentialityOrder = Boolean(body.hasConfidentialityOrder);
     const firstResponseEntered = Boolean(body.firstResponseEntered);
     const firstResponseDate = firstResponseEntered
       ? parseValidDate(body.firstResponseDate)
@@ -586,6 +675,7 @@ export async function POST(req: Request) {
         subject,
         notes,
         status,
+        hasConfidentialityOrder,
         firstResponseEntered,
         firstResponseDate,
         firstResponseNote,
@@ -608,10 +698,13 @@ export async function POST(req: Request) {
       throw err;
     }
 
+    const logName = hasConfidentialityOrder
+      ? maskNameToInitials(applicantName)
+      : applicantName;
     void Log.create({
       userId,
       action: "CIMER_BASVURU_OLUSTURULDU",
-      details: `CİMER başvurusu (#${applicationNumbers.join(", #")}) - ${applicantName} kaydedildi.`,
+      details: `CİMER başvurusu (#${applicationNumbers.join(", #")}) - ${logName} kaydedildi.${hasConfidentialityOrder ? " [Gizlilik Kararlı]" : ""}`,
     }).catch(() => {});
 
     const populated = await CimerApplication.findById(created._id)
@@ -620,8 +713,12 @@ export async function POST(req: Request) {
       .populate("completedBy", "name email role")
       .lean();
 
+    const viewer = {
+      userId,
+      role: String((session.user as any).role || ""),
+    };
     return NextResponse.json(
-      { application: enrichCimerDoc(populated) },
+      { application: enrichCimerDoc(populated, viewer) },
       { status: 201 }
     );
   } catch (error: any) {

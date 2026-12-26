@@ -16,6 +16,7 @@ export interface ICimerApplication extends Document {
   subject: string;
   notes: string;
   status: CimerStatus;
+  hasConfidentialityOrder?: boolean;
   firstResponseEntered: boolean;
   firstResponseDate?: Date | null;
   firstResponseNote: string;
@@ -88,6 +89,11 @@ const CimerApplicationSchema = new Schema<ICimerApplication>(
       enum: ["in_review", "completed"],
       default: "in_review",
       required: true,
+      index: true,
+    },
+    hasConfidentialityOrder: {
+      type: Boolean,
+      default: false,
       index: true,
     },
     firstResponseEntered: {
@@ -170,7 +176,14 @@ if (mongoose.models.CimerApplication) {
   const existingAppNumbers = mongoose.models.CimerApplication.schema.path("applicationNumbers");
   const existingAppNoKeys = mongoose.models.CimerApplication.schema.path("applicationNoKeys");
   const existingFirstResp = mongoose.models.CimerApplication.schema.path("firstResponseEntered");
-  if (!existingAppNoKey || !existingAppNumbers || !existingAppNoKeys || !existingFirstResp) {
+  const existingConfidential = mongoose.models.CimerApplication.schema.path("hasConfidentialityOrder");
+  if (
+    !existingAppNoKey ||
+    !existingAppNumbers ||
+    !existingAppNoKeys ||
+    !existingFirstResp ||
+    !existingConfidential
+  ) {
     delete mongoose.models.CimerApplication;
   }
 }
