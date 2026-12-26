@@ -1874,9 +1874,6 @@ export default function CimerPage() {
       {isFormModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4 overflow-y-auto"
-          onClick={() => {
-            if (!savingForm) setIsFormModalOpen(false);
-          }}
         >
           <form
             onSubmit={handleSaveForm}
@@ -2283,9 +2280,6 @@ export default function CimerPage() {
       {completeTarget && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
-          onClick={() => {
-            if (!savingComplete) setCompleteTarget(null);
-          }}
         >
           <form
             onSubmit={handleConfirmComplete}
@@ -2453,9 +2447,6 @@ export default function CimerPage() {
       {firstRespTarget && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-xs p-4"
-          onClick={() => {
-            if (!savingFirstResp) setFirstRespTarget(null);
-          }}
         >
           <form
             onSubmit={handleSaveFirstResponse}
